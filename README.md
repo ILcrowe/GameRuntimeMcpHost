@@ -153,10 +153,11 @@ target gate
 
 ## External agent sessions
 
-Version 0.3 includes:
+Version 0.4 includes:
 
 - `CodexPersistentSession`
 - `GrokHeadlessSession`
+- `GrokPersistentSession` (`game_runtime_grok_acp_session`)
 - `JsonRpcStdioClient`
 - `ProviderSessionDescriptor`
 - `AppendOnlyConversationStream`

@@ -1,6 +1,6 @@
 [project]
 name = "game-runtime-mcp-host"
-version = "0.3.0"
+version = "0.4.0"
 description = "Dependency-free MCP runtime host with CLI-backed external-agent session adapters"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,5 +36,6 @@ py-modules = [
   "game_runtime_agent_session",
   "game_runtime_codex_session",
   "game_runtime_grok_session",
+  "game_runtime_grok_acp_session",
 ]
 package-dir = {"" = "src"}

@@ -2,8 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-## 미출시
+## 0.4.0 — 2026-12-13
 
+- 배포 모듈 목록에 `game_runtime_grok_acp_session` 추가: 설치 패키지에서도 `GrokPersistentSession` import 가능
+- 배포 목록과 `src/` 모듈의 일치를 확인하는 패키징 계약 테스트
+- `GrokPersistentSession`: Grok ACP 자식 프로세스 1개를 유지하며 저장 범위별 대화 연속성 제공
+- Grok 전송기의 자동 인증·설정 복사 제거, 세션 동의와 실행 프로필 확인 뒤에만 시작
+- 저장 대화 복원·분기, 행동 해석용 독립 요청 문맥, 취소된 턴 분리, 추론량 확인 등 Provider Session 보강
 - Tool Manifest `inputSchema`의 의존성 없는 부분집합을 Host에서 사전 검증
 - 잘못된 Tool 인자의 Runtime 전달 차단과 JSON-RPC `-32602` 응답
 - `--session-instance`·`--session-role` 기반 다중 Runtime 선택

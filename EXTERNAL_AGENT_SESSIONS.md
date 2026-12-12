@@ -11,7 +11,8 @@ GameRuntimeMcpHost 0.3부터 게임 런타임 RPC 전송 계층과 함께 **CLI 
                     ↓
 GameRuntimeMcpHost Provider Session
 ├─ CodexPersistentSession
-└─ GrokHeadlessSession
+├─ GrokHeadlessSession
+└─ GrokPersistentSession   # 0.4, Grok ACP
                     ↓
 로그인된 Provider CLI
 ```
@@ -64,7 +65,17 @@ session = GrokHeadlessSession(Path("state/grok"))
 result = session.generate(prompt, output_schema=schema)
 ```
 
-Grok child는 save/run 전용 `GROK_HOME`을 사용합니다. 사용자 홈에서는 `auth.json`만 복사하며 개인 MCP, 플러그인, 메모리 설정은 상속하지 않습니다.
+`GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)은 `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 세션 동의와 게임 전용 실행 프로필 확인 전에는 시작하지 않습니다.
+
+```python
+from pathlib import Path
+from game_runtime_grok_acp_session import GrokPersistentSession
+
+session = GrokPersistentSession(Path("state/grok"))
+result = session.generate(prompt, output_schema=schema)
+```
+
+Grok child는 기존 `GROK_HOME`의 캐시된 인증을 그대로 사용하며 `auth.json`을 조회·복사하지 않습니다. `USERPROFILE`은 작업 폴더 안의 전용 홈으로 돌리고, 다른 도구의 스킬·MCP·메모리 설정 상속은 환경 변수로 끕니다.
 
 ### 저장 구조
 
@@ -74,7 +85,7 @@ state-root/
 ├─ memory-stream/external-gm.jsonl
 ├─ codex-workspace/            # Codex 사용 시
 ├─ grok-workspace/             # Grok 사용 시
-└─ grok-runtime-home/          # Grok 인증/세션 격리
+└─ grok-runtime-home/          # 0.3 격리 홈(0.4에서는 새로 쓰지 않음)
 ```
 
 `provider_sessions.json`은 Provider native session/thread ID만 저장합니다. 게임의 Save Slot·Run ID 경로 결정은 소비자가 담당합니다.
@@ -89,7 +100,8 @@ The game remains responsible for prompt construction, JSON Schemas, turn validat
 
 - `CodexPersistentSession` keeps one Codex app-server process and one primary thread.
 - `GrokHeadlessSession` uses Grok Build's supported `-p --output-format json --json-schema --resume` flow instead of reimplementing its ACP lifecycle.
+- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification.
 - Provider-native IDs are stored in `provider_sessions.json`.
-- Grok runs under an isolated per-scope `GROK_HOME`; only cached authentication is copied from the user's normal Grok home.
+- Grok uses the existing cached authentication in `GROK_HOME` without inspecting or copying `auth.json`; `USERPROFILE` is redirected to a private workspace home and foreign skill/MCP/memory inheritance is disabled.
 
 The adapters do not contain game-specific prompts, scenario data, or authority rules.

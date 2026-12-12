@@ -196,10 +196,11 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 
 ## 외부 Agent Session Adapter
 
-0.3 기능:
+0.4 기능:
 
 - `CodexPersistentSession`: Codex app-server 1개, Primary Thread 1개, 격리 Utility Thread
 - `GrokHeadlessSession`: 구조화 출력과 Native `--resume`
+- `GrokPersistentSession`(`game_runtime_grok_acp_session`): Grok ACP 자식 프로세스 1개 유지, 저장 범위별 대화 연속성
 - `JsonRpcStdioClient`
 - `ProviderSessionDescriptor`
 - `AppendOnlyConversationStream`
