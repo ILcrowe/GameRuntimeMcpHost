@@ -361,9 +361,10 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             Assert.That(move.result.accepted, Is.True);
             Assert.That(move.result.actionId, Is.Not.Empty);
 
-            int frameBudget = 120;
+            // 배치 모드의 높은 프레임률에서도 동일한 이동 시간 확보
+            double deadline = Time.realtimeSinceStartupAsDouble + 3d;
 
-            while (frameBudget-- > 0 &&
+            while (Time.realtimeSinceStartupAsDouble < deadline &&
                    Vector3.Distance(
                        player.transform.position,
                        new Vector3(2f, 0f, 0f)) > 0.06f)
@@ -431,6 +432,79 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 Application.runInBackground,
                 Is.EqualTo(previousRunInBackground));
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// <summary>
+        /// 입력 명령의 명시적 등록, 인증, 선택 모듈 연결, 해제 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator InputRequiresHandlerAndSessionToken()
+        {
+            var services = new GameObject("InputRuntimeServices");
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"input-runtime-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19965;
+                yield return null;
+
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                const string command = "runtime.input.status";
+                string json = null;
+                yield return PostRpc(descriptor, Rpc(command), value => json = value);
+                StringAssert.Contains("unknown_command", json);
+
+                var handler = services.AddComponent<GameRuntimeInputHandler>();
+                yield return PostRpc(descriptor, Rpc(command), value => json = value,
+                    token: "invalid-token", expectedStatusCode: 401);
+                StringAssert.Contains("unauthorized", json);
+
+                yield return PostRpc(descriptor, Rpc(command), value => json = value);
+                Type driver = Type.GetType(
+                    "lLCroweTool.RuntimeInput.GameInputDriver, lLCroweTool.MCPToolSuite.RuntimeInput");
+                if (driver == null)
+                {
+                    StringAssert.Contains("input_unavailable", json);
+                }
+                else
+                {
+                    StringAssert.Contains("\"result\":{", json);
+                    StringAssert.Contains("\"busy\":", json);
+                    yield return PostRpc(descriptor,
+                        Rpc("runtime.input.key", "\"action\":\"down\",\"key\":\"Space\""),
+                        value => json = value);
+                    StringAssert.Contains("\"active\":true", json);
+                    bridge.StopBridge();
+                    Assert.That(bridge.StartBridge(), Is.True);
+                    descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                        File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                    yield return PostRpc(descriptor, Rpc(command), value => json = value);
+                    StringAssert.Contains("\"active\":false", json);
+                }
+
+                handler.enabled = false;
+                yield return PostRpc(descriptor, Rpc(command), value => json = value);
+                StringAssert.Contains("unknown_command", json);
+
+                Assert.That(bridge.RegisterAll(services, out string error,
+                    GameRuntimeMcpBridge.Bind("runtime.input.key",
+                        _ => GameRuntimeMcpBridge.RuntimeCommandResult.Ok("original"))), Is.True, error);
+                LogAssert.Expect(LogType.Warning,
+                    new System.Text.RegularExpressions.Regex(@"GameRuntimeInputHandler.*runtime\.input\.key"));
+                handler.enabled = true;
+                yield return PostRpc(descriptor, Rpc(command), value => json = value);
+                StringAssert.Contains("unknown_command", json);
+                yield return PostRpc(descriptor, Rpc("runtime.input.key"), value => json = value);
+                StringAssert.Contains("original", json);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(services);
+            }
+            yield return null;
+        }
+#endif
 
         private static string Rpc(
             string command,

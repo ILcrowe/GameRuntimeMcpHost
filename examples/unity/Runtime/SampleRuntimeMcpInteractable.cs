@@ -53,12 +53,21 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         private int interactionCount;
 
+        internal static string DefaultTargetId(GameObject owner)
+        {
+#if UNITY_6000_6_OR_NEWER
+            return $"instance:{owner.GetEntityId()}";
+#else
+            return "instance:" + owner.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+#endif
+        }
+
         /// <summary>
-        /// 명시값이 없으면 현재 GameObject Instance ID를 사용합니다.
+        /// 명시값이 없을 때 사용하는 현재 게임 오브젝트의 세션 식별자
         /// </summary>
         public string RuntimeTargetId =>
             string.IsNullOrWhiteSpace(runtimeTargetId)
-                ? $"instance:{gameObject.GetInstanceID()}"
+                ? DefaultTargetId(gameObject)
                 : runtimeTargetId.Trim();
 
         /// <summary>

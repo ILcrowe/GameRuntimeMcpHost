@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## 미출시
+
+- Unity 개발 환경에서 선택적으로 등록하는 가상 마우스·키보드·문자 입력 명령과 별도 입력 도구 명세 추가
+
 ## 0.4.0 — 2026-12-13
 
 - 배포 모듈 목록에 `game_runtime_grok_acp_session` 추가: 설치 패키지에서도 `GrokPersistentSession` import 가능

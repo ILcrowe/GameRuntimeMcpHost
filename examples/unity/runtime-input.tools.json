@@ -1,0 +1,84 @@
+{
+  "serverName": "unity-runtime-input",
+  "serverVersion": "0.1.0",
+  "tools": [
+    {
+      "name": "runtime_input_status",
+      "command": "runtime.input.status",
+      "description": "가상 입력 상태를 확인합니다. busy가 false일 때 다음 동작을 요청하세요.",
+      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+    },
+    {
+      "name": "runtime_input_mouse",
+      "command": "runtime.input.mouse",
+      "description": "게임 화면 왼쪽 아래가 원점인 픽셀 좌표로 가상 마우스를 조작합니다. drag에는 toX, toY가 필요하며 scroll에는 0이 아닌 축 값이 필요합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {"type": "string", "enum": ["move", "down", "up", "click", "drag", "scroll"]},
+          "x": {"type": "number", "minimum": 0},
+          "y": {"type": "number", "minimum": 0},
+          "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"},
+          "toX": {"type": "number", "minimum": 0},
+          "toY": {"type": "number", "minimum": 0},
+          "steps": {"type": "integer", "minimum": 1, "maximum": 60, "default": 8},
+          "scrollX": {"type": "number", "minimum": -10000, "maximum": 10000},
+          "scrollY": {"type": "number", "minimum": -10000, "maximum": 10000}
+        },
+        "required": ["action", "x", "y"],
+        "anyOf": [
+          {"properties": {"action": {"enum": ["move", "down", "up", "click"]}}},
+          {"properties": {"action": {"enum": ["drag"]}}, "required": ["toX", "toY"]},
+          {
+            "properties": {"action": {"enum": ["scroll"]}},
+            "anyOf": [
+              {"required": ["scrollX"], "properties": {"scrollX": {"exclusiveMinimum": 0}}},
+              {"required": ["scrollX"], "properties": {"scrollX": {"exclusiveMaximum": 0}}},
+              {"required": ["scrollY"], "properties": {"scrollY": {"exclusiveMinimum": 0}}},
+              {"required": ["scrollY"], "properties": {"scrollY": {"exclusiveMaximum": 0}}}
+            ]
+          }
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_input_key",
+      "command": "runtime.input.key",
+      "description": "Unity 입력 시스템의 Key 이름으로 가상 키를 누르거나 놓습니다. 예시 Space, LeftShift, A",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {"type": "string", "enum": ["down", "up", "press"]},
+          "key": {"type": "string", "minLength": 1, "maxLength": 32}
+        },
+        "required": ["action", "key"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_input_text",
+      "command": "runtime.input.text",
+      "description": "게임에서 현재 선택한 입력란으로 문자 이벤트를 보냅니다. UTF-16 기준 최대 256단위입니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 256},
+          "uiToolkit": {
+            "type": "boolean",
+            "default": false,
+            "description": "가상 키보드가 문자를 수신했지만 선택된 UI Toolkit TextField가 바뀌지 않은 경우에만 패널 키 이벤트로 문자를 전달합니다."
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_input_reset",
+      "command": "runtime.input.reset",
+      "description": "대기 중인 동작을 취소하고 가상 입력 장치를 해제합니다.",
+      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+    }
+  ]
+}

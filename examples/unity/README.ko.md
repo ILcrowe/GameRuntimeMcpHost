@@ -26,9 +26,11 @@ examples/unity/
 ├─ README.ko.md
 ├─ README.md
 ├─ game-runtime.tools.json
+├─ runtime-input.tools.json
 │
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
+│  ├─ GameRuntimeInputHandler.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  ├─ SampleRuntimeMcpInteractable.cs
 │  └─ lLCroweTool.GameRuntimeMcpHost.UnitySample.asmdef
@@ -138,6 +140,57 @@ game-runtime-mcp-host `
 ```
 
 Unity Play Mode 또는 Desktop Player 시작 시 `Application.persistentDataPath`에 세션 기술자 생성. Host를 먼저 실행한 경우 다음 Tool 호출에서 최신 세션 자동 탐색.
+
+## 게임 내부 가상 입력
+
+유니티 입력 시스템(Input System)에 가상 마우스와 키보드를 추가합니다. 게임이 장치 이벤트를 받아 처리하며 운영체제 커서 이동, 창 활성화, 버튼 콜백 직접 호출은 하지 않습니다. 기존 입력 시스템만 읽는 게임, 특정 장치만 허용하는 플레이어, 물리 장치에 고정된 입력 바인딩에서는 이벤트가 전달되지 않을 수 있습니다.
+
+### 개발 환경 설정
+
+1. 프로젝트에서 입력 시스템 패키지(`com.unity.inputsystem` 1.4 이상)를 활성화하고 `MCPToolSuite/Runtime/RuntimeInput` 폴더를 어셈블리 정의와 함께 설치합니다.
+2. 이 샘플의 `Runtime/GameRuntimeMcpBridge.cs`와 `Runtime/GameRuntimeInputHandler.cs`를 같은 어셈블리에 둡니다. 이미 브리지를 복사해 사용 중이면 기존 브리지에 변경된 `SessionStopped` 이벤트 선언과 `StopBridge()` 마지막 호출을 반영하세요. 별도 브리지나 두 번째 수신 포트는 필요 없습니다.
+3. 기존 브리지 오브젝트에 `GameRuntimeInputHandler`를 추가하고 재생합니다. 편집기와 개발 빌드(Development Build)에서만 다섯 명령이 등록됩니다. 등록 충돌이 있으면 기존 소유자를 유지하고 입력 묶음 전체를 건너뜁니다.
+4. 저장소 루트에서 호스트를 실행합니다. 여러 게임이 실행 중이면 `--session-file`에 대상 세션 파일의 절대 경로를 지정하세요.
+
+```powershell
+python src/game_runtime_mcp_host.py --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file examples/unity/runtime-input.tools.json
+```
+
+### 기존 진단 도구와 함께 사용
+
+호스트는 명세 파일 하나를 읽습니다. 다음 예시는 기존 진단 명세를 유지하면서 입력 명령을 더한 임시 파일을 만듭니다. 프로젝트 전용 명세를 쓴다면 첫 줄의 경로만 교체하세요. 중복 도구 이름이 있으면 호스트가 시작을 거절합니다.
+
+```powershell
+$base = Get-Content examples/runtime-diagnostics.tools.json -Raw | ConvertFrom-Json
+$extra = Get-Content examples/unity/runtime-input.tools.json -Raw | ConvertFrom-Json
+$base.tools = @($base.tools) + @($extra.tools)
+$combined = New-TemporaryFile
+$base | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $combined.FullName -Encoding utf8NoBOM
+python src/game_runtime_mcp_host.py --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file $combined.FullName
+```
+
+### 호출 순서와 결과
+
+| 도구 | 인자 예시 | 동작 |
+|---|---|---|
+| `runtime_input_status` | `{}` | 현재 장치와 실행 상태 확인 |
+| `runtime_input_mouse` | `{"action":"move","x":320,"y":180}` | 화면 왼쪽 아래가 원점인 픽셀 좌표로 이동 |
+| `runtime_input_mouse` | `{"action":"click","x":320,"y":180,"button":"left"}` | 이동 후 누르고 놓기. 버튼은 `left`, `right`, `middle` 중 선택 |
+| `runtime_input_mouse` | `{"action":"drag","x":80,"y":90,"toX":300,"toY":200,"steps":8}` | 1~60단계로 끌어서 놓기. 기본 8단계 |
+| `runtime_input_mouse` | `{"action":"scroll","x":320,"y":180,"scrollY":-120}` | 축별 −10000~10000 범위에서 `scrollX`, `scrollY` 중 하나 이상을 0 이외로 지정 |
+| `runtime_input_key` | `{"action":"press","key":"Space"}` | 입력 시스템의 `Key` 이름으로 누르고 놓기 |
+| `runtime_input_text` | `{"text":"안녕하세요"}` | 선택된 입력란에 문자 이벤트 전송. UTF-16 기준 1~256단위 |
+| `runtime_input_text` | `{"text":"안녕하세요","uiToolkit":true}` | UI Toolkit 입력란의 문자 전달 누락 보완 |
+| `runtime_input_reset` | `{}` | 대기열 취소 및 가상 장치 제거 |
+
+`uiToolkit`은 기본적으로 꺼져 있습니다. `true`로 지정하면 가상 키보드가 문자를 수신했는데도 현재 선택한 `TextField`의 내용이 바뀌지 않은 경우에만 해당 편집기에 패널 키 이벤트로 문자를 전달합니다. 입력란 값을 직접 대입하거나 버튼 이벤트를 호출하지 않습니다.
+
+마우스와 키보드 모두 `down`으로 누른 뒤 같은 버튼 또는 키에 `up`을 보내 해제할 수 있습니다. 마우스는 두 요청에 모두 화면 안쪽의 `x`, `y`가 필요합니다. 조합키는 `LeftShift` 누름, `A` 한 번 누르기, `LeftShift` 해제 순으로 보냅니다.
+
+- 각 동작의 성공 응답은 접수를 뜻합니다. `runtime_input_status`에서 `busy=false`와 `pending=0`을 확인하고 다음 동작을 보냅니다. 처리 중에는 상태 조회와 초기화만 가능합니다.
+- `active`는 가상 장치 존재 여부이며 `mouseId`, `keyboardId`는 장치 번호입니다. `frame`은 게임 프레임 번호, `x`, `y`는 위치, `buttons`는 눌린 마우스 버튼 비트, `keys`는 눌린 키 목록입니다. `pick`은 해당 위치에서 찾은 UI Toolkit 요소의 참고 정보입니다. 실제 동작 결과는 게임 상태로 확인하세요.
+- 입력 종료 시 초기화를 호출합니다. 입력 없이 30초가 지나거나, 처리기를 비활성화하거나, 브리지 세션을 종료하면 가상 장치를 해제합니다. 호스트 프로세스만 닫으면 유휴 시간 제한까지 장치가 남을 수 있습니다.
+- `unknown_command`이면 처리기 활성화와 등록 충돌을 확인합니다. `input_unavailable`이면 입력 모듈 설치와 입력 시스템 설정을 확인합니다. `input_rejected`이면 응답 메시지의 사유를 확인합니다. `INPUT_BUSY`이면 상태를 조회하고 `INPUT_TIMEOUT`이면 초기화한 뒤 다시 시작합니다.
 
 ## Codex MCP 등록
 

@@ -353,6 +353,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private string sessionPath = string.Empty;
         private volatile bool stopping;
         private bool started;
+        internal event Action SessionStopped;
+
         private bool unityStartInvoked;
         private bool previousRunInBackground;
         private bool logSubscribed;
@@ -779,6 +781,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             activePort = 0;
             stopping = false;
             started = false;
+            SessionStopped?.Invoke();
         }
 
         private bool TryStartListener(

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.SceneManagement;
@@ -406,7 +405,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 QueryTriggerInteraction.Collide);
 
             var uniqueMap =
-                new Dictionary<int, SurroundingObjectResult>();
+                new Dictionary<GameObject, SurroundingObjectResult>();
 
             foreach (Collider hit in hits)
             {
@@ -419,15 +418,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     hit.gameObject,
                     out IGameRuntimeMcpInteractable interactable);
 
-                int instanceId = owner.GetInstanceID();
-
                 var item = new SurroundingObjectResult
                 {
                     targetId = interactable != null
                         ? interactable.RuntimeTargetId
-                        : "instance:" +
-                          instanceId.ToString(
-                              CultureInfo.InvariantCulture),
+                        : SampleRuntimeMcpInteractable.DefaultTargetId(owner),
                     name = interactable != null
                         ? interactable.DisplayName
                         : owner.name,
@@ -442,11 +437,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 };
 
                 if (!uniqueMap.TryGetValue(
-                        instanceId,
+                        owner,
                         out SurroundingObjectResult existing) ||
                     item.distance < existing.distance)
                 {
-                    uniqueMap[instanceId] = item;
+                    uniqueMap[owner] = item;
                 }
             }
 
@@ -667,7 +662,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 surroundingsMask,
                 QueryTriggerInteraction.Collide);
 
-            var visited = new HashSet<int>();
+            var visited = new HashSet<GameObject>();
 
             foreach (Collider hit in hits)
             {
@@ -681,7 +676,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     out IGameRuntimeMcpInteractable interactable);
 
                 if (interactable == null ||
-                    !visited.Add(owner.GetInstanceID()))
+                    !visited.Add(owner))
                 {
                     continue;
                 }

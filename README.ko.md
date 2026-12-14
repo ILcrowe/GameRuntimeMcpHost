@@ -101,16 +101,20 @@ game-runtime-mcp-session-*.json
 
 ## Unity 통합 샘플
 
+[게임 내부 가상 마우스와 키보드 사용법](examples/unity/README.ko.md#게임-내부-가상-입력)에서 개발용 입력 설정과 기존 진단 도구를 함께 쓰는 방법을 확인할 수 있습니다.
+
 하나의 공통 Bridge에 범용 진단과 등록형 게임 명령을 결합한 샘플:
 
 ```text
 examples/unity/
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
+│  ├─ GameRuntimeInputHandler.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  └─ SampleRuntimeMcpInteractable.cs
 ├─ Tests/
 │  └─ GameRuntimeMcpTests.cs
+├─ runtime-input.tools.json
 └─ game-runtime.tools.json
 ```
 
