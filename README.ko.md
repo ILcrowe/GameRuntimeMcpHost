@@ -203,7 +203,7 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 0.4 기능:
 
 - `CodexPersistentSession`: Codex app-server 1개, Primary Thread 1개, 격리 Utility Thread
-- `GrokHeadlessSession`: 구조화 출력과 Native `--resume`
+- `GrokHeadlessSession`: Grok 세션의 공통 기반. 0.4부터 단독 실행은 거절
 - `GrokPersistentSession`(`game_runtime_grok_acp_session`): Grok ACP 자식 프로세스 1개 유지, 저장 범위별 대화 연속성
 - `JsonRpcStdioClient`
 - `ProviderSessionDescriptor`
@@ -318,7 +318,7 @@ codex mcp add game_runtime `
 | `GAME_RUNTIME_MCP_SESSION_INSTANCE` | `--session-instance` |
 | `GAME_RUNTIME_MCP_SESSION_ROLE` | `--session-role` |
 | `GAME_RUNTIME_MCP_TOOLS` | `--tools-file` |
-| `GAME_RUNTIME_GROK_SOURCE_HOME` | 격리 Grok Home용 인증 원본 |
+| `GAME_RUNTIME_GROK_SOURCE_HOME` | 그대로 사용할 기존 Grok 홈(기본값 `GROK_HOME`, 없으면 `~/.grok`) |
 
 명령행 값 우선.
 
@@ -353,7 +353,7 @@ python -m unittest discover -s tests -v
 | 인증 실패 | Runtime 재시작 여부, 읽기 Tool 재호출을 통한 최신 Token 재로딩 |
 | 진단 비활성 | Bridge의 `Enable Diagnostics` |
 | 한글 깨짐 | `python -X utf8`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1` |
-| Grok 개인 설정 상속 | `GrokHeadlessSession`의 격리 `GROK_HOME` |
+| Grok 개인 설정 상속 | `GrokPersistentSession`의 전용 실행 프로필, 작업 폴더 안의 전용 사용자 홈 |
 
 ## 범위
 

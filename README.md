@@ -156,7 +156,7 @@ target gate
 Version 0.4 includes:
 
 - `CodexPersistentSession`
-- `GrokHeadlessSession`
+- `GrokHeadlessSession` (shared base; refuses to launch on its own since 0.4)
 - `GrokPersistentSession` (`game_runtime_grok_acp_session`)
 - `JsonRpcStdioClient`
 - `ProviderSessionDescriptor`
@@ -233,7 +233,7 @@ Open a new client session after changing MCP registration or project-local skill
 | `GAME_RUNTIME_MCP_SESSION_INSTANCE` | `--session-instance` |
 | `GAME_RUNTIME_MCP_SESSION_ROLE` | `--session-role` |
 | `GAME_RUNTIME_MCP_TOOLS` | `--tools-file` |
-| `GAME_RUNTIME_GROK_SOURCE_HOME` | Authentication source for isolated Grok homes |
+| `GAME_RUNTIME_GROK_SOURCE_HOME` | Existing Grok home to use in place (default: `GROK_HOME`, then `~/.grok`) |
 
 Command-line values take precedence.
 

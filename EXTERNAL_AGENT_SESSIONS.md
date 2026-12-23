@@ -46,34 +46,22 @@ result = session.generate(
 
 ### Grok Build
 
-`GrokHeadlessSession`은 직접 ACP lifecycle을 재구현하지 않습니다. Grok Build가 지원하는 headless 계약을 사용합니다.
-
-```text
-grok -p <prompt>
-  --output-format json
-  --json-schema <schema>
-  --resume <sessionId>
-```
-
-각 요청은 bounded subprocess로 실행되고, 응답의 `sessionId`가 `provider_sessions.json`에 저장됩니다. 다음 primary 요청은 같은 ID를 `--resume`으로 이어갑니다. utility 채널은 primary session ID를 덮어쓰지 않습니다.
-
-```python
-from pathlib import Path
-from game_runtime_grok_session import GrokHeadlessSession
-
-session = GrokHeadlessSession(Path("state/grok"))
-result = session.generate(prompt, output_schema=schema)
-```
-
-`GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)은 `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 세션 동의와 게임 전용 실행 프로필 확인 전에는 시작하지 않습니다.
+게임에서는 `GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)을 사용합니다. `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 세션 동의와 게임 전용 실행 프로필을 확인하기 전에는 시작하지 않으며, 지금은 Windows에서만 시작합니다. 사용자가 허락한 뒤, 상태 폴더를 범위로 적은 동의를 함께 넘깁니다.
 
 ```python
 from pathlib import Path
 from game_runtime_grok_acp_session import GrokPersistentSession
+from game_runtime_grok_session import GrokSessionConsent
 
-session = GrokPersistentSession(Path("state/grok"))
+state_root = Path("state/grok").resolve()
+consent = GrokSessionConsent("approved", state_root)  # 사용자가 허락한 뒤에만 만든다
+session = GrokPersistentSession(state_root, consent=consent)
 result = session.generate(prompt, output_schema=schema)
 ```
+
+동의를 넘기지 않았거나, 거절·취소했거나, 동의한 범위가 상태 폴더를 포함하지 않으면 `GrokConsentDenied`가 발생하고 연결·로그인·모델 요청을 시작하지 않습니다. `session.set_consent("cancelled")`는 응답을 기다리던 요청도 중단하고 다음 요청을 막습니다. 저장된 대화는 지우지 않습니다. utility 채널은 primary session ID를 덮어쓰지 않습니다.
+
+`GrokHeadlessSession`(`game_runtime_grok_session`)은 위 클래스의 공통 기반입니다. `grok -p`를 요청마다 실행하는 headless 방식은 실행 프로필을 확인할 수 없어, 0.4부터는 동의를 넘겨도 단독 실행을 `GrokConsentDenied`로 거절합니다.
 
 Grok child는 기존 `GROK_HOME`의 캐시된 인증을 그대로 사용하며 `auth.json`을 조회·복사하지 않습니다. `USERPROFILE`은 작업 폴더 안의 전용 홈으로 돌리고, 다른 도구의 스킬·MCP·메모리 설정 상속은 환경 변수로 끕니다.
 
@@ -94,13 +82,13 @@ state-root/
 
 ## English
 
-GameRuntimeMcpHost 0.3 adds reusable **CLI-backed external-agent session adapters** beside the existing game-runtime RPC transport.
+GameRuntimeMcpHost provides reusable **CLI-backed external-agent session adapters** beside the existing game-runtime RPC transport.
 
 The game remains responsible for prompt construction, JSON Schemas, turn validation, and authoritative state changes. This repository owns provider process transport, native session ID persistence, utility-channel isolation, timeouts, and diagnostics.
 
 - `CodexPersistentSession` keeps one Codex app-server process and one primary thread.
-- `GrokHeadlessSession` uses Grok Build's supported `-p --output-format json --json-schema --resume` flow instead of reimplementing its ACP lifecycle.
-- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification.
+- `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`GrokConsentDenied`), even with consent.
+- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification. Pass `consent=GrokSessionConsent("approved", state_root)` once the user has agreed; the scope must cover the state root. Launching is currently supported on Windows only.
 - Provider-native IDs are stored in `provider_sessions.json`.
 - Grok uses the existing cached authentication in `GROK_HOME` without inspecting or copying `auth.json`; `USERPROFILE` is redirected to a private workspace home and foreign skill/MCP/memory inheritance is disabled.
 
