@@ -41,6 +41,8 @@ game-runtime-mcp-host `
   --tools-file examples\unity\game-runtime.tools.json
 ```
 
+The host looks directly under `LocalLow/<company>/<product>` (Unity's `Application.persistentDataPath`) first and searches all of `LocalLow` only when no matching session is there.
+
 The host may start before the game. The next tool call rediscovers a recreated runtime session. A discovered session is remembered until its descriptor changes or a call fails. A failed call means a connection or HTTP error, not an `ok=false` reply from the runtime.
 
 ## Tool input validation
@@ -81,7 +83,7 @@ game-runtime-mcp-session.json
 game-runtime-mcp-session-*.json
 ```
 
-Without selectors, the newest matching session is chosen when the host searches, then kept until its descriptor changes or a call fails.
+Without selectors, the newest matching session is chosen when the host searches, then kept until its descriptor changes or a call fails. A matching session directly under `LocalLow/<company>/<product>` wins over sessions at other depths, even newer ones.
 
 Details: [`MULTI_RUNTIME_SELECTION.md`](MULTI_RUNTIME_SELECTION.md)
 
@@ -211,7 +213,7 @@ Open a new client session after changing MCP registration or project-local skill
 }
 ```
 
-`instanceId` and `role` are optional selector metadata. Numeric loopback endpoints only. Tokens never belong in logs or MCP responses. The adapter must check the token before it handles the command and answer HTTP 401 only for a token mismatch, because the host treats 401 as a rejection before execution and may resend the call once to a different session.
+`instanceId` and `role` are optional selector metadata. Numeric loopback endpoints only. Tokens never belong in logs or MCP responses. The adapter must check the token before it handles the command and answer HTTP 401 only for a token mismatch, because the host treats 401 as a rejection before execution and may resend the call once to a different session. For automatic discovery, publish the descriptor directly under `LocalLow/<company>/<product>`; a descriptor at another depth is found by the search of all of `LocalLow`, which runs only when nothing there matches.
 
 ## Tool manifests
 

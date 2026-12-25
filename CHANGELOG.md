@@ -9,6 +9,8 @@ All notable changes to this project are documented in this file.
 - 기억한 Session이 연결을 거부하거나 Session Token을 거절(HTTP 401)하면 같은 호출 안에서 재탐색 후 다른 Session일 때 1회 재전송, 명령이 실행됐을 수 있는 실패는 재전송 없음
 - 동작 변경: 기억한 Runtime에 대한 호출이 성공하고 Descriptor가 그대로인 동안에는 다른 파일로 게시된 같은 Product의 더 새로운 Session으로 자동 전환하지 않음
 - Runtime Adapter 계약 명시: Session Token 확인은 명령 처리보다 먼저, HTTP 401은 Token 불일치에만 사용
+- 자동 탐색 순서: `LocalLow/<회사>/<제품>` 바로 아래를 먼저 확인하고, 조건에 맞는 Session이 거기에 없을 때만 `LocalLow` 전체 검색 (Runtime이 켜져 있을 때 탐색하는 호출이 전체 검색을 하지 않음)
+- 동작 변경: `LocalLow/<회사>/<제품>` 바로 아래에 조건에 맞는 Session이 있으면 다른 깊이의 폴더에 있는 더 새로운 Session을 선택하지 않음
 
 ## 0.4.0 — 2026-12-13
 

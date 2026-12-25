@@ -11,7 +11,16 @@ game-runtime-mcp-session.json
 game-runtime-mcp-session-*.json
 ```
 
-선택자가 없으면 탐색할 때 다음 기준으로 선택:
+검색 순서:
+
+```text
+LocalLow/<회사>/<제품> 바로 아래 (Unity의 Application.persistentDataPath)
+-> 조건에 맞는 Descriptor가 거기에 없으면 LocalLow 전체
+```
+
+`<회사>/<제품>` 바로 아래에 조건에 맞는 Descriptor가 있으면 Host는 `LocalLow` 전체를 검색하지 않는다. 이때 더 깊은 폴더나 `LocalLow/<회사>` 바로 아래처럼 다른 깊이에 있는 Descriptor는 더 최근 것이어도 후보가 아니다. 그 자리에 조건에 맞는 것이 없으면(다른 Product의 Descriptor나 읽을 수 없는 파일만 있는 경우 포함) 전체에서 찾는다.
+
+선택자가 없으면 탐색할 때, 후보가 나온 단계 안에서 다음 기준으로 선택:
 
 ```text
 Product가 일치하는 후보
@@ -24,10 +33,10 @@ Host는 Session을 한 번 찾으면 기억하고, 아래 경우 전까지 `Loca
 
 ```text
 기억한 Descriptor가 사라지거나 다시 쓰임
--> 다음 호출에서 전체 재탐색
+-> 다음 호출에서 처음부터 재탐색
 
 호출 실패
--> 기억 폐기, 다음 호출에서 전체 재탐색
+-> 기억 폐기, 다음 호출에서 처음부터 재탐색
 
 기억한 Session이 명령을 실행하지 않고 거절 (연결 거부, 또는 Session Token 불일치로 HTTP 401)
 -> 같은 호출 안에서 재탐색, 다른 Session이 선택되면 1회 재전송
@@ -47,9 +56,9 @@ Runtime이 HTTP 200으로 돌려준 `ok=false` 응답은 연결이 정상이므�
 
 기억한 Runtime의 Descriptor가 다시 쓰이는 중이거나 Runtime이 재시작하는 사이에 호출이 들어오면, 조건에 맞는 다른 Runtime이 선택돼 기억될 수 있다. 그 뒤에는 원래 Runtime이 돌아와도, 새로 기억한 Runtime에 대한 호출이 성공하는 동안 대상이 바뀌지 않는다.
 
-여러 Runtime을 함께 실행하면 Instance마다 파일 이름을 다르게 하고 `--session-instance`·`--session-role`로 대상을 고정한다. 선택자에 맞는 Runtime이 하나일 때 대상이 고정되며, 고정한 대상을 바꾸려면 선택자(등록 인자 또는 환경 변수)를 바꾸고 Host를 다시 시작한다. 선택자 없이 쓰는 Host는 이전 Runtime에 대한 호출이 실패하거나(Runtime 종료 포함) Host가 다시 시작되면 다시 탐색하고, 그때 가장 최근에 갱신된 Descriptor를 고른다.
+여러 Runtime을 함께 실행하면 Instance마다 파일 이름을 다르게 하고 `--session-instance`·`--session-role`로 대상을 고정한다. 선택자에 맞는 Runtime이 하나일 때 대상이 고정되며, 고정한 대상을 바꾸려면 선택자(등록 인자 또는 환경 변수)를 바꾸고 Host를 다시 시작한다. 선택자 없이 쓰는 Host는 이전 Runtime에 대한 호출이 실패하거나(Runtime 종료 포함) Host가 다시 시작되면 다시 탐색하고, 그때 위 검색 순서에서 가장 최근에 갱신된 Descriptor를 고른다.
 
-Host가 탐색할 때(첫 호출, 또는 기억이 풀린 뒤) 조건에 맞는 가장 최근 Descriptor가 이미 종료된 Runtime이 남긴 것이면, 살아 있는 다른 Runtime이 있어도 그 Descriptor가 선택돼 호출이 실패한다. 대개 연결 거부이고, 그 포트를 다른 Runtime이 쓰고 있으면 HTTP 401이다. 남은 Descriptor를 지우거나, 그 Descriptor가 맞지 않는 선택자로 대상을 지정한다. 살아 있는 Runtime을 이미 기억한 Host는 그 호출이 성공하는 동안 영향을 받지 않는다.
+Host가 탐색할 때(첫 호출, 또는 기억이 풀린 뒤) 조건에 맞는 가장 최근 Descriptor가 이미 종료된 Runtime이 남긴 것이면, 살아 있는 다른 Runtime이 있어도 그 Descriptor가 선택돼 호출이 실패한다. 대개 연결 거부이고, 그 포트를 다른 Runtime이 쓰고 있으면 HTTP 401이다. `<회사>/<제품>` 바로 아래에 남은 Descriptor는, 살아 있는 Runtime이 다른 깊이의 폴더에 게시한 Descriptor보다 오래됐어도 먼저 선택된다. 남은 Descriptor를 지우거나, 그 Descriptor가 맞지 않는 선택자로 대상을 지정한다. 살아 있는 Runtime을 이미 기억한 Host는 그 호출이 성공하는 동안 영향을 받지 않는다.
 
 기억한 Runtime이 Descriptor를 남긴 채 종료되면 다음 호출은 연결 거부를 확인한 뒤(Windows에서 약 2초) 다시 찾는다. 그 포트를 다른 Runtime이 이어받아 Token 불일치(HTTP 401)로 거절하면 같은 방식으로 다시 찾는다. 그 포트를 Token을 확인하지 않는 다른 프로그램이 이어받아 HTTP 200과 JSON으로 답하면 호출이 실패하지 않으므로 Host는 다시 찾지 않는다. 이때는 남은 Descriptor를 지운다. 재전송에는 호출 제한 시간이 처음부터 다시 적용되므로, 한 번의 호출이 제한 시간의 약 두 배에 탐색 시간을 더한 만큼 걸릴 수 있다. `DiscoveringRuntimeClient`를 직접 쓰면서 호출 제한 시간을 약 2초 이하로 주면, 연결 거부 대신 Timeout으로 실패하고 다음 호출에서 다시 찾는다.
 

@@ -55,6 +55,8 @@ game-runtime-mcp-host `
   --tools-file examples\unity\game-runtime.tools.json
 ```
 
+`LocalLow/<회사>/<제품>` 바로 아래(Unity `Application.persistentDataPath`)를 먼저 확인하고, 조건에 맞는 Session이 거기에 없을 때만 `LocalLow` 전체 검색.
+
 Host 선실행 지원. Runtime 재시작 뒤 다음 Tool 호출에서 최신 Session 재탐색. 찾은 Session은 Descriptor가 바뀌거나 호출이 실패할 때까지 기억. 호출 실패는 연결·HTTP 오류이며, Runtime의 `ok=false` 응답은 해당 없음.
 
 ## Tool 입력 검증
@@ -95,7 +97,7 @@ game-runtime-mcp-session.json
 game-runtime-mcp-session-*.json
 ```
 
-선택자가 없으면 탐색할 때 Product가 일치하는 가장 최근 Session 선택. 선택한 뒤에는 Descriptor가 바뀌거나 호출이 실패할 때까지 유지.
+선택자가 없으면 탐색할 때 Product가 일치하는 가장 최근 Session 선택. `LocalLow/<회사>/<제품>` 바로 아래에 일치하는 Session이 있으면 다른 깊이의 Session은 더 최근이어도 선택 안 함. 선택한 뒤에는 Descriptor가 바뀌거나 호출이 실패할 때까지 유지.
 
 상세: [`MULTI_RUNTIME_SELECTION.ko.md`](MULTI_RUNTIME_SELECTION.ko.md)
 
@@ -296,6 +298,7 @@ codex mcp add game_runtime `
 - 실행별 Token
 - Token의 Log·MCP 응답 노출 금지
 - Token 확인은 명령 처리보다 먼저, HTTP 401은 Token 불일치에만 사용. Host는 401을 실행 전 거절로 보고 다른 Session으로 1회 재전송 가능
+- 자동 탐색 대상은 `LocalLow/<회사>/<제품>` 바로 아래 게시 권장. 다른 깊이의 Descriptor는 그 자리에 조건에 맞는 것이 없을 때 `LocalLow` 전체 검색으로 탐색
 
 ## Tool Manifest
 

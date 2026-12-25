@@ -1,8 +1,10 @@
+import fnmatch
 import gc
 import http.client
 import io
 import json
 import os
+import random
 import tempfile
 import time
 import unittest
@@ -733,7 +735,7 @@ class DiscoveringRuntimeClientMemoryTests(unittest.TestCase):
 
     def test_confirms_selection_by_reading_only_the_found_file(self):
         sibling = _write_session(self.first.with_name("session-other.json"), 18776)
-        nested = _write_session(self.first.parent / "Sub" / "session.json", 18779)
+        _write_session(self.first.parent / "Sub" / "session.json", 18779)
         time.sleep(0.01)
         _write_session(self.first, 18761)
 
@@ -741,9 +743,10 @@ class DiscoveringRuntimeClientMemoryTests(unittest.TestCase):
             self.client.call("runtime.status", {})
 
         read = [recorded.args[0] for recorded in loaded.call_args_list]
-        # 전체 탐색이 후보를 한 번씩 읽고, 그 뒤 확인과 RuntimeClient는 고른 파일만 읽는다.
-        self.assertEqual(sorted(read[:3]), sorted([self.first, sibling, nested]))
-        self.assertEqual(read[3:], [self.first, self.first])
+        # 탐색이 제품 폴더 바로 아래의 후보를 한 번씩 읽고(더 깊은 Sub의 파일은 읽지 않는다),
+        # 그 뒤 확인과 RuntimeClient는 고른 파일만 읽는다.
+        self.assertEqual(sorted(read[:2]), sorted([self.first, sibling]))
+        self.assertEqual(read[2:], [self.first, self.first])
 
     def test_does_not_remember_descriptor_replaced_during_discovery(self):
         session = self.root / "Company" / "Selected" / "session.json"
@@ -1285,6 +1288,264 @@ class DescriptorSelectionRuleTests(unittest.TestCase):
                     ),
                     expected,
                 )
+
+
+class DiscoverSearchOrderTests(unittest.TestCase):
+    """LocalLow/<회사>/<제품> 바로 아래를 먼저 보고, 맞는 Session이 거기에 없을 때만 전체를 훑는 순서."""
+
+    BASE_NS = 1_700_000_000_000_000_000
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "LocalLow"
+        self.root.mkdir()
+
+    def _use_separate_root(self, label: str) -> None:
+        """subTest마다 서로의 Session이 보이지 않게 탐색 뿌리를 따로 둡니다."""
+        self.root = self.base / label
+        self.root.mkdir()
+
+    def _stamp(self, path: Path, age: int) -> Path:
+        """수정 시각을 정합니다. age가 클수록 최근입니다."""
+        stamp = self.BASE_NS + age * 1_000_000_000
+        os.utime(path, ns=(stamp, stamp))
+        return path
+
+    def _session(self, *parts: str, age: int = 0, **descriptor) -> Path:
+        path = _write_session(self.root.joinpath(*parts), 18761, **descriptor)
+        return self._stamp(path, age)
+
+    def _find(self, name: str = "session.json", product: str | None = "Game", **selectors) -> Path:
+        return discover_session_file(self.root, name, product, **selectors)
+
+    def _find_without_full_scan(self, *args, **selectors) -> Path:
+        with patch.object(Path, "rglob") as full_scan:
+            found = self._find(*args, **selectors)
+        full_scan.assert_not_called()
+        return found
+
+    def test_session_under_company_product_is_found_without_full_scan(self):
+        session = self._session("Company", "Game", "session.json")
+
+        self.assertEqual(self._find_without_full_scan(), session)
+
+    def test_instance_suffixed_file_is_found_without_full_scan(self):
+        session = self._session("Company", "Game", "session-client-01.json")
+
+        self.assertEqual(
+            self._find_without_full_scan(instance_id="client-01"), session
+        )
+
+    def test_wildcard_session_name_is_found_without_full_scan(self):
+        session = self._session("Company", "Game", "session-a.json")
+
+        self.assertEqual(self._find_without_full_scan("session-*.json"), session)
+
+    def test_newest_wins_among_company_product_sessions(self):
+        self._session("Company", "First", "session.json", age=2)
+        self._session("Company", "Second", "session-b.json", age=1)
+        newest = self._session("Other", "Third", "session.json", age=3)
+
+        self.assertEqual(self._find_without_full_scan(), newest)
+
+    def test_selectors_apply_to_company_product_sessions(self):
+        cases = [
+            ("product", {"product": "OtherGame"}, {}),
+            ("instance", {"instance_id": "client-02"}, {"instance_id": "client-01"}),
+            ("role", {"role": "host"}, {"role": "client"}),
+        ]
+        for label, newer_descriptor, selectors in cases:
+            with self.subTest(label):
+                self._use_separate_root(label)
+                wanted = self._session(
+                    "Company", "Wanted", "session.json", age=1, **selectors
+                )
+                self._session(
+                    "Company", "Newer", "session.json", age=5, **newer_descriptor
+                )
+
+                self.assertEqual(self._find_without_full_scan(**selectors), wanted)
+
+    def test_company_product_session_wins_over_newer_sessions_at_other_depths(self):
+        session = self._session("Company", "Game", "session.json", age=1)
+        self._session("Company", "Game", "Saves", "session.json", age=2)
+        self._session("Company", "session.json", age=3)
+        self._session("session.json", age=4)
+
+        self.assertEqual(self._find(), session)
+
+    def test_full_scan_finds_sessions_at_other_depths(self):
+        cases = [
+            ("LocalLow 바로 아래", ()),
+            ("회사 폴더 바로 아래", ("Company",)),
+            ("제품 폴더보다 한 단계 깊음", ("Company", "Game", "Saves")),
+            ("제품 폴더보다 세 단계 깊음", ("Company", "Game", "a", "b", "c")),
+        ]
+        for label, folders in cases:
+            with self.subTest(label):
+                self._use_separate_root(label)
+                session = self._session(*folders, "session.json")
+
+                self.assertEqual(self._find(), session)
+
+    def test_full_scan_finds_instance_suffixed_file_at_other_depth(self):
+        session = self._session("Company", "Game", "Saves", "session-client-01.json")
+
+        self.assertEqual(self._find(instance_id="client-01"), session)
+
+    def test_full_scan_still_picks_newest_across_depths(self):
+        self._session("Company", "session.json", age=1)
+        newest = self._session("Company", "Game", "Saves", "session.json", age=3)
+        self._session("Company", "Game", "Saves", "Slot", "session.json", age=2)
+
+        self.assertEqual(self._find(), newest)
+
+    def test_full_scan_runs_when_company_product_session_fails_selectors(self):
+        cases = [
+            ("product", {"product": "OtherGame"}, {}),
+            ("instance", {"instance_id": "client-02"}, {"instance_id": "client-01"}),
+            ("role", {"role": "host"}, {"role": "client"}),
+        ]
+        for label, shallow_descriptor, selectors in cases:
+            with self.subTest(label):
+                self._use_separate_root(label)
+                self._session(
+                    "Company", "Game", "session.json", age=5, **shallow_descriptor
+                )
+                deeper = self._session(
+                    "Company", "Game", "Saves", "session.json", age=1, **selectors
+                )
+
+                self.assertEqual(self._find(**selectors), deeper)
+
+    def test_full_scan_runs_when_company_product_session_is_unreadable(self):
+        for label, text in (("깨진 JSON", "{"), ("객체가 아닌 JSON", "[]")):
+            with self.subTest(label):
+                self._use_separate_root(label)
+                broken = self.root / "Company" / "Game" / "session.json"
+                broken.parent.mkdir(parents=True)
+                broken.write_text(text, encoding="utf-8")
+                self._stamp(broken, 5)
+                deeper = self._session(
+                    "Company", "Game", "Saves", "session.json", age=1
+                )
+
+                self.assertEqual(self._find(), deeper)
+
+    def test_missing_session_reports_same_error_after_full_scan(self):
+        self._session("Company", "Game", "other.json")
+        real_rglob = Path.rglob
+
+        with patch.object(
+            Path, "rglob", autospec=True, side_effect=real_rglob
+        ) as full_scan:
+            with self.assertRaises(FileNotFoundError) as caught:
+                self._find(instance_id="client-01", role="client")
+
+        self.assertEqual(
+            str(caught.exception),
+            "No runtime session matching 'session.json' "
+            "(product='Game', instance='client-01', role='client') "
+            f"was found under {self.root}.",
+        )
+        self.assertEqual(
+            [call.args for call in full_scan.call_args_list],
+            [(self.root, "session.json"), (self.root, "session-*.json")],
+        )
+
+    def test_search_order_matches_reference_on_random_trees(self):
+        """무작위 폴더에서 '제품 폴더 바로 아래에 맞는 것이 있으면 그중 최신, 없으면 전체에서 최신'과 대조합니다."""
+        rng = random.Random(20261226)
+        folder_names = ["Company", "Studio", "Game", "Other", "Saves"]
+        file_names = [
+            "session.json",
+            "session-a.json",
+            "session-b.json",
+            "other.json",
+            "session.txt",
+        ]
+        queries = [
+            (name, product, instance_id, role)
+            for name in ("session.json", "session-*.json")
+            for product in (None, "Game", "Other")
+            for instance_id in (None, "a")
+            for role in (None, "host")
+        ]
+        compared = 0
+        chosen_depths: set[int] = set()
+
+        for tree_index in range(40):
+            root = self.root / f"tree-{tree_index}"
+            root.mkdir()
+            ages = list(range(64))
+            rng.shuffle(ages)
+            for _ in range(rng.randint(0, 14)):
+                folders = [rng.choice(folder_names) for _ in range(rng.randint(0, 4))]
+                path = root.joinpath(*folders, rng.choice(file_names))
+                if path.exists():
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if rng.random() < 0.15:
+                    path.write_text(rng.choice(["{", "[]", ""]), encoding="utf-8")
+                else:
+                    descriptor = {"product": rng.choice(["Game", "Other"])}
+                    if rng.random() < 0.5:
+                        descriptor["instanceId"] = rng.choice(["a", "b"])
+                    if rng.random() < 0.5:
+                        descriptor["role"] = rng.choice(["host", "client"])
+                    path.write_text(json.dumps(descriptor), encoding="utf-8")
+                self._stamp(path, ages.pop())
+
+            for name, product, instance_id, role in queries:
+                expected = self._reference_choice(root, name, product, instance_id, role)
+                try:
+                    actual = discover_session_file(root, name, product, instance_id, role)
+                except FileNotFoundError:
+                    actual = None
+
+                self.assertEqual(
+                    actual, expected, (tree_index, name, product, instance_id, role)
+                )
+                compared += 1
+                if actual is not None:
+                    chosen_depths.add(len(actual.relative_to(root).parts) - 1)
+
+        self.assertEqual(compared, 40 * len(queries))
+        self.assertTrue({0, 1, 2, 3}.issubset(chosen_depths), chosen_depths)
+
+    @staticmethod
+    def _reference_choice(
+        root: Path,
+        name: str,
+        product: str | None,
+        instance_id: str | None,
+        role: str | None,
+    ) -> Path | None:
+        patterns = [name]
+        if "*" not in name:
+            stem, suffix = os.path.splitext(name)
+            patterns.append(f"{stem}-*{suffix}")
+
+        matching: list[Path] = []
+        for folder, _, files in os.walk(root):
+            for file_name in files:
+                if not any(fnmatch.fnmatchcase(file_name, item) for item in patterns):
+                    continue
+                path = Path(folder) / file_name
+                try:
+                    descriptor = load_json(path)
+                except ValueError:
+                    continue
+                if _descriptor_matches(path, descriptor, product, instance_id, role):
+                    matching.append(path)
+
+        under_product = [
+            path for path in matching if len(path.relative_to(root).parts) == 3
+        ]
+        pool = under_product or matching
+        return max(pool, key=lambda item: item.stat().st_mtime_ns) if pool else None
 
 
 class McpHostTests(unittest.TestCase):

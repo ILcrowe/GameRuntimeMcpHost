@@ -38,6 +38,8 @@ Host의 책임: 전송과 Session 선택.
 3. `role`
 4. 일치 후보 중 최신 Descriptor
 
+`LocalLow/<회사>/<제품>` 바로 아래에 일치 후보가 있으면 그 안에서만 선택. 거기에 없을 때만 `LocalLow` 전체에서 선택. 다른 깊이의 폴더에 있는 Descriptor는 더 최신이어도 앞의 경우에는 후보 아님.
+
 Descriptor에 `instanceId`가 없으면 `game-runtime-mcp-session-client-01.json` 같은 파일명 접미사로 Instance 선택 가능.
 
 `role` 선택은 Descriptor의 `role` 필드 필요.

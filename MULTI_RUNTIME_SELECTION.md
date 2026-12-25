@@ -11,14 +11,23 @@ game-runtime-mcp-session.json
 game-runtime-mcp-session-*.json
 ```
 
-Without selectors, the newest matching product descriptor wins when the host searches.
+The host searches in two steps:
+
+```text
+directly under LocalLow/<company>/<product> (Unity's Application.persistentDataPath)
+-> all of LocalLow, only when no matching descriptor is there
+```
+
+When a matching descriptor sits directly under `<company>/<product>`, the host does not search the rest of `LocalLow`. Descriptors at other depths, such as a deeper folder or directly under `LocalLow/<company>`, are then not candidates even when they are newer. When nothing there matches (including when it only holds descriptors of another product or unreadable files), the host searches all of `LocalLow`.
+
+Without selectors, the newest matching product descriptor wins within the step that produced candidates.
 
 ## When selection happens
 
 The host remembers the session it found and does not search `LocalLow` again until one of these happens:
 
-- The remembered descriptor disappears or is rewritten: the next call runs the full search again.
-- A call fails: the host forgets the session and the next call runs the full search again.
+- The remembered descriptor disappears or is rewritten: the next call searches again from the start.
+- A call fails: the host forgets the session and the next call searches again from the start.
 - The remembered session rejects the call without running the command, either by refusing the connection or by answering HTTP 401 because the session token does not match: the host searches again within the same call and resends once if a different session is selected.
 
 A session that rejects the call right after it was found returns the error without another search. The host also does not resend when the new search selects the same session again.
@@ -35,9 +44,9 @@ While calls to the remembered runtime succeed and its descriptor is unchanged, a
 
 If a call arrives while the remembered runtime's descriptor is being rewritten or the runtime is restarting, another matching runtime can be selected and remembered. After that, the target does not change while calls to the newly remembered runtime succeed, even when the original runtime comes back.
 
-When several runtimes run together, give each instance its own file name and pin the target with `--session-instance` and `--session-role`. The target is pinned when exactly one runtime matches the selectors. To change a pinned target, change the selectors (registration arguments or environment variables) and restart the host. A host without selectors searches again after a call to the previous runtime fails (including when that runtime has exited) or the host restarts, and then picks the most recently updated descriptor.
+When several runtimes run together, give each instance its own file name and pin the target with `--session-instance` and `--session-role`. The target is pinned when exactly one runtime matches the selectors. To change a pinned target, change the selectors (registration arguments or environment variables) and restart the host. A host without selectors searches again after a call to the previous runtime fails (including when that runtime has exited) or the host restarts, and then picks the most recently updated descriptor in the search order above.
 
-When the host searches (on the first call, or after it forgot the session) and the most recently updated matching descriptor was left behind by a runtime that has exited, that descriptor is still selected and the call fails even when another runtime is alive. The failure is usually a refused connection, or HTTP 401 when another runtime now uses that port. Delete the leftover descriptor, or name the target with selectors that the leftover descriptor does not match. A host that already remembers a live runtime is not affected while its calls succeed.
+When the host searches (on the first call, or after it forgot the session) and the most recently updated matching descriptor was left behind by a runtime that has exited, that descriptor is still selected and the call fails even when another runtime is alive. The failure is usually a refused connection, or HTTP 401 when another runtime now uses that port. A leftover descriptor directly under `<company>/<product>` is selected even when it is older than a descriptor that a live runtime published at another depth. Delete the leftover descriptor, or name the target with selectors that the leftover descriptor does not match. A host that already remembers a live runtime is not affected while its calls succeed.
 
 If the remembered runtime exits and leaves its descriptor behind, the next call waits for the connection to be refused (about two seconds on Windows) before it searches again. If another runtime has taken over that port and rejects the token with HTTP 401, the host searches again the same way. If a program that does not check the token has taken over that port and answers HTTP 200 with JSON, the call does not fail, so the host does not search again. Delete the leftover descriptor in that case. The resend gets the full call timeout again, so one call can take about twice the call timeout plus the search time. Code that uses `DiscoveringRuntimeClient` directly with a call timeout of about two seconds or less gets a timeout instead of a refused connection, and the next call searches again.
 

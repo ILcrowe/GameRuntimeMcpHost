@@ -12,6 +12,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -680,6 +681,36 @@ def _descriptor_matches(
     return True
 
 
+def _matching_descriptors(
+    found: Iterable[Path],
+    product: str | None,
+    instance_id: str | None,
+    role: str | None,
+) -> list[Path]:
+    """찾은 경로 중 읽을 수 있고 선택 조건에 맞는 Descriptor만 찾은 순서대로 남깁니다."""
+
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    for path in found:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+
+        try:
+            session = load_json(path)
+        except (OSError, ValueError, json.JSONDecodeError):
+            continue
+
+        if not _descriptor_matches(path, session, product, instance_id, role):
+            continue
+
+        candidates.append(path)
+
+    return candidates
+
+
 def discover_session_file(
     local_low_root: Path,
     session_name: str,
@@ -687,25 +718,27 @@ def discover_session_file(
     instance_id: str | None = None,
     role: str | None = None,
 ) -> Path:
-    candidates: list[Path] = []
-    seen: set[Path] = set()
+    patterns = _session_search_patterns(session_name)
 
-    for pattern in _session_search_patterns(session_name):
-        for path in local_low_root.rglob(pattern):
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-
-            try:
-                session = load_json(path)
-            except (OSError, ValueError, json.JSONDecodeError):
-                continue
-
-            if not _descriptor_matches(path, session, product, instance_id, role):
-                continue
-
-            candidates.append(path)
+    # Unity의 Application.persistentDataPath는 LocalLow/<회사>/<제품>이다.
+    # 그 바로 아래를 먼저 보고, 조건에 맞는 Descriptor가 거기에 없을 때만 전체를 훑는다.
+    candidates = _matching_descriptors(
+        (
+            path
+            for pattern in patterns
+            for path in local_low_root.glob(f"*/*/{pattern}")
+        ),
+        product,
+        instance_id,
+        role,
+    )
+    if not candidates:
+        candidates = _matching_descriptors(
+            (path for pattern in patterns for path in local_low_root.rglob(pattern)),
+            product,
+            instance_id,
+            role,
+        )
 
     if not candidates:
         filters = []
