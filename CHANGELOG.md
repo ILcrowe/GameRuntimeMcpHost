@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 단일 실행 파일 `game-runtime-mcp-host.exe`(`rust/`): MCP Host를 Rust로 옮긴 Windows x64 배포본. Python 없이 실행, 외부 crate 없음, 명령행 옵션·환경 변수는 Python Host와 같음
+- 같은 동작의 기준은 Python 3.12.0에서 돌린 Python Host. Python Host는 계속 동작의 기준이며 그대로 사용 가능
+- 실행 파일만의 거절: http가 아닌 `endpoint`, loopback 숫자 주소가 아닌 연결 대상 표기, 숫자만으로 적지 않았거나 65535를 넘는 포트. 프록시 설정은 쓰지 않음. 전체 목록은 `NATIVE_HOST.ko.md`의 "알고 두는 차이"
+- 두 구현 대조 테스트 `tests/parity`와 Python 3.12.0 표준 라이브러리에서 뽑은 정답 표(`rust/testdata`)
+- GitHub Actions: Rust 단위 테스트·빌드·대조 작업 추가, `v*` 태그에서 실행 파일과 SHA-256을 Release 초안에 첨부
+- 패키징 계약 테스트: `rust/Cargo.toml`과 `pyproject.toml`의 버전 일치
 - Unity 개발 환경에서 선택적으로 등록하는 가상 마우스·키보드·문자 입력 명령과 별도 입력 도구 명세 추가
 - 자동 탐색으로 찾은 Session 기억: Descriptor가 바뀌거나 호출이 실패하기 전에는 Tool 호출마다 `LocalLow`를 다시 검색하지 않음
 - 기억한 Session이 연결을 거부하거나 Session Token을 거절(HTTP 401)하면 같은 호출 안에서 재탐색 후 다른 Session일 때 1회 재전송, 명령이 실행됐을 수 있는 실패는 재전송 없음

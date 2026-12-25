@@ -1,0 +1,187 @@
+# Single executable (`game-runtime-mcp-host.exe`)
+
+[한국어](NATIVE_HOST.ko.md)
+
+The MCP host without Python: the Python host (`src/game_runtime_mcp_host.py`) ported to Rust as one executable.
+
+```text
+MCP client
+  -> stdio
+  -> game-runtime-mcp-host.exe
+  -> 127.0.0.1 HTTP RPC + per-session token
+  -> game-owned runtime adapter
+```
+
+| Item | Value |
+|---|---|
+| Target | Windows x64 (Windows 10 or later; checked on Windows 11) |
+| Size | About 0.7 MB |
+| Needs | Nothing. No Python and no Visual C++ redistributable (the C runtime is linked in; only DLLs that ship with Windows are used) |
+| External Rust crates | None |
+| Signature | None |
+
+Included: the MCP host (transport, tool input validation, session discovery, selection, and memory).
+
+Not included: the external agent session adapters (`game_runtime_*_session.py`). Those still need Python.
+
+## Get it
+
+- `game-runtime-mcp-host.exe` attached to a GitHub release. Check it against `game-runtime-mcp-host.exe.sha256`, which is attached next to it.
+- When there is no release, build it yourself.
+
+```powershell
+(Get-FileHash .\game-runtime-mcp-host.exe -Algorithm SHA256).Hash.ToLower()
+Get-Content .\game-runtime-mcp-host.exe.sha256
+```
+
+## Build
+
+Rust stable and the Visual Studio C++ build tools. No crates are downloaded, so the build works offline. Checked with Rust 1.100.0.
+
+```powershell
+cd rust
+cargo build --release
+# rust\target\release\game-runtime-mcp-host.exe
+```
+
+## Use
+
+The command-line options and environment variables are the same as the Python host's (see "Quick start" and "Environment variables" in the [README](README.md)). Put the path of the executable where `python -X utf8 …\game_runtime_mcp_host.py` was. `PYTHONIOENCODING` and `PYTHONUTF8` are not needed.
+
+```json
+{
+  "mcpServers": {
+    "game_runtime": {
+      "command": "C:/path/to/game-runtime-mcp-host.exe",
+      "args": [
+        "--session-name",
+        "game-runtime-mcp-session.json",
+        "--session-product",
+        "UnityGameRuntime",
+        "--tools-file",
+        "C:/path/to/game-runtime.tools.json"
+      ]
+    }
+  }
+}
+```
+
+```powershell
+codex mcp add game_runtime `
+  -- C:\path\to\game-runtime-mcp-host.exe `
+  --session-name game-runtime-mcp-session.json `
+  --session-product UnityGameRuntime `
+  --tools-file C:\path\to\game-runtime.tools.json
+```
+
+The tool manifest (`--tools-file`) is not inside the executable. Point it at a file in your game or in this repository's `examples/`.
+
+## What "the same behavior" means
+
+The reference is **the Python host run on Python 3.12.0 the way the README runs it (`python -X utf8`, `PYTHONUTF8=1`)**.
+
+For the same input, these must be the same:
+
+```text
+the bytes written to stdout (MCP responses, error text, the \r\n line ends)
+the request the runtime receives (request line, header order and values, body)
+the exit code
+which session descriptor is chosen, and when the host searches again and resends
+```
+
+A difference is a defect in the executable. The only exceptions are the "Known differences" below.
+
+The Python host run on another Python version (3.10, 3.13, and so on) can differ by as much as that version's standard library differs from 3.12.0. Examples: whether an IPv6 address that embeds an IPv4 address counts as loopback, details of URL parsing, and the Unicode version.
+
+## Known differences
+
+| Input | Python host (3.12.0) | Single executable |
+|---|---|---|
+| An `endpoint` that is not an http address (`https:`, `ftp:`, `file:`, `data:`, and so on) | urllib opens it that way. `file:` and `data:` read that content as the runtime's response | Error `Runtime endpoint must use the http scheme.` No connection is made |
+| An address that passes the loopback check but has other characters in the connection target (`http://user@127.0.0.1:…`, `http://[::1%1]:…`) | Tries to connect to the name with those characters in it | Error `Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).` No connection is made |
+| A port not written in plain digits (`+8765`, `8_765`, `-1`), or a port above 65535 | Connects with the value `int()` read. Above 65535 it connects to the port the operating system truncates it to (81221 becomes 15685) | Error `Runtime endpoint port must be a number from 0 to 65535 written in plain digits.` No connection is made |
+| Proxy settings (the `http_proxy` environment variable and so on) | urllib sends the request, with the session token in it, to the proxy | Does not use a proxy; connects straight to loopback |
+| JSON nested deeper than 1,000 levels (messages, runtime responses) | Reads up to 1,497 levels counting the whole message | Reads up to 1,000 levels. Past that it answers `-32603` with the same sentence as Python. The sentence names whether the value at that depth was an array or an object, so one word can differ when the two alternate |
+| Invalid UTF-8 bytes on stdin that come back in the answer (in `id`, for example) | Writes the raw bytes. stdout is then not valid UTF-8 | Writes `\udcXX` |
+| An answer that contains a lone surrogate (`\ud800` and so on) | Exits while writing to stdout (exit code 1) | Writes `\udXXX` and keeps handling the next message |
+| The `User-Agent` the runtime receives | `Python-urllib/3.12` | `game-runtime-mcp-host/<version>` |
+| `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
+
+The three refusals and the proxy row close ways a descriptor could point outside loopback. With a correct descriptor (`http://127.0.0.1:<port>/`) there is no difference.
+
+The same list in machine-readable form is `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together.
+
+## Verification
+
+Three layers. All are generated and run on the reference version (Python 3.12.0).
+
+| Layer | Location | What it holds | Cases |
+|---|---|---|---|
+| Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random input: name matching (fnmatch), paths, the user folder, the endpoint check, URL parsing, redirect URLs, case conversion | 7,119 |
+| Call table | `rust/testdata/python312_calls.jsonl` | The call path of the Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome) | 1,504 |
+| Process parity | `tests/parity` | Both implementations started for real, given the same input in the same folder against the same fake runtime, with stdout and the requests the runtime received compared | 1,349 (19 of them known differences) |
+
+```powershell
+# Rust unit tests (they include both tables)
+cd rust
+cargo test --release
+
+# Process parity. Build the executable first
+cargo build --release
+cd ..\tests
+py -3.12 -X utf8 -m unittest parity.test_parity -v
+```
+
+- The parity test is skipped when Python is not 3.12.0 or the executable is missing. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead of skipping.
+- `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location.
+- `GAME_RUNTIME_MCP_PARITY_SELFCHECK=1` compares the Python host with itself, which checks the parity tooling.
+- During development, `py -3.12 -X utf8 -m parity --candidate native [--only group] [--case input]` (run in `tests`) shows the differences and both records directly.
+
+Regenerating the tables:
+
+```powershell
+py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\unicode_table.rs
+py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
+py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
+```
+
+`--scale N` multiplies the random input by N. The repository keeps the tables at the default size.
+
+GitHub Actions runs, on Python 3.12.0: a check that the tables match the ones in the repository, the Rust unit tests, the build, and the process parity. Pushing a tag that starts with `v` attaches the executable that passed the same checks, and its SHA-256, to a **draft** release. A person publishes it.
+
+## Changing host behavior
+
+1. Change the Python host.
+2. Port the same behavior to `rust/src`.
+3. Add input that shows the new behavior to a group in `tests/parity`.
+4. If the use of the standard library changed, regenerate the tables.
+5. Run the three verification layers above.
+
+Behavior that is different on purpose goes into `tests/parity/known_differences.py` and the table in this document, with the reason.
+
+## Measurements
+
+Windows 11, a fake runtime on the same machine (a Python socket server), an explicit session file, Python 3.12.0. Medians.
+
+| Item | Python host | Single executable |
+|---|---|---|
+| Process start to the `initialize` response (25 runs) | 90 ms | 4 ms |
+| One `tools/call` (300 calls) | 13 ms | 0.5 ms |
+| One `ping` (300 calls) | 0.013 ms | 0.010 ms |
+| Memory (working set after the calls) | 27 MB | 5 MB |
+
+The time the runtime takes to handle a command is not included. A real game adds that.
+
+## An unsigned executable
+
+- It is not signed, so Windows may show a warning when you run it from Explorer.
+- When an MCP client starts it as a process, a copy carrying the "downloaded from the internet" mark ran as is.
+- Check a downloaded file against its SHA-256, or build it yourself.
+
+## Not checked
+
+- Running on Windows 10 or on ARM64 Windows
+- Paths longer than 260 characters, symbolic links (junctions are covered by the parity test), descriptors on network drives
+- What SmartScreen does when the file is run from Explorer
+- Machines with the Windows system proxy turned on (the proxy environment variable is covered)
+- How Korean text shows when stdin and stdout are a console instead of pipes

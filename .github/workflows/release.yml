@@ -1,0 +1,73 @@
+name: 단일 실행 파일 Release
+
+# `v`로 시작하는 태그를 올리면 실행 파일을 빌드·검증해 Release 초안에 붙인다.
+# 초안으로만 만든다. 공개는 사람이 GitHub에서 직접 누른다.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 빌드 · 대조 · Release 초안
+    runs-on: windows-latest
+
+    steps:
+      - name: 저장소 Checkout
+        uses: actions/checkout@v4
+
+      - name: Python 3.12.0 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.0"
+
+      - name: Rust 설정
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: 태그와 실행 파일 버전 일치 확인
+        run: |
+          $version = (Select-String -Path rust/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} does not match rust/Cargo.toml version $version"
+          }
+
+      - name: Rust 단위 테스트
+        working-directory: rust
+        run: cargo test --release --locked
+
+      - name: 단일 실행 파일 빌드
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Python Host와 대조
+        working-directory: tests
+        env:
+          GAME_RUNTIME_MCP_PARITY_REQUIRED: "1"
+        run: python -X utf8 -m unittest parity.test_parity -v
+
+      - name: 첨부 파일과 SHA-256 준비
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item rust/target/release/game-runtime-mcp-host.exe release/
+          $hash = (Get-FileHash release/game-runtime-mcp-host.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash *game-runtime-mcp-host.exe" | Out-File -Encoding ascii release/game-runtime-mcp-host.exe.sha256
+          Get-Content release/game-runtime-mcp-host.exe.sha256
+
+      - name: Release 초안에 첨부
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --draft --verify-tag --title $tag --notes "단일 실행 파일(Windows x64, 서명 없음). 사용법과 Python Host와의 차이는 NATIVE_HOST.ko.md / NATIVE_HOST.md, 바뀐 점은 CHANGELOG.md."
+            if ($LASTEXITCODE -ne 0) { throw "could not create the draft release" }
+          }
+          gh release upload $tag release/game-runtime-mcp-host.exe release/game-runtime-mcp-host.exe.sha256 --clobber
+          if ($LASTEXITCODE -ne 0) { throw "could not upload the release files" }

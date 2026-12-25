@@ -29,3 +29,45 @@ jobs:
 
       - name: 단위 테스트
         run: python -m unittest discover -s tests -v
+
+  native-host:
+    name: 단일 실행 파일 / Python 3.12.0 대조 / Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: 저장소 Checkout
+        uses: actions/checkout@v4
+
+      # 단일 실행 파일이 맞춰야 하는 기준은 Python 3.12.0에서 돌린 Python Host다.
+      # 판을 바꾸면 정답 표와 대조 결과가 달라질 수 있으므로 NATIVE_HOST 문서와 함께 바꾼다.
+      - name: Python 3.12.0 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.0"
+
+      - name: Rust 설정
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: 정답 표가 저장소의 것과 같은지 확인
+        run: |
+          python -X utf8 rust/tools/make_unicode_table.py
+          python -X utf8 rust/tools/make_test_vectors.py
+          python -X utf8 rust/tools/make_call_vectors.py
+          git diff --exit-code -- rust/src/unicode_table.rs rust/testdata
+
+      - name: Rust 단위 테스트
+        working-directory: rust
+        run: cargo test --release --locked
+
+      - name: 단일 실행 파일 빌드
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Python Host와 대조
+        working-directory: tests
+        env:
+          GAME_RUNTIME_MCP_PARITY_REQUIRED: "1"
+        run: python -X utf8 -m unittest parity.test_parity -v

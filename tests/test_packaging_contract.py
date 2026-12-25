@@ -20,10 +20,22 @@ def declared_py_modules():
     return set(re.findall(r'"([^"]+)"', match.group(1)))
 
 
+def declared_version(relative_path):
+    text = (ROOT / relative_path).read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if match is None:
+        raise AssertionError(f"{relative_path} 에 version 이 없습니다.")
+    return match.group(1)
+
+
 class PackagingContractTests(unittest.TestCase):
     def test_every_src_module_is_distributed(self):
         source_modules = {path.stem for path in (ROOT / "src").glob("*.py")}
         self.assertEqual(declared_py_modules(), source_modules)
+
+    def test_native_host_version_matches_package(self):
+        # 단일 실행 파일은 같은 Host의 다른 배포 형태다. 버전이 따로 놀면 Release 태그와도 어긋난다.
+        self.assertEqual(declared_version("pyproject.toml"), declared_version("rust/Cargo.toml"))
 
 
 if __name__ == "__main__":

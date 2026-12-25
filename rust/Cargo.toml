@@ -1,0 +1,19 @@
+[package]
+name = "game-runtime-mcp-host"
+version = "0.4.0"
+edition = "2021"
+description = "MCP stdio proxy for token-authenticated localhost game runtime adapters, built as a single executable."
+publish = false
+
+# 의존하는 crate가 없다. Python Host가 표준 라이브러리만 쓰는 것과 같은 원칙이다.
+[dependencies]
+
+[[bin]]
+name = "game-runtime-mcp-host"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

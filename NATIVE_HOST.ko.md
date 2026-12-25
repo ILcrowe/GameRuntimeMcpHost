@@ -1,0 +1,187 @@
+# 단일 실행 파일 (`game-runtime-mcp-host.exe`)
+
+[English](NATIVE_HOST.md)
+
+Python 없이 쓰는 MCP Host. Python Host(`src/game_runtime_mcp_host.py`)를 Rust로 옮긴 실행 파일 하나.
+
+```text
+MCP Client
+  -> stdio
+  -> game-runtime-mcp-host.exe
+  -> 127.0.0.1 HTTP RPC + Session별 Token
+  -> 게임 소유 Runtime Adapter
+```
+
+| 항목 | 값 |
+|---|---|
+| 대상 | Windows x64 (Windows 10 이상, 확인은 Windows 11) |
+| 크기 | 약 0.7 MB |
+| 필요한 것 | 없음. Python·Visual C++ 재배포 패키지 불필요 (C 런타임 포함, Windows 기본 DLL만 사용) |
+| 외부 Rust crate | 없음 |
+| 서명 | 없음 |
+
+들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억).
+
+들어 있지 않은 것: 외부 Agent Session Adapter(`game_runtime_*_session.py`). 이쪽은 계속 Python이 필요하다.
+
+## 받기
+
+- GitHub Release에 첨부된 `game-runtime-mcp-host.exe`. 같이 올라가는 `game-runtime-mcp-host.exe.sha256`로 확인
+- Release가 없으면 직접 빌드
+
+```powershell
+(Get-FileHash .\game-runtime-mcp-host.exe -Algorithm SHA256).Hash.ToLower()
+Get-Content .\game-runtime-mcp-host.exe.sha256
+```
+
+## 빌드
+
+Rust stable과 Visual Studio C++ 빌드 도구. 내려받는 crate가 없어 네트워크 없이 빌드된다. 확인한 판은 Rust 1.100.0.
+
+```powershell
+cd rust
+cargo build --release
+# rust\target\release\game-runtime-mcp-host.exe
+```
+
+## 사용
+
+명령행 옵션과 환경 변수는 Python Host와 같다([README](README.ko.md)의 "빠른 시작"·"환경 변수"). `python -X utf8 …\game_runtime_mcp_host.py` 자리에 실행 파일 경로를 넣는다. `PYTHONIOENCODING`·`PYTHONUTF8`은 필요 없다.
+
+```json
+{
+  "mcpServers": {
+    "game_runtime": {
+      "command": "C:/path/to/game-runtime-mcp-host.exe",
+      "args": [
+        "--session-name",
+        "game-runtime-mcp-session.json",
+        "--session-product",
+        "UnityGameRuntime",
+        "--tools-file",
+        "C:/path/to/game-runtime.tools.json"
+      ]
+    }
+  }
+}
+```
+
+```powershell
+codex mcp add game_runtime `
+  -- C:\path\to\game-runtime-mcp-host.exe `
+  --session-name game-runtime-mcp-session.json `
+  --session-product UnityGameRuntime `
+  --tools-file C:\path\to\game-runtime.tools.json
+```
+
+Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임이나 이 저장소의 `examples/`에 있는 파일을 가리킨다.
+
+## 같은 동작의 기준
+
+기준은 **Python 3.12.0에서 README의 방식(`python -X utf8`, `PYTHONUTF8=1`)으로 돌린 Python Host**다.
+
+같은 입력에서 아래가 같아야 한다.
+
+```text
+stdout에 쓰는 바이트 (MCP 응답, 오류 문장, 줄 끝 \r\n 포함)
+Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
+종료 코드
+어느 Session Descriptor를 고르는가, 언제 다시 탐색하고 재전송하는가
+```
+
+다르면 실행 파일의 결함이다. 예외는 아래 "알고 두는 차이"뿐이다.
+
+Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 표준 라이브러리가 3.12.0과 다른 만큼 다를 수 있다. 예: IPv4를 품은 IPv6 주소의 loopback 판정, 주소 해석의 세부, 유니코드 판.
+
+## 알고 두는 차이
+
+| 입력 | Python Host (3.12.0) | 단일 실행 파일 |
+|---|---|---|
+| `endpoint`가 http가 아닌 주소 (`https:`, `ftp:`, `file:`, `data:` 등) | urllib이 그 방식으로 연다. `file:`·`data:`는 그 내용을 Runtime 응답으로 읽는다 | `Runtime endpoint must use the http scheme.` 오류. 연결하지 않음 |
+| loopback 검사는 통과하지만 연결 대상에 다른 글자가 섞인 주소 (`http://user@127.0.0.1:…`, `http://[::1%1]:…`) | 그 글자가 섞인 이름으로 연결을 시도한다 | `Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).` 오류. 연결하지 않음 |
+| 숫자만으로 적지 않은 포트 (`+8765`, `8_765`, `-1`), 65535를 넘는 포트 | `int()`가 읽은 값으로 연결한다. 65535를 넘으면 운영체제가 잘라 낸 포트(81221이면 15685)로 연결한다 | `Runtime endpoint port must be a number from 0 to 65535 written in plain digits.` 오류. 연결하지 않음 |
+| 프록시 설정 (`http_proxy` 환경 변수 등) | urllib이 Session Token이 든 요청을 프록시로 보낸다 | 프록시를 쓰지 않고 loopback으로 직접 연결 |
+| 1,000단계보다 깊게 겹친 JSON (메시지, Runtime 응답) | 메시지 전체 기준 1,497단계까지 읽는다 | 1,000단계까지 읽는다. 넘으면 Python과 같은 문장의 `-32603`. 그 깊이의 값이 배열이냐 객체냐가 문장에 들어가므로 번갈아 겹친 입력에서는 낱말 하나가 다를 수 있다 |
+| stdin의 잘못된 UTF-8 바이트가 답(`id` 등)으로 되돌아가는 경우 | 날 바이트 그대로 쓴다. stdout이 올바른 UTF-8이 아니게 된다 | `\udcXX`로 적는다 |
+| 답에 짝 없는 서러게이트(`\ud800` 등)가 들어가는 경우 | stdout에 쓰다가 종료한다 (종료 코드 1) | `\udXXX`로 적고 다음 메시지를 계속 처리한다 |
+| Runtime이 받는 `User-Agent` | `Python-urllib/3.12` | `game-runtime-mcp-host/<버전>` |
+| `--help` 출력과 stderr 문구 | argparse 도움말, 오류는 traceback | 프로그램 이름이 `game-runtime-mcp-host`인 도움말(환경 변수 안내 포함), 오류는 한 줄. 종료 코드는 같다 |
+
+위의 거절 세 가지와 프록시는 Descriptor가 loopback 밖을 가리키게 만들 수 있는 길을 실행 파일에서 막은 것이다. 올바른 Descriptor(`http://127.0.0.1:<포트>/`)에서는 차이가 없다.
+
+같은 목록을 기계가 읽는 꼴로 적은 곳은 `tests/parity/known_differences.py`다. 대조 테스트는 이 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다.
+
+## 검증
+
+세 겹으로 확인한다. 모두 기준 판(Python 3.12.0)에서 만들고 돌린다.
+
+| 겹 | 위치 | 내용 | 건수 |
+|---|---|---|---|
+| 표준 라이브러리 정답 표 | `rust/testdata/python312_vectors.txt` | Python 표준 라이브러리에 무작위 입력을 넣어 나온 값. 이름 맞추기(fnmatch), 경로, 사용자 폴더, endpoint 검사, 주소 해석, Redirect 주소, 대소문자 바꾸기 | 7,119 |
+| 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | Python Host의 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과) | 1,504 |
+| 프로세스 대조 | `tests/parity` | 두 구현을 실제로 띄워 같은 폴더·같은 가짜 Runtime에 같은 입력을 넣고 stdout과 Runtime이 받은 요청을 비교 | 1,349 (알고 두는 차이 19 포함) |
+
+```powershell
+# Rust 단위 테스트 (정답 표 두 개 대조 포함)
+cd rust
+cargo test --release
+
+# 프로세스 대조. 실행 파일을 먼저 빌드한다
+cargo build --release
+cd ..\tests
+py -3.12 -X utf8 -m unittest parity.test_parity -v
+```
+
+- 대조 테스트는 Python 3.12.0이 아니거나 실행 파일이 없으면 건너뛴다. `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
+- 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정
+- `GAME_RUNTIME_MCP_PARITY_SELFCHECK=1`은 Python Host끼리 대조해 대조 도구 자체를 확인
+- 개발 중에는 `py -3.12 -X utf8 -m parity --candidate native [--only 묶음] [--case 입력]`으로 다름과 두 구현의 기록을 바로 본다 (`tests` 폴더에서)
+
+정답 표 다시 만들기:
+
+```powershell
+py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\unicode_table.rs
+py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
+py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
+```
+
+`--scale N`을 주면 무작위 입력이 N배가 된다. 저장소에는 기본 크기로 만든 표를 둔다.
+
+GitHub Actions는 Python 3.12.0에서 정답 표가 저장소의 것과 같은지, Rust 단위 테스트, 빌드, 프로세스 대조를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
+
+## Host 동작을 바꿀 때
+
+1. Python Host를 고친다
+2. 같은 동작을 `rust/src`에 옮긴다
+3. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
+4. 표준 라이브러리 쓰임이 바뀌었으면 정답 표를 다시 만든다
+5. 위 검증 세 겹을 돌린다
+
+일부러 다르게 두는 동작은 `tests/parity/known_differences.py`와 이 문서의 표에 이유와 함께 적는다.
+
+## 측정
+
+Windows 11, 같은 PC의 가짜 Runtime(Python 소켓 서버), Session 파일 지정, Python 3.12.0 기준. 가운데 값.
+
+| 항목 | Python Host | 단일 실행 파일 |
+|---|---|---|
+| 프로세스 시작부터 `initialize` 응답까지 (25회) | 90 ms | 4 ms |
+| `tools/call` 한 번 (300회) | 13 ms | 0.5 ms |
+| `ping` 한 번 (300회) | 0.013 ms | 0.010 ms |
+| 메모리 (호출 뒤 Working Set) | 27 MB | 5 MB |
+
+Runtime이 명령을 처리하는 시간은 들어 있지 않다. 실제 게임에서는 그 시간이 더해진다.
+
+## 서명이 없는 실행 파일
+
+- 서명이 없어 탐색기에서 직접 실행하면 Windows가 경고를 띄울 수 있다
+- MCP Client가 프로세스로 띄우는 경우에는 "인터넷에서 받은 파일" 표시가 붙은 사본도 그대로 실행됐다
+- 받은 파일은 SHA-256으로 확인하거나 직접 빌드한다
+
+## 확인하지 않은 것
+
+- Windows 10, ARM64 Windows에서의 실행
+- 260자를 넘는 경로, 심볼릭 링크(정션은 대조함), 네트워크 드라이브에 있는 Descriptor
+- 탐색기에서 직접 실행할 때의 SmartScreen 동작
+- Windows 시스템 프록시가 켜진 기기 (프록시 환경 변수는 대조함)
+- stdin·stdout이 파이프가 아니라 콘솔일 때의 한글 표시
