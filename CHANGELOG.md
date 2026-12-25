@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 ## 미출시
 
 - Unity 개발 환경에서 선택적으로 등록하는 가상 마우스·키보드·문자 입력 명령과 별도 입력 도구 명세 추가
+- 자동 탐색으로 찾은 Session 기억: Descriptor가 바뀌거나 호출이 실패하기 전에는 Tool 호출마다 `LocalLow`를 다시 검색하지 않음
+- 기억한 Session이 연결을 거부하거나 Session Token을 거절(HTTP 401)하면 같은 호출 안에서 재탐색 후 다른 Session일 때 1회 재전송, 명령이 실행됐을 수 있는 실패는 재전송 없음
+- 동작 변경: 기억한 Runtime에 대한 호출이 성공하고 Descriptor가 그대로인 동안에는 다른 파일로 게시된 같은 Product의 더 새로운 Session으로 자동 전환하지 않음
+- Runtime Adapter 계약 명시: Session Token 확인은 명령 처리보다 먼저, HTTP 401은 Token 불일치에만 사용
 
 ## 0.4.0 — 2026-12-13
 

@@ -28,7 +28,7 @@ Screenshot 단독으로 Serialized·Runtime 상태 판정 금지.
 Build Identity
 -> 동일 조건 Baseline Metrics
 -> 변경 반영
--> 새 Build 재연결
+-> 이전 Build 종료, 새 Build 재연결
 -> Build Identity 변경 확인
 -> 동일 조건 Metrics
 -> 같은 항목 비교

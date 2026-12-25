@@ -44,6 +44,12 @@ Descriptor에 `instanceId`가 없으면 `game-runtime-mcp-session-client-01.json
 
 선택 뒤 `runtime_status`에서 Product·Process·Scene 재확인. 대상 불일치 시 상태 변경 중단.
 
+Host는 선택한 Session을 기억. 기억한 Runtime에 대한 호출이 성공하고 Descriptor가 그대로면 다른 파일로 게시된 더 새로운 Session으로 자동 전환하지 않음. 기억한 Descriptor가 덮어써지면 선택 기준을 다시 적용하므로, 덮어쓴 Runtime이 선택 조건에 맞을 때만 그 Runtime으로 전환.
+
+Descriptor 변경·삭제·호출 실패 뒤에는 다음 호출에서 재탐색. 호출 실패는 연결·HTTP 오류이며, Runtime이 `ok=false`로 답한 결과(`isError=true`)는 해당 없음. 단, 기억한 Session이 연결을 거부하거나 Session Token을 거절(HTTP 401)하면 같은 호출 안에서 재탐색하고, 다른 Session이 선택되면 그 Runtime으로 1회 재전송.
+
+재탐색에서는 오류 없이 대상이 바뀔 수 있고, 같은 호출 안의 재전송은 상태 변경 호출 자체에서도 일어남. 여러 Runtime이 함께 떠 있으면 선택자로 대상 고정. 고정하지 않았으면 상태 변경 전과 뒤에 `runtime_status`로 대상 재확인.
+
 ## Session 없음
 
 - 게임 플레이 상태 변경 중단

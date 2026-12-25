@@ -353,7 +353,30 @@ class RuntimeClient:
             return json.loads(response.read().decode("utf-8"))
 
 
+def _rejected_before_execution(error: BaseException) -> bool:
+    """Runtime이 명령을 실행하지 않고 거절한 실패인지 확인합니다.
+
+    연결 거부는 요청이 전달되지 않은 실패입니다. HTTP 401은 Runtime Adapter가 Session Token을
+    명령보다 먼저 확인하고 맞지 않을 때만 돌려준다는 계약에 기대어 실행 전 거절로 봅니다.
+    """
+
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 401
+    return isinstance(error, urllib.error.URLError) and isinstance(
+        error.reason, ConnectionRefusedError
+    )
+
+
+def _discard(error: BaseException) -> None:
+    """다시 던지지 않을 HTTP 오류의 응답을 닫습니다."""
+
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+
+
 class DiscoveringRuntimeClient:
+    """Session Descriptor를 한 번 찾아 기억하고, 바뀌거나 호출이 실패하면 다시 찾습니다."""
+
     def __init__(
         self,
         local_low_root: Path,
@@ -369,8 +392,9 @@ class DiscoveringRuntimeClient:
         self.role = role
         self.session_file: Path | None = None
         self.client: RuntimeClient | None = None
+        self._selected_mtime_ns: int | None = None
 
-    def call(self, command: str, payload: dict[str, Any], *, timeout_seconds: float = 12) -> dict[str, Any]:
+    def _discover(self) -> RuntimeClient:
         session_file = discover_session_file(
             self.local_low_root,
             self.session_name,
@@ -378,10 +402,100 @@ class DiscoveringRuntimeClient:
             self.instance_id,
             self.role,
         )
-        if self.client is None or session_file != self.session_file:
-            self.session_file = session_file
-            self.client = RuntimeClient(session_file)
-        return self.client.call(command, payload, timeout_seconds=timeout_seconds)
+        # 탐색이 이 파일을 읽은 뒤에 파일이 다시 쓰였을 수 있다. 이 파일을 다시 읽어 조건을 확인하고,
+        # 그 확인 전부터 RuntimeClient가 읽은 뒤까지 수정 시각이 그대로일 때만 기억한다.
+        # 확인 단계의 실패는 호출을 실패시키지 않는다. 확인하지 못한 것으로 두고 읽기는 RuntimeClient에 맡긴다.
+        try:
+            mtime_before_ns = session_file.stat().st_mtime_ns
+        except OSError:
+            mtime_before_ns = None
+        confirmed = self._still_selected(session_file)
+        client = RuntimeClient(session_file)
+        self.session_file = session_file
+        self.client = client
+        # None이면 이번 호출에만 쓰고 기억하지 않는다.
+        # RuntimeClient가 나중에 스스로 다시 읽어도 이 값은 바꾸지 않는다.
+        self._selected_mtime_ns = (
+            client.session_mtime_ns
+            if confirmed and mtime_before_ns == client.session_mtime_ns
+            else None
+        )
+        return client
+
+    def _still_selected(self, session_file: Path) -> bool:
+        """방금 고른 Descriptor 하나를 다시 읽어 선택 조건에 맞는지 확인합니다."""
+
+        try:
+            session = load_json(session_file)
+        except (OSError, ValueError):
+            return False
+        return _descriptor_matches(
+            session_file, session, self.product, self.instance_id, self.role
+        )
+
+    def _forget(self) -> None:
+        self.session_file = None
+        self.client = None
+        self._selected_mtime_ns = None
+
+    def _descriptor_unchanged(self, client: RuntimeClient) -> bool:
+        try:
+            return client.session_file.stat().st_mtime_ns == self._selected_mtime_ns
+        except OSError:
+            return False
+
+    def _call_discovered(
+        self,
+        client: RuntimeClient,
+        command: str,
+        payload: dict[str, Any],
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        try:
+            return client.call(command, payload, timeout_seconds=timeout_seconds)
+        except Exception:
+            self._forget()
+            raise
+
+    def call(self, command: str, payload: dict[str, Any], *, timeout_seconds: float = 12) -> dict[str, Any]:
+        remembered = self.client
+        if remembered is not None and not self._descriptor_unchanged(remembered):
+            # Descriptor가 사라졌거나 다시 쓰였으면 선택 규칙을 처음부터 다시 적용한다.
+            self._forget()
+            remembered = None
+
+        if remembered is None:
+            return self._call_discovered(self._discover(), command, payload, timeout_seconds)
+
+        try:
+            return remembered.call(command, payload, timeout_seconds=timeout_seconds)
+        except Exception as error:
+            self._forget()
+            if not _rejected_before_execution(error):
+                # 명령이 실행됐을 수 있는 실패는 다시 보내지 않는다.
+                raise
+            rejection = error
+
+        # 기억한 Session이 명령을 실행하지 않고 거절했다.
+        # 같은 호출 안에서 다시 찾고, 다른 Session이 잡히면 한 번만 다시 보낸다.
+        try:
+            try:
+                client = self._discover()
+            except Exception:
+                _discard(rejection)
+                raise
+            if (
+                client.session_file == remembered.session_file
+                and client.session_mtime_ns == remembered.session_mtime_ns
+            ):
+                # 방금 거절한 것과 같은 Session이면 같은 요청을 한 번 더 보내지 않는다.
+                self._forget()
+                raise rejection
+            _discard(rejection)
+            return self._call_discovered(client, command, payload, timeout_seconds)
+        finally:
+            # 거절 오류와 이 호출의 실행 프레임이 서로를 붙잡아, 열린 응답이 늦게 닫히지 않게 한다.
+            del rejection
 
 
 class McpHost:
@@ -537,6 +651,35 @@ def _session_search_patterns(session_name: str) -> list[str]:
     return patterns
 
 
+def _descriptor_matches(
+    path: Path,
+    session: dict[str, Any],
+    product: str | None,
+    instance_id: str | None,
+    role: str | None,
+) -> bool:
+    """Descriptor 하나가 선택 조건(Product·Instance·Role)에 맞는지 확인합니다."""
+
+    if product and str(session.get("product", "")) != product:
+        return False
+
+    if instance_id:
+        descriptor_instance = str(session.get("instanceId", ""))
+        suffix = Path(path.name).suffix
+        file_stem = path.name[: -len(suffix)] if suffix else path.name
+        expected_suffix = f"-{instance_id}"
+        if (
+            descriptor_instance != instance_id
+            and not file_stem.endswith(expected_suffix)
+        ):
+            return False
+
+    if role and str(session.get("role", "")) != role:
+        return False
+
+    return True
+
+
 def discover_session_file(
     local_low_root: Path,
     session_name: str,
@@ -559,21 +702,7 @@ def discover_session_file(
             except (OSError, ValueError, json.JSONDecodeError):
                 continue
 
-            if product and str(session.get("product", "")) != product:
-                continue
-
-            if instance_id:
-                descriptor_instance = str(session.get("instanceId", ""))
-                suffix = Path(path.name).suffix
-                file_stem = path.name[: -len(suffix)] if suffix else path.name
-                expected_suffix = f"-{instance_id}"
-                if (
-                    descriptor_instance != instance_id
-                    and not file_stem.endswith(expected_suffix)
-                ):
-                    continue
-
-            if role and str(session.get("role", "")) != role:
+            if not _descriptor_matches(path, session, product, instance_id, role):
                 continue
 
             candidates.append(path)

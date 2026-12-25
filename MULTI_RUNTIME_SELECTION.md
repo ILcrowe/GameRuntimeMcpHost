@@ -11,7 +11,37 @@ game-runtime-mcp-session.json
 game-runtime-mcp-session-*.json
 ```
 
-Without selectors, backward-compatible behavior remains: the newest matching product descriptor wins.
+Without selectors, the newest matching product descriptor wins when the host searches.
+
+## When selection happens
+
+The host remembers the session it found and does not search `LocalLow` again until one of these happens:
+
+- The remembered descriptor disappears or is rewritten: the next call runs the full search again.
+- A call fails: the host forgets the session and the next call runs the full search again.
+- The remembered session rejects the call without running the command, either by refusing the connection or by answering HTTP 401 because the session token does not match: the host searches again within the same call and resends once if a different session is selected.
+
+A session that rejects the call right after it was found returns the error without another search. The host also does not resend when the new search selects the same session again.
+
+Treating HTTP 401 as a rejection before execution relies on the runtime adapter checking the session token before the command and answering 401 only for a token mismatch. With an adapter that answers 401 after handling the command, the same command can run once on each of two runtimes.
+
+Before it remembers a descriptor, the host reads it again and checks it against the selection criteria. If the descriptor was rewritten during the search so that it no longer matches, the host does not remember it and the next call searches again. That one call is still sent to the descriptor that was already picked.
+
+Failures where the command may have run, such as timeouts, dropped connections, and HTTP errors other than 401, are never resent. An HTTP error from a live runtime (for example 504) is also a failed call, so the next call searches again and the selection rules may pick a different target.
+
+An `ok=false` reply that the runtime returns with HTTP 200 is a normal answer, not a failed call. The MCP result shows `isError=true`, but the host keeps the remembered session.
+
+While calls to the remembered runtime succeed and its descriptor is unchanged, a newer session published by the same product in a different file does not replace it. When the remembered descriptor is overwritten, the next call applies the selection rules from the start. If the runtime that overwrote it does not match the selection criteria (product, instance, role), another candidate is selected or the call reports that no session was found.
+
+If a call arrives while the remembered runtime's descriptor is being rewritten or the runtime is restarting, another matching runtime can be selected and remembered. After that, the target does not change while calls to the newly remembered runtime succeed, even when the original runtime comes back.
+
+When several runtimes run together, give each instance its own file name and pin the target with `--session-instance` and `--session-role`. The target is pinned when exactly one runtime matches the selectors. To change a pinned target, change the selectors (registration arguments or environment variables) and restart the host. A host without selectors searches again after a call to the previous runtime fails (including when that runtime has exited) or the host restarts, and then picks the most recently updated descriptor.
+
+When the host searches (on the first call, or after it forgot the session) and the most recently updated matching descriptor was left behind by a runtime that has exited, that descriptor is still selected and the call fails even when another runtime is alive. The failure is usually a refused connection, or HTTP 401 when another runtime now uses that port. Delete the leftover descriptor, or name the target with selectors that the leftover descriptor does not match. A host that already remembers a live runtime is not affected while its calls succeed.
+
+If the remembered runtime exits and leaves its descriptor behind, the next call waits for the connection to be refused (about two seconds on Windows) before it searches again. If another runtime has taken over that port and rejects the token with HTTP 401, the host searches again the same way. If a program that does not check the token has taken over that port and answers HTTP 200 with JSON, the call does not fail, so the host does not search again. Delete the leftover descriptor in that case. The resend gets the full call timeout again, so one call can take about twice the call timeout plus the search time. Code that uses `DiscoveringRuntimeClient` directly with a call timeout of about two seconds or less gets a timeout instead of a refused connection, and the next call searches again.
+
+Each host process (each `DiscoveringRuntimeClient` object) keeps its own memory. Several hosts can remember different runtimes.
 
 ## Instance and role selectors
 
