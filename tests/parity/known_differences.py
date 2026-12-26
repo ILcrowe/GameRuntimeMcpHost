@@ -31,11 +31,24 @@ _DEPTH = (
     " 넘을 때의 오류 문장은 같지만, 그 깊이에 있던 값이 배열이냐 객체냐가 문장에 들어간다."
 )
 
+_IMAGE = (
+    "단일 실행 파일은 Runtime 답의 result에 든 PNG(mimeType이 image/png이고 base64가 있음)를 MCP 그림으로 덧붙이고"
+    " 글에서는 base64를 뺀다. Python Host는 답을 글 하나로만 돌려준다."
+)
+
 # 입력 이름 -> 알고 두는 차이.
 KNOWN: dict[str, Known] = {
     "native/nested-1200-id": Known(_DEPTH, (TOO_DEEP + b"array",)),
     "native/nested-1200-reply": Known(_DEPTH, (TOO_DEEP + b"array",), requests=("A",)),
     "native/nested-3000-mixed": Known(_DEPTH, (TOO_DEEP + b"object",)),
+    "native/image-inline": Known(
+        _IMAGE,
+        (
+            rb'"text":"{\"ok\": true, \"result\": {\"mimeType\": \"image/png\", \"width\": 1}}"}',
+            b'{"type":"image","data":"iVBORw0KGgoAAAAASUVORK5CYII=","mimeType":"image/png"}],"isError":false',
+        ),
+        requests=("A",),
+    ),
 }
 
 

@@ -74,6 +74,7 @@
       "name": "runtime_capture_screenshot",
       "description": "Application.persistentDataPath 아래 관리 경로에 화면 캡처 예약",
       "command": "runtime.capture_screenshot",
+      "resultImagePath": "path",
       "inputSchema": {
         "type": "object",
         "properties": {},

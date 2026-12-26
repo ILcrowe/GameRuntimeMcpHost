@@ -52,6 +52,7 @@
       "name": "runtime_capture_screenshot",
       "description": "Capture one runtime screenshot to an adapter-controlled diagnostics location.",
       "command": "runtime.capture_screenshot",
+      "resultImagePath": "path",
       "inputSchema": {
         "type": "object",
         "properties": {},

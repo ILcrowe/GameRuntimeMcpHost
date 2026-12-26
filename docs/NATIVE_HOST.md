@@ -76,6 +76,33 @@ codex mcp add game_runtime `
 
 The tool manifest (`--tools-file`) is not inside the executable. Point it at a file in your game or in this repository's `examples/`.
 
+## Image results
+
+When the game returns a PNG, the executable appends it as MCP image content (`type: image`), so the AI sees the screen as a picture instead of text. The Python host does not have this.
+
+The image can arrive in two ways.
+
+| Way | The game's answer | What the executable does |
+|---|---|---|
+| Inside the answer | `result.mimeType` is `image/png` and `result.base64` is present | Removes `base64` from the text and appends the image. No manifest setting needed |
+| Saved to a file | One field of `result` holds the path of a PNG file | Reads and appends the file only when that tool has `"resultImagePath": "<field name>"` in the manifest. The text is left as is |
+
+```json
+{
+  "name": "runtime_capture_screenshot",
+  "description": "Capture one runtime screenshot.",
+  "command": "runtime.capture_screenshot",
+  "resultImagePath": "path",
+  "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}
+```
+
+- Unity's `ScreenCapture.CaptureScreenshot` writes the file at the end of the frame, so the executable waits up to 3 seconds for the file to be complete
+- The file must have an absolute path ending in `.png`, start with the PNG signature and be at most 3 MiB (4 MiB as base64). An image inside the answer has the same limit
+- When the image cannot be attached, the command result stays successful and `Image not attached: <reason>.` is appended as text
+- Failed answers (`ok` is false) and answers without the marker go out byte for byte as before
+- The executable does not start when `resultImagePath` is an empty string or not a string. The Python host does not read this field
+
 ## What "the same behavior" means
 
 The reference is **the Python host run on Python 3.12.0 the way the README runs it (`python -X utf8`, `PYTHONUTF8=1`)**.
@@ -100,12 +127,13 @@ The Python host run on another Python version (3.10, 3.13, and so on) can differ
 | JSON nested deeper than 1,000 levels (messages, runtime responses) | Reads up to 1,497 levels counting the whole message | Reads up to 1,000 levels. Past that it answers `-32603` with the same sentence as Python. The sentence names whether the value at that depth was an array or an object, so one word can differ when the two alternate |
 | The `User-Agent` the runtime receives | `Python-urllib/3.12` | `game-runtime-mcp-host/<version>` |
 | `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
+| A PNG in the runtime answer (`result.mimeType` is `image/png` with `base64`, or the manifest's `resultImagePath`) | Returns the answer as one text. Does not read `resultImagePath` | Appends it as an image. See "Image results" above |
 
 The connection boundary is the same in both: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
 
 `https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process comparison yet. The single executable uses Windows SChannel and the Python host uses OpenSSL. Both are written to give the same fixed error sentences, but they have not been compared against a real TLS server. The Python host's `https` path is covered by `tests/host/test_host_tls.py`, which runs a local TLS server. For the single executable, unit tests cover the checks before connecting, the ClientHello it sends (TLS 1.2, ECDHE with AES-GCM only, no server name) and the result of a failed handshake. `https` in the single executable needs Windows 10 version 1809 or later.
 
-The depth-limit inputs are listed in machine-readable form in `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together. For `User-Agent` only the value is masked and the rest of the request is compared byte for byte. For `--help` only the exit code is compared, and stderr is not compared.
+The depth-limit inputs and the PNG-inside-the-answer input are listed in machine-readable form in `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together. For `User-Agent` only the value is masked and the rest of the request is compared byte for byte. For `--help` only the exit code is compared, and stderr is not compared.
 
 ## Verification
 
@@ -153,7 +181,7 @@ GitHub Actions runs, on Python 3.12.0: a check that the tables match the ones in
 |---|---|
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
-| `mcp/` | MCP message handling |
+| `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
 

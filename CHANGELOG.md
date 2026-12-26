@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 단일 실행 파일: Runtime 답에 든 PNG를 MCP 그림으로 덧붙임. 답 안의 `mimeType`·`base64`, 또는 Manifest의 `resultImagePath`가 가리킨 파일 경로(파일 기록을 최대 3초 대기, 3 MiB 상한). 견본 Manifest의 `runtime_capture_screenshot`에 `resultImagePath` 지정. Python Host에는 없는 기능
 - Unity Bridge: 여러 요청을 동시에 받는 설정 `MaxConcurrentRequests` 추가(기본 1, 지금까지와 같은 동작). 토큰 헤더 이름(`TokenHeaderName`), 포트 탐색 개수·요청 제한 값을 코드에서 정하는 속성, 요청 실행 시점을 게임이 정하는 `ProcessRequestsInUpdate`·`ProcessPendingRequests()`, 요청 시점 관측용 `IRequestObserver` 추가. 코드에서 만든 Bridge를 정리하는 `Shutdown()` 추가
 - Unity Bridge: 이미 직렬화한 JSON을 그대로 돌려주는 `RuntimeCommandResult.OkJson` 추가. 게임이 `runtime.status`를 등록하면 기본 답 대신 게임의 답을 사용
 - `examples/unity`를 Unity 패키지(`com.llcrowe.game-runtime-mcp-host`)로 참조할 수 있게 `package.json`과 `.meta`를 추가. 게임마다 Bridge를 복사하지 않고 `Packages/manifest.json`의 `file:` 한 줄로 같은 코드를 함께 사용

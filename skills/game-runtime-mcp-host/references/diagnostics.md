@@ -83,6 +83,8 @@ Token·비밀값 노출
 
 `queued == true`는 파일 기록 완료가 아닌 캡처 예약 완료.
 
+단일 실행 파일 + Manifest의 `"resultImagePath": "path"` 조합에서는 같은 응답에 PNG가 그림으로 함께 도착. 그림이 없고 `Image not attached: ...` 글이 붙으면 그 이유 확인.
+
 ## 우선순위
 
 ```text

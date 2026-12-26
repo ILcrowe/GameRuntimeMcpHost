@@ -1,4 +1,7 @@
 //! MCP 메시지 하나를 받아 응답 하나를 만든다. Python Host의 `McpHost`와 같은 순서로 일한다.
+//! 답에 든 PNG를 그림으로 덧붙이는 것(`image`)만 Python Host에 없다.
+
+mod image;
 
 use crate::pycompat::errors::PyError;
 use crate::connect::http::Transport;
@@ -15,6 +18,8 @@ struct Route {
     description: PyStr,
     command: PyStr,
     input_schema: Val,
+    /// 답의 `result`에서 PNG 파일 경로가 든 칸 이름. Manifest의 `resultImagePath`.
+    result_image_path: Option<PyStr>,
 }
 
 pub struct McpHost {
@@ -83,6 +88,29 @@ fn tool_result(text: PyStr, is_error: bool) -> Val {
     let mut result = Dict::new();
     result.set("content", Val::List(vec![Val::Dict(entry)]));
     result.set("isError", Val::Bool(is_error));
+    Val::Dict(result)
+}
+
+/// 그림이 든 Tool 결과. 글 하나 뒤에 그림을 붙이고, 붙이지 못했으면 그 이유를 글로 붙인다.
+fn image_result(found: &image::Found) -> Val {
+    let mut text = Dict::new();
+    text.set("type", Val::str("text"));
+    text.set("text", Val::Str(pyjson::dumps(&found.shown, pyjson::TEXT)));
+    let mut second = Dict::new();
+    match &found.image {
+        Ok(data) => {
+            second.set("type", Val::str("image"));
+            second.set("data", Val::str(data));
+            second.set("mimeType", Val::str("image/png"));
+        }
+        Err(reason) => {
+            second.set("type", Val::str("text"));
+            second.set("text", Val::str(&format!("Image not attached: {reason}.")));
+        }
+    }
+    let mut result = Dict::new();
+    result.set("content", Val::List(vec![Val::Dict(text), Val::Dict(second)]));
+    result.set("isError", Val::Bool(false));
     Val::Dict(result)
 }
 
@@ -193,6 +221,7 @@ impl McpHost {
         }
 
         let command = route.command.clone();
+        let image_path = route.result_image_path.clone();
         match self.client.call(&command, arguments, transport) {
             Ok(runtime_result) => {
                 let text = pyjson::dumps(&runtime_result, pyjson::TEXT);
@@ -200,6 +229,11 @@ impl McpHost {
                     return Err(no_get(&runtime_result));
                 };
                 let ok = fields.get("ok").is_some_and(Val::truthy);
+                if ok {
+                    if let Some(found) = image::find(fields, image_path.as_ref(), image::FILE_WAIT) {
+                        return Ok(response(request_id, "result", image_result(&found)));
+                    }
+                }
                 Ok(response(request_id, "result", tool_result(text, !ok)))
             }
             Err(error) if error.is_bridge_error() => {
@@ -234,12 +268,17 @@ fn parse_routes(manifest: &Dict) -> Result<Vec<Route>, PyError> {
         }
         let name = required(item, "name")?;
         schema::validate_definition(input_schema, &message(&[&"tools[", &name.py_str(), &"].inputSchema"]))?;
-        let route = Route {
-            name: name.py_str(),
-            description: required(item, "description")?.py_str(),
-            command: required(item, "command")?.py_str(),
-            input_schema: input_schema.clone(),
+        let description = required(item, "description")?.py_str();
+        let command = required(item, "command")?.py_str();
+        let result_image_path = match item.get("resultImagePath") {
+            None | Some(Val::Null) => None,
+            Some(Val::Str(field)) if !field.is_empty() => Some(field.clone()),
+            Some(_) => {
+                let text = message(&[&"Tool resultImagePath must be a non-empty string: ", &name.py_str()]);
+                return Err(PyError::value(text));
+            }
         };
+        let route = Route { name: name.py_str(), description, command, input_schema: input_schema.clone(), result_image_path };
         if routes.iter().any(|existing| existing.name == route.name) {
             return Err(PyError::value(message(&[&"Duplicate tool name: ", &route.name])));
         }
@@ -260,7 +299,8 @@ mod tests {
 
     const MANIFEST: &str = r#"{"serverName":"demo","tools":[
         {"name":"status","description":"Reads status.","command":"runtime.status","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}},"additionalProperties":false}},
-        {"name":"second","description":"Other.","command":"runtime.other","inputSchema":{"type":"object"}}]}"#;
+        {"name":"second","description":"Other.","command":"runtime.other","inputSchema":{"type":"object"}},
+        {"name":"shot","description":"Shot.","command":"runtime.shot","inputSchema":{"type":"object"},"resultImagePath":"path"}]}"#;
 
     /// 임시 폴더에 Descriptor 하나를 두고 그것으로 Host를 만든다.
     fn host(label: &str) -> (McpHost, std::path::PathBuf) {
@@ -353,6 +393,52 @@ mod tests {
     }
 
     #[test]
+    fn attaches_png_results_as_images() {
+        let (mut host, file) = host("images");
+        let png = [&image::PNG_SIGNATURE[..], &image::PNG_END[..]].concat();
+        let encoded = image::encode(&png);
+        let image_tail = [encoded.as_str(), r#"","mimeType":"image/png"}],"isError":false}}"#].concat();
+        let second = r#"{"id":7,"method":"tools/call","params":{"name":"second"}}"#;
+        let shot = r#"{"id":7,"method":"tools/call","params":{"name":"shot"}}"#;
+
+        // 답 안에 base64로 온 그림: 글에서는 빼고 그림으로 붙인다.
+        let body = [r#"{"ok":true,"result":{"mimeType":"image/png","base64":""#, encoded.as_str(), r#"","width":1}}"#].concat();
+        let (line, _) = ask(&mut host, second, &reply(&body));
+        let head = r#"{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"{\"ok\": true, \"result\": {\"mimeType\": \"image/png\", \"width\": 1}}"},{"type":"image","data":""#;
+        assert_eq!(line, [head, image_tail.as_str()].concat());
+
+        // PNG가 아니면 붙이지 않고 이유를 적는다. 명령은 성공한 그대로다.
+        let (line, _) = ask(&mut host, second, &reply(r#"{"ok":true,"result":{"mimeType":"image/png","base64":"AAAA"}}"#));
+        assert!(
+            line.ends_with(r#"{\"mimeType\": \"image/png\"}}"},{"type":"text","text":"Image not attached: data is not a PNG."}],"isError":false}}"#),
+            "{line}"
+        );
+
+        // 실패한 답과 표시가 없는 답은 지금까지와 같다.
+        let failed = [r#"{"ok":false,"result":{"mimeType":"image/png","base64":""#, encoded.as_str(), r#""}}"#].concat();
+        let (line, _) = ask(&mut host, second, &reply(&failed));
+        assert!(line.ends_with(r#""}],"isError":true}}"#) && !line.contains(r#""type":"image""#), "{line}");
+        let (line, _) = ask(&mut host, second, &reply(r#"{"ok":true,"result":{"mimeType":"image/png"}}"#));
+        assert!(line.ends_with(r#"{\"mimeType\": \"image/png\"}}"}],"isError":false}}"#), "{line}");
+
+        // 파일로 저장한 그림: Manifest가 가리킨 칸의 경로를 읽어 붙인다. 글은 그대로 둔다.
+        let saved = std::env::temp_dir().join(format!("game-runtime-mcp-host-test-{}-shot.png", std::process::id()));
+        std::fs::write(&saved, &png).unwrap();
+        let escaped = saved.to_str().unwrap().replace('\\', r"\\");
+        let body = [r#"{"ok":true,"result":{"queued":true,"path":""#, escaped.as_str(), r#""}}"#].concat();
+        let (line, _) = ask(&mut host, shot, &reply(&body));
+        assert!(line.contains(r#"\"queued\": true, \"path\": "#) && line.ends_with(&[r#"{"type":"image","data":""#, image_tail.as_str()].concat()), "{line}");
+        // 같은 답이라도 Manifest가 가리키지 않은 Tool에서는 읽지 않는다.
+        let (line, _) = ask(&mut host, second, &reply(&body));
+        assert!(!line.contains(r#""type":"image""#) && line.ends_with(r#""}],"isError":false}}"#), "{line}");
+        // 경로 칸이 비어 있으면 그림이 없는 답이다.
+        let (line, _) = ask(&mut host, shot, &reply(r#"{"ok":true,"result":{"path":""}}"#));
+        assert!(line.ends_with(r#"{\"path\": \"\"}}"}],"isError":false}}"#), "{line}");
+        std::fs::remove_file(saved).unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn refuses_manifests_python_refuses() {
         let (host, file) = host("manifest");
         drop(host);
@@ -371,6 +457,12 @@ mod tests {
         assert!(failed(r#"{"tools":[{"name":"a","description":"d","inputSchema":{"type":"object"}}]}"#));
         assert!(failed(r#"{"tools":[{"name":"a","description":"d","command":"c","inputSchema":[]}]}"#));
         assert!(failed(r#"{"tools":[{"name":"a","description":"d","command":"c","inputSchema":{"type":"nope"}}]}"#));
+        // `resultImagePath`는 이 실행 파일만 읽는다. Python Host는 이 칸을 보지 않는다.
+        let pictured = |value: &str| format!(r#"{{"tools":[{{"name":"a","description":"d","command":"c","inputSchema":{{"type":"object"}},"resultImagePath":{value}}}]}}"#);
+        assert!(!failed(&pictured(r#""path""#)));
+        assert!(!failed(&pictured("null")));
+        assert!(failed(&pictured(r#""""#)));
+        assert!(failed(&pictured("1")));
         std::fs::remove_file(file).unwrap();
     }
 }

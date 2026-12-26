@@ -76,6 +76,33 @@ codex mcp add game_runtime `
 
 Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임이나 이 저장소의 `examples/`에 있는 파일을 가리킨다.
 
+## 그림 결과
+
+게임이 PNG를 돌려주면 실행 파일은 그것을 MCP 그림(`type: image`)으로 덧붙인다. AI가 화면을 글자가 아니라 그림으로 본다. Python Host에는 없는 기능이다.
+
+그림이 오는 길은 둘이다.
+
+| 길 | 게임의 답 | 실행 파일이 하는 일 |
+|---|---|---|
+| 답 안에 들어 있다 | `result.mimeType`이 `image/png`이고 `result.base64`가 있다 | 글에서 `base64`를 빼고 그림으로 붙인다. Manifest 설정이 필요 없다 |
+| 파일로 저장했다 | `result`의 한 칸에 PNG 파일 경로가 있다 | Manifest의 그 Tool에 `"resultImagePath": "<칸 이름>"`이 있을 때만 파일을 읽어 붙인다. 글은 그대로 둔다 |
+
+```json
+{
+  "name": "runtime_capture_screenshot",
+  "description": "Capture one runtime screenshot.",
+  "command": "runtime.capture_screenshot",
+  "resultImagePath": "path",
+  "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}
+```
+
+- Unity의 `ScreenCapture.CaptureScreenshot`은 프레임 끝에 파일을 쓴다. 그래서 실행 파일은 파일이 끝까지 쓰일 때까지 최대 3초 기다린다
+- 읽는 파일은 절대 경로이고 `.png`로 끝나며 PNG 서명으로 시작하고 3 MiB(base64 4 MiB) 이하여야 한다. 답 안에 든 그림도 같은 상한을 쓴다
+- 붙이지 못하면 명령 결과는 성공 그대로 두고 `Image not attached: <이유>.`를 글로 덧붙인다
+- 실패한 답(`ok`가 거짓)과 표시가 없는 답은 지금까지와 같은 바이트로 나간다
+- `resultImagePath`가 빈 글자이거나 글자가 아니면 실행 파일은 시작하지 않는다. Python Host는 이 칸을 읽지 않는다
+
 ## 같은 동작의 기준
 
 기준은 **Python 3.12.0에서 README의 방식(`python -X utf8`, `PYTHONUTF8=1`)으로 돌린 Python Host**다.
@@ -100,12 +127,13 @@ Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 �
 | 1,000단계보다 깊게 겹친 JSON (메시지, Runtime 응답) | 메시지 전체 기준 1,497단계까지 읽는다 | 1,000단계까지 읽는다. 넘으면 Python과 같은 문장의 `-32603`. 그 깊이의 값이 배열이냐 객체냐가 문장에 들어가므로 번갈아 겹친 입력에서는 낱말 하나가 다를 수 있다 |
 | Runtime이 받는 `User-Agent` | `Python-urllib/3.12` | `game-runtime-mcp-host/<버전>` |
 | `--help` 출력과 stderr 문구 | argparse 도움말, 오류는 traceback | 프로그램 이름이 `game-runtime-mcp-host`인 도움말(환경 변수 안내 포함), 오류는 한 줄. 종료 코드는 같다 |
+| Runtime 답에 든 PNG (`result.mimeType`이 `image/png`이고 `base64`가 있음, 또는 Manifest의 `resultImagePath`) | 답을 글 하나로 돌려준다. `resultImagePath`는 읽지 않는다 | 그림으로 덧붙인다. 위 "그림 결과" |
 
 연결 경계는 두 구현이 같다: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 대조하는 입력과 기대 답은 `tests/parity/cases_boundary.py`.
 
 `https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 대조에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을, Python Host는 OpenSSL을 쓴다. 두 구현이 같은 고정 문장을 내도록 만들었지만 실제 TLS 서버에 붙여 견주지는 않았다. Python Host의 `https`는 로컬 TLS 서버를 띄운 `tests/host/test_host_tls.py`가 확인하고, 실행 파일은 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인한다. 실행 파일의 `https`는 Windows 10 1809 이상이 필요하다.
 
-깊이 한도 입력은 `tests/parity/known_differences.py`에 기계가 읽는 꼴로 적혀 있다. 대조 테스트는 그 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다. `User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 비교한다. `--help`는 종료 코드만 비교하고, stderr는 비교하지 않는다.
+깊이 한도 입력과 답 안에 든 PNG 입력은 `tests/parity/known_differences.py`에 기계가 읽는 꼴로 적혀 있다. 대조 테스트는 그 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다. `User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 비교한다. `--help`는 종료 코드만 비교하고, stderr는 비교하지 않는다.
 
 ## 검증
 
@@ -153,7 +181,7 @@ GitHub Actions는 Python 3.12.0에서 정답 표가 저장소의 것과 같은�
 |---|---|
 | `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
 | `manifest/` | Tool Manifest의 입력 검사 |
-| `mcp/` | MCP 메시지 처리 |
+| `mcp/` | MCP 메시지 처리. `image.rs`는 답에 든 PNG를 그림으로 붙인다 |
 | `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
 | `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
 

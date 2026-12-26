@@ -132,6 +132,8 @@ Application.persistentDataPath
 
 응답의 `queued = true`는 캡처 예약 완료. 파일 기록 완료와 동일 의미 아님.
 
+단일 실행 파일 사용 시 Manifest의 이 Tool에 `"resultImagePath": "path"` 지정으로 저장된 PNG를 그림으로 함께 수신. 파일 기록 완료까지 최대 3초 대기. 상세는 [NATIVE_HOST.ko.md](NATIVE_HOST.ko.md)의 "그림 결과".
+
 ## 권장 우선순위
 
 ```text

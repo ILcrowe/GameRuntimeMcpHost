@@ -75,6 +75,8 @@ Generated under an adapter-controlled directory below `Application.persistentDat
 
 `queued = true` means capture scheduling, not guaranteed file-write completion.
 
+With the single executable, set `"resultImagePath": "path"` on this tool in the manifest to receive the saved PNG as an image too. The executable waits up to 3 seconds for the file to be complete. See "Image results" in [NATIVE_HOST.md](NATIVE_HOST.md).
+
 ## Priority
 
 ```text

@@ -11,6 +11,8 @@ from .fake_runtime import http_reply
 from .harness import Runner, call, raw
 
 ECHO = call("echo", {"x": 1})
+# PNG 서명과 마지막 조각(IEND)만 있는 20바이트.
+TINY_PNG_BASE64 = "iVBORw0KGgoAAAAASUVORK5CYII="
 
 
 def group_native(run: Runner) -> None:
@@ -26,6 +28,11 @@ def group_native(run: Runner) -> None:
     runtime.reply = OK
     # 못 읽는 깊이의 값이 배열이냐 객체냐가 오류 문장에 들어간다. 번갈아 겹치면 그 낱말이 달라진다.
     run.exchange("native/nested-3000-mixed", process, raw('{"id":' + '[{"k":' * 1500 + "1" + "}]" * 1500 + ',"method":"ping"}'))
+
+    # 답 안에 든 PNG ----------------------------------------------------------------------------
+    runtime.reply = http_reply('{"ok":true,"result":{"mimeType":"image/png","base64":"' + TINY_PNG_BASE64 + '","width":1}}')
+    run.exchange("native/image-inline", process, ECHO)
+    runtime.reply = OK
     run.close_hosts()
 
 
