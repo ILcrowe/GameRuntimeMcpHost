@@ -69,7 +69,7 @@ Descriptor 변경·삭제·호출 실패 뒤에는 다음 호출에서 재탐색
 
 ## Endpoint 거절
 
-오류 문구: `Runtime endpoint must use the http scheme.`, `Runtime endpoint host must be a plain numeric loopback address …`, `Runtime endpoint port must be a number from 0 to 65535 …`
+오류 문구: `Runtime endpoint must use the http scheme.`, `Runtime endpoint host must be a plain numeric loopback address …`, `Runtime endpoint port must be a number from 0 to 65535 …`, `unknown url type: …`(주소 종류를 적지 않은 `endpoint`)
 
 - Host가 그 주소로 연결하지 않고 거절. 명령은 그 Runtime에 전달되지 않음
 - 같은 호출 반복 금지. Descriptor의 `endpoint` 문제로 보고 (`http://127.0.0.1:<포트>/` 꼴 필요)

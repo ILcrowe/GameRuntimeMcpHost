@@ -13,7 +13,7 @@ Include the affected version, reproduction steps, expected impact, and any sugge
 ## Security boundary
 
 - Runtime endpoints must use a numeric loopback address.
-- Runtime endpoints must use the `http` scheme. `https`, `file`, `ftp`, `data` and every other scheme are refused, and nothing is opened for them.
+- Runtime endpoints must use the `http` scheme. `https`, `file`, `ftp`, `data` and every other scheme are refused, and so is an endpoint written without a scheme. Nothing is opened for them.
 - The address the host actually connects to must be a plain numeric loopback address (`127.0.0.0/8` or `::1`) with no user info, percent escape or IPv6 zone, and the port must be written in plain digits from 0 to 65535. Both are checked immediately before connecting. A refused endpoint is never contacted and no name is looked up.
 - The host connects to the runtime directly. Proxy settings (environment variables or the system proxy) are not used.
 - Runtime HTTP redirects are rejected.
@@ -30,7 +30,8 @@ What the host does when the boundary is tested. In every case the call ends as a
 | Situation | Result |
 |---|---|
 | A proxy is configured for the process or the system | Ignored. The request goes straight to the runtime address. |
-| The session file names a `file:`, `data:`, `ftp:`, `https:` or other non-`http` endpoint | `Runtime endpoint must use the http scheme.` Nothing is opened or read. |
+| The session file names a `file:`, `data:`, `ftp:`, `https:` or any other non-`http` scheme | `Runtime endpoint must use the http scheme.` Nothing is opened or read. |
+| The endpoint starts with `//` and names no scheme (`//127.0.0.1:8123/`) | `unknown url type: '//127.0.0.1:8123/rpc'` (the address as written, with the RPC path). Nothing is opened or read. |
 | The connection target carries user info, a percent escape or an IPv6 zone, or is not a numeric loopback address | `Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).` No connection, no name lookup. |
 | The port is above 65535 or not written in plain digits (`+8123`, `8_123`, a space before the digits) | `Runtime endpoint port must be a number from 0 to 65535 written in plain digits.` No connection. |
 | The runtime sends more than 64 MiB, declares a larger `Content-Length`, or keeps sending `100 Continue` responses | `Runtime response is larger than 67108864 bytes.` once the limit is reached. A declared length above the limit is refused before the body is read. |
