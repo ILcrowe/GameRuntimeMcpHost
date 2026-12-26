@@ -6,11 +6,17 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import cases_native, cases_protocol, cases_runtime
+from . import cases_boundary, cases_native, cases_protocol, cases_runtime
 from .fake_runtime import DeadPort, FakeRuntime
 from .harness import Runner
 
-GROUPS = cases_protocol.GROUPS + cases_runtime.GROUPS + cases_native.GROUPS + cases_runtime.SLOW_GROUPS
+GROUPS = (
+    cases_protocol.GROUPS
+    + cases_runtime.GROUPS
+    + cases_boundary.GROUPS
+    + cases_native.GROUPS
+    + cases_runtime.SLOW_GROUPS
+)
 
 
 def collect(implementations: list[str], groups=None, only: str | None = None) -> dict[str, dict]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .cases_boundary import check_expected
 from .collect import collect
 from .harness import differences
 from .known_differences import check_known, split_known
@@ -40,6 +41,11 @@ def main() -> int:
         if options.only is None:
             problems = check_known(reference, candidate)
             print(f"known differences not as written: {len(problems)}")
+    if any(case.startswith("boundary/") for case in reference):
+        for name, records in (("python", reference), (options.candidate, candidate)):
+            unexpected = [f"{name} {line}" for line in check_expected(records)]
+            print(f"boundary answers not as written ({name}): {len(unexpected)}")
+            problems += unexpected
     print(f"cases: {len(reference)}  differences: {len(found)}")
     for line in (problems + found)[: options.show]:
         sys.stdout.buffer.write((line + "\n").encode("utf-8", "backslashreplace"))

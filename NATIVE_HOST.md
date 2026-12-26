@@ -91,25 +91,19 @@ which session descriptor is chosen, and when the host searches again and resends
 
 A difference is a defect in the executable. The only exceptions are the "Known differences" below.
 
-The Python host run on another Python version (3.10, 3.13, and so on) can differ by as much as that version's standard library differs from 3.12.0. Examples: whether an IPv6 address that embeds an IPv4 address counts as loopback, details of URL parsing, and the Unicode version.
+The Python host run on another Python version (3.10, 3.13, and so on) can differ by as much as that version's standard library differs from 3.12.0. Examples: when and with which sentence an IPv6 address that embeds an IPv4 address is refused (no version connects to it), details of URL parsing, and the Unicode version.
 
 ## Known differences
 
 | Input | Python host (3.12.0) | Single executable |
 |---|---|---|
-| An `endpoint` that is not an http address (`https:`, `ftp:`, `file:`, `data:`, and so on) | urllib opens it that way. `file:` and `data:` read that content as the runtime's response | Error `Runtime endpoint must use the http scheme.` No connection is made |
-| An address that passes the loopback check but has other characters in the connection target (`http://user@127.0.0.1:…`, `http://[::1%1]:…`) | Tries to connect to the name with those characters in it | Error `Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).` No connection is made |
-| A port not written in plain digits (`+8765`, `8_765`, `-1`), or a port above 65535 | Connects with the value `int()` read. Above 65535 it connects to the port the operating system truncates it to (81221 becomes 15685) | Error `Runtime endpoint port must be a number from 0 to 65535 written in plain digits.` No connection is made |
-| Proxy settings (the `http_proxy` environment variable and so on) | urllib sends the request, with the session token in it, to the proxy | Does not use a proxy; connects straight to loopback |
 | JSON nested deeper than 1,000 levels (messages, runtime responses) | Reads up to 1,497 levels counting the whole message | Reads up to 1,000 levels. Past that it answers `-32603` with the same sentence as Python. The sentence names whether the value at that depth was an array or an object, so one word can differ when the two alternate |
-| Invalid UTF-8 bytes on stdin that come back in the answer (in `id`, for example) | Writes the raw bytes. stdout is then not valid UTF-8 | Writes `\udcXX` |
-| An answer that contains a lone surrogate (`\ud800` and so on) | Exits while writing to stdout (exit code 1) | Writes `\udXXX` and keeps handling the next message |
 | The `User-Agent` the runtime receives | `Python-urllib/3.12` | `game-runtime-mcp-host/<version>` |
 | `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
 
-The three refusals and the proxy row close ways a descriptor could point outside loopback. With a correct descriptor (`http://127.0.0.1:<port>/`) there is no difference.
+The connection boundary is the same in both: an `endpoint` that must be http, a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
 
-The same list in machine-readable form is `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together.
+The depth-limit inputs are listed in machine-readable form in `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together. For `User-Agent` only the value is masked and the rest of the request is compared byte for byte. For `--help` only the exit code is compared, and stderr is not compared.
 
 ## Verification
 
@@ -118,8 +112,8 @@ Three layers. All are generated and run on the reference version (Python 3.12.0)
 | Layer | Location | What it holds | Cases |
 |---|---|---|---|
 | Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random input: name matching (fnmatch), paths, the user folder, the endpoint check, URL parsing, redirect URLs, case conversion | 7,119 |
-| Call table | `rust/testdata/python312_calls.jsonl` | The call path of the Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome) | 1,504 |
-| Process parity | `tests/parity` | Both implementations started for real, given the same input in the same folder against the same fake runtime, with stdout and the requests the runtime received compared | 1,349 (19 of them known differences) |
+| Call table | `rust/testdata/python312_calls.jsonl` | The call path of the Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome). Includes inputs that lower the response limit to check its edge | 2,124 |
+| Process parity | `tests/parity` | Both implementations started for real, given the same input in the same folder against the same fake runtime, with stdout and the requests the runtime received compared. For the connection-boundary inputs it also checks that both answer as `SECURITY.md` says | 1,359 (3 of them known differences) |
 
 ```powershell
 # Rust unit tests (they include both tables)
@@ -183,5 +177,5 @@ The time the runtime takes to handle a command is not included. A real game adds
 - Running on Windows 10 or on ARM64 Windows
 - Paths longer than 260 characters, symbolic links (junctions are covered by the parity test), descriptors on network drives
 - What SmartScreen does when the file is run from Explorer
-- Machines with the Windows system proxy turned on (the proxy environment variable is covered)
+- Running on a machine with the Windows system proxy turned on (the proxy environment variable is covered by the parity test, and a unit test checks that the Python host never looks up the system proxy settings)
 - How Korean text shows when stdin and stdout are a console instead of pipes

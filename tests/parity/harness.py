@@ -54,10 +54,10 @@ def command(implementation: str) -> list[str]:
 
 
 def base_env(**extra: str | None) -> dict[str, str]:
-    """Host 설정용 환경 변수와 프록시 설정을 지운 환경.
+    """Host 설정용 환경 변수와 프록시 환경 변수를 지운 환경.
 
-    Python Host(urllib)는 프록시 설정을 따르므로 `NO_PROXY=*`로 직접 연결을 고정한다.
-    프록시 설정에 따른 차이는 그것만 보는 검사에서 따로 다룬다.
+    두 구현 모두 프록시 설정을 쓰지 않는다. 그래도 실행하는 기기와 무관하게 같은 조건에서 돌도록 지우고,
+    프록시 환경 변수가 있을 때의 동작은 그것만 보는 입력에서 따로 확인한다.
     값이 None인 이름은 환경에서 뺀다.
     """
 
@@ -69,7 +69,6 @@ def base_env(**extra: str | None) -> dict[str, str]:
         not in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"}
     }
     env.update(
-        NO_PROXY="*",
         PYTHONUTF8="1",
         PYTHONDONTWRITEBYTECODE="1",
     )
@@ -309,6 +308,13 @@ class Runner:
         value["requests"] = self._since(before)
         self.record(case, value)
         return value
+
+
+def stdout_of(record: dict) -> bytes:
+    """기록 하나에서 Host가 stdout에 쓴 바이트 전부."""
+
+    written = record.get("stdout", b"")
+    return written if isinstance(written, bytes) else b"".join(written)
 
 
 def differences(reference: dict, candidate: dict, limit: int = 400) -> list[str]:

@@ -6,8 +6,17 @@ All notable changes to this project are documented in this file.
 
 - 단일 실행 파일 `game-runtime-mcp-host.exe`(`rust/`): MCP Host를 Rust로 옮긴 Windows x64 배포본. Python 없이 실행, 외부 crate 없음, 명령행 옵션·환경 변수는 Python Host와 같음
 - 같은 동작의 기준은 Python 3.12.0에서 돌린 Python Host. Python Host는 계속 동작의 기준이며 그대로 사용 가능
-- 실행 파일만의 거절: http가 아닌 `endpoint`, loopback 숫자 주소가 아닌 연결 대상 표기, 숫자만으로 적지 않았거나 65535를 넘는 포트. 프록시 설정은 쓰지 않음. 전체 목록은 `NATIVE_HOST.ko.md`의 "알고 두는 차이"
+- 연결 경계 강화 (Python Host와 실행 파일 공통, 기준은 `SECURITY.md`)
+- 프록시 설정(환경 변수, Windows 시스템 설정) 미사용: Runtime에 직접 연결, Session Token이 든 요청이 프록시로 가지 않음
+- `endpoint`는 http만: `https:`·`ftp:`·`file:`·`data:` 등은 아무것도 열지 않고 Tool 오류
+- 연결 대상은 숫자 loopback 주소(`127.0.0.0/8`, `::1`)만: user info·`%` 표기·IPv6 zone이 든 주소는 연결하지 않고 Tool 오류
+- 포트는 숫자만으로 적은 0~65535만: `+8765`·`8_765`·65535를 넘는 값은 연결하지 않고 Tool 오류
+- Runtime 응답 상한 64 MiB (상태 줄·헤더·조각 틀 포함): 넘는 응답과 더 큰 `Content-Length`를 적은 응답은 Tool 오류, Host는 계속 동작
+- UTF-8로 쓸 수 없는 글자(짝 없는 서러게이트)가 답에 들어가면 `\uXXXX`로 표기, Host는 계속 동작
+- 동작 변경: Python Host는 전에 프록시 설정을 따랐고, http가 아닌 주소를 열었고, 위 표기의 주소·포트로 연결을 시도했고, 응답을 크기 제한 없이 읽었고, 짝 없는 서러게이트를 쓰다가 종료했음. 위 경계에 걸리지 않는 Descriptor와 응답의 동작은 그대로
+- 두 구현이 다르게 답하는 입력은 세 가지: 1,000단계보다 깊게 겹친 JSON, `User-Agent` 값, `--help`·stderr 문구. 내용은 `NATIVE_HOST.ko.md`의 "알고 두는 차이"
 - 두 구현 대조 테스트 `tests/parity`와 Python 3.12.0 표준 라이브러리에서 뽑은 정답 표(`rust/testdata`)
+- 연결 경계 테스트: 소켓만 가짜로 바꾼 Python Host 단위 테스트(`tests/test_host_transport.py`), 두 구현의 경계 답 대조(`tests/parity/cases_boundary.py`)
 - GitHub Actions: Rust 단위 테스트·빌드·대조 작업 추가, `v*` 태그에서 실행 파일과 SHA-256을 Release 초안에 첨부
 - 패키징 계약 테스트: `rust/Cargo.toml`과 `pyproject.toml`의 버전 일치
 - Unity 개발 환경에서 선택적으로 등록하는 가상 마우스·키보드·문자 입력 명령과 별도 입력 도구 명세 추가

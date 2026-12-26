@@ -154,6 +154,8 @@ class FakeRuntime:
                 connection.close()
                 return
             if reply:
+                # 보내는 제한 시간은 전체에 걸린다. 큰 응답을 Host가 다 읽기 전에 끊지 않도록 크기만큼 늘린다.
+                connection.settimeout(20 + len(reply) / 200_000)
                 connection.sendall(reply)
             # Host가 응답을 다 읽기 전에 끊기지 않도록 보낸 쪽만 닫고 상대가 닫기를 기다린다.
             try:

@@ -44,7 +44,7 @@ Runtime C# Eval 대체
 -> 행동
 ```
 
-연결 없음·재시작·인증 실패·Protocol 불일치: [references/connection.md](references/connection.md)
+연결 없음·재시작·인증 실패·Endpoint 거절·응답 상한 초과·Protocol 불일치: [references/connection.md](references/connection.md)
 
 ## 행동 순서
 

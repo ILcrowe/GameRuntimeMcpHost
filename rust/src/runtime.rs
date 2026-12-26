@@ -107,16 +107,16 @@ impl RuntimeClient {
         if Some(pypath::modified(&self.session_file)?) != self.session_mtime {
             self.reload()?;
         }
-        self.send(command, payload, transport)
+        self.send(command, payload, transport, http::MAX_RESPONSE_BYTES)
     }
 
-    fn send(&self, command: &PyStr, payload: &Val, transport: &mut dyn Transport) -> Result<Val, PyError> {
+    fn send(&self, command: &PyStr, payload: &Val, transport: &mut dyn Transport, limit: u64) -> Result<Val, PyError> {
         let mut request = Dict::new();
         request.set("protocol", Val::int(1));
         request.set("command", Val::Str(command.clone()));
         request.set("payload", payload.clone());
         let body = pyjson::dumps(&Val::Dict(request), pyjson::BODY);
-        http::call(&self.endpoint, &self.token_header, &self.token, body.as_bytes(), transport)
+        http::call(&self.endpoint, &self.token_header, &self.token, body.as_bytes(), transport, limit)
     }
 }
 
@@ -427,24 +427,18 @@ mod tests {
             let case = case.as_dict().unwrap();
             let python = case.get("python").and_then(Val::as_dict).unwrap();
             let outcome = |kind: &str, text: &PyStr| format!("{kind}: {}", pystr::repr(text).to_string_lossy());
-            let mut expected = outcome(&text_of(python, "kind").to_string_lossy(), text_of(python, "text"));
-            let mut expected_sends: Vec<Vec<u8>> = match python.get("sends") {
+            let expected = outcome(&text_of(python, "kind").to_string_lossy(), text_of(python, "text"));
+            let expected_sends: Vec<Vec<u8>> = match python.get("sends") {
                 Some(Val::List(sends)) => sends.iter().map(|send| with_user_agent(latin1(&send.py_str()))).collect(),
                 _ => Vec::new(),
             };
-            let mut expected_target = python.get("target").filter(|target| !target.is_null()).map(|target| target.py_str().to_string_lossy());
-            // Python은 연결을 시도하지만 이 실행 파일은 거절하는 경우.
-            if let Some(Val::Str(refusal)) = python.get("native_refuses") {
-                let message = match refusal.to_string_lossy().as_str() {
-                    "scheme" => http::SCHEME_MESSAGE,
-                    "host" => http::HOST_MESSAGE,
-                    "port" => http::PORT_MESSAGE,
-                    other => panic!("unknown refusal {other}"),
-                };
-                expected = outcome("bridge", &PyStr::from(message));
-                expected_sends.clear();
-                expected_target = None;
-            }
+            let expected_target = python.get("target").filter(|target| !target.is_null()).map(|target| target.py_str().to_string_lossy());
+            // 이 건에서만 쓰는 응답 상한. 없으면 기본값이다.
+            let limit = match case.get("limit") {
+                Some(Val::Int(limit)) => limit.to_u64().unwrap(),
+                None => http::MAX_RESPONSE_BYTES,
+                other => panic!("limit is {other:?}"),
+            };
 
             let mut client = RuntimeClient {
                 session_file: PyPath::new(&PyStr::from("unused")),
@@ -457,7 +451,7 @@ mod tests {
             let session = case.get("session").and_then(Val::as_dict).unwrap();
             let result = client
                 .apply(session)
-                .and_then(|()| client.send(text_of(case, "command"), case.get("payload").unwrap(), &mut transport));
+                .and_then(|()| client.send(text_of(case, "command"), case.get("payload").unwrap(), &mut transport, limit));
             let got = match &result {
                 Ok(value) => outcome("ok", &pyjson::dumps(value, pyjson::TEXT)),
                 Err(error) if error.rejected_before_execution() => outcome("rejected", &error.message),
@@ -475,7 +469,7 @@ mod tests {
                 ));
             }
         }
-        assert!(checked > 500, "only {checked} cases");
+        assert!(checked > 2000, "only {checked} cases");
         assert!(wrong.is_empty(), "{} of {checked} wrong, first:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
     }
 }

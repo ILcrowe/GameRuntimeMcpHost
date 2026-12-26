@@ -13,12 +13,11 @@ Rust 단위 테스트(`runtime::tests::calls_like_the_python_host`)가 같은 �
 - session: Descriptor 내용
 - command, payload: 보낼 명령
 - reply: 가짜 소켓이 돌려줄 바이트(한 바이트를 한 글자로 적는다). `[[글자, 반복 수], ...]` 꼴이면 이어 붙인다.
-- python.kind: ok | rejected(실행 전 거절) | bridge(Tool 결과로 돌려주는 오류) | other(그 밖의 예외) | skipped
+- python.kind: ok | rejected(실행 전 거절) | bridge(Tool 결과로 돌려주는 오류) | other(그 밖의 예외)
 - python.text: 결과를 `json.dumps(..., ensure_ascii=False)`한 글자 또는 `str(예외)`
 - python.target: 연결한 주소. 연결하지 않았으면 null
 - python.sends: 보낸 바이트 덩어리들. 기본 User-Agent 값은 `{UA}`로 바꿔 적는다.
-- python.native_refuses: Python Host는 연결을 시도하지만 Rust 실행 파일은 거절하는 경우(scheme | host | port).
-  scheme과 `%`가 든 host는 Python 쪽을 실행하지 않는다(kind가 skipped).
+- limit: 이 건에서만 쓰는 응답 상한(바이트). 없으면 기본값(`MAX_RESPONSE_BYTES`)이다.
 """
 
 import http.client
@@ -31,7 +30,6 @@ import sys
 import types
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 if sys.version_info[:2] != (3, 12) or os.name != "nt":
@@ -48,9 +46,7 @@ import make_test_vectors  # noqa: E402
 OUTPUT = TOOLS.parent / "testdata" / "python312_calls.jsonl"
 DEFAULT_AGENT = b"User-Agent: Python-urllib/3.12\r\n"
 AGENT_MARK = b"User-Agent: {UA}\r\n"
-
-# 이 머신의 프록시 설정이 끼지 않게 한다.
-host._RUNTIME_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), host._NoRedirectHandler())
+DEFAULT_LIMIT = host.MAX_RESPONSE_BYTES
 
 CURRENT = {}
 
@@ -89,55 +85,22 @@ def expand(reply):
     return reply.encode("latin-1")
 
 
-def early_refusal(endpoint):
-    """연결 단계에 가기 전에 Rust 실행 파일이 거절하는 endpoint인가."""
-
-    try:
-        request = urllib.request.Request(endpoint)
-    except ValueError:
-        return None
-    if request.type in ("https", "ftp", "file", "data"):
-        return "scheme"
-    if request.type != "http" or not request.host:
-        return None
-    rest = urllib.parse._splittype(urllib.parse._splittag(urllib.parse.unwrap(endpoint))[0])[1]
-    return "host" if "%" in urllib.parse._splithost(rest)[0] else None
-
-
-def connect_refusal(request_host, target):
-    """Python이 연결하려던 주소를 Rust 실행 파일이 받는가. (거절 종류, 받는 주소의 표기)"""
+def shown(target):
+    """연결한 주소를 Rust의 `SocketAddr`와 같은 표기로 적는다. Host는 숫자 loopback 주소에만 연결한다."""
 
     name, port = target
-    try:
-        address = ipaddress.ip_address(name)
-    except ValueError:
-        return "host", None
-    if address.version == 4:
-        strict = address.is_loopback
-        shown = f"{address}:{port}"
-    else:
-        strict = int(address) == 1 and address.scope_id is None
-        shown = f"[{address}]:{port}"
-    if not strict:
-        return "host", None
-    colon = request_host.rfind(":")
-    port_text = request_host[colon + 1:] if colon > request_host.rfind("]") else ""
-    if not all(character in "0123456789" for character in port_text) or port > 65535:
-        return "port", None
-    return None, shown
+    address = ipaddress.ip_address(name)
+    return f"{address}:{port}" if address.version == 4 else f"[{address}]:{port}"
 
 
-def run(session, command, payload, reply):
+def run(session, command, payload, reply, limit=None):
     CURRENT.clear()
     CURRENT.update(sends=[], target=None, reply=expand(reply))
     host.load_json = lambda _path: session
-    record = {"kind": "skipped", "text": "", "target": None, "sends": []}
+    host.MAX_RESPONSE_BYTES = DEFAULT_LIMIT if limit is None else limit
+    record = {"kind": None, "text": "", "target": None, "sends": []}
     try:
         client = host.RuntimeClient(FakeFile())
-        refusal = early_refusal(client.endpoint)
-        if refusal:
-            record["native_refuses"] = refusal
-            return record
         result = client.call(command, payload)
         record["kind"] = "ok"
         record["text"] = json.dumps(result, ensure_ascii=False)
@@ -151,12 +114,10 @@ def run(session, command, payload, reply):
         record["text"] = str(exc)
         if isinstance(exc, urllib.error.HTTPError):
             exc.close()
+    finally:
+        host.MAX_RESPONSE_BYTES = DEFAULT_LIMIT
     if CURRENT["target"] is not None:
-        request_host = urllib.request.Request(client.endpoint).host
-        refusal, shown = connect_refusal(request_host, CURRENT["target"])
-        if refusal:
-            record["native_refuses"] = refusal
-        record["target"] = shown
+        record["target"] = shown(CURRENT["target"])
         sends = list(CURRENT["sends"])
         if sends and str(session.get("tokenHeader", "X-Game-Runtime-Token")).capitalize() != "User-agent":
             assert sends[0].count(DEFAULT_AGENT) >= 1, sends[0]
@@ -251,7 +212,7 @@ def reply_bodies():
         response(OK_BODY, headers=["X-\xe9: 1", "Content-Length: 5"], length=False), response(OK_BODY, headers=["Content-Length: 5\rX: y"], length=False),
         response(OK_BODY, headers=["X: a\rContent-Length: 5"], length=False), response(OK_BODY, headers=["Content-Length: 5", "X: \x0b\x0c"], length=False),
         response(OK_BODY).replace(b"\r\n", b"\n"), response(OK_BODY).replace(b"\r\n", b"\r"),
-        # 아주 큰 길이: 메모리를 잡지 못하거나 크기 한도를 넘는다(중간 크기는 머신마다 달라 넣지 않는다).
+        # 응답 상한보다 큰 길이: 본문을 읽기 전에 거절한다. 2xx가 아니면 본문을 읽지 않으므로 상태 오류가 먼저다.
         response(OK_BODY, headers=[f"Content-Length: {2 ** 62}"], length=False),
         response(OK_BODY, headers=[f"Content-Length: {2 ** 63 - 34}"], length=False),
         response(OK_BODY, headers=[f"Content-Length: {2 ** 63 - 33}"], length=False),
@@ -384,9 +345,12 @@ def mutate(rng, data):
 def cases(rng, scale):
     out = []
 
-    def add(session=None, command="runtime.status", payload=None, reply=OK_REPLY):
-        out.append({"session": BASE if session is None else session, "command": command,
-                    "payload": {} if payload is None else payload, "reply": reply})
+    def add(session=None, command="runtime.status", payload=None, reply=OK_REPLY, limit=None):
+        case = {"session": BASE if session is None else session, "command": command,
+                "payload": {} if payload is None else payload, "reply": reply}
+        if limit is not None:
+            case["limit"] = limit
+        out.append(case)
 
     for endpoint in ENDPOINTS:
         add({**BASE, "endpoint": endpoint})
@@ -438,6 +402,50 @@ def cases(rng, scale):
              response(b"denied", "401 Unauthorized"), b"HTTP/1.1 100 Continue\r\n\r\n" + response(OK_BODY)]
     for _ in range(420 * scale):
         add(reply=text(mutate(rng, rng.choice(seeds))))
+
+    # 응답 상한: 짧은 응답마다 상한을 0부터 응답 길이 + 1까지 하나씩 옮겨, 상한이 응답의 어느 자리
+    # (상태 줄, 헤더, 본문, 조각 크기 줄, 조각 데이터, 조각 끝, trailer, 100 Continue)에 걸려도 같은지 본다.
+    swept = [
+        response(OK_BODY), response(OK_BODY, length=False),
+        chunked([b"5\r\n", OK_BODY[:5], b"\r\n6\r\n", OK_BODY[5:], b"\r\n0\r\nT: x\r\n\r\n"]),
+        chunked([b"-1\r\n", OK_BODY, b"\r\n0\r\n\r\n"]),
+        b"HTTP/1.1 100 Continue\r\nX: y\r\n\r\n" + response(OK_BODY),
+        response(b"denied", "401 Unauthorized"), response(b"", "302 Found", ["Location: /x"]),
+    ]
+    for reply in swept:
+        for limit in range(len(reply) + 2):
+            add(reply=text(reply), limit=limit)
+
+    # 적어 둔 길이·조각 크기와 상한.
+    continues = [["HTTP/1.1 100 Continue\r\n\r\n", 50], [text(response(OK_BODY)), 1]]
+    for limit, reply in (
+        (200, text(response(OK_BODY, headers=["Content-Length: 201"], length=False))),
+        (200, text(response(OK_BODY, headers=["Content-Length: 200"], length=False))),
+        (200, text(response(b"x" * 300, headers=["Content-Length: 200"], length=False))),
+        (200, text(response(b"x" * 300, headers=["Content-Length: 100"], length=False))),
+        (200, text(response(OK_BODY, headers=["Content-Length: 99999999999999999999"], length=False))),
+        (200, text(response(OK_BODY, "404 Not Found", headers=[f"Content-Length: {2 ** 62}"], length=False))),
+        (300, text(chunked([b"400\r\n", b"x" * 0x400, b"\r\n0\r\n\r\n"]))),
+        (300, text(chunked([b"4000000000000000\r\n", OK_BODY]))),
+        (300, text(chunked([b"ffffffffffffffffffff\r\n", b"x" * 400]))),
+        (300, text(chunked([b"-1\r\n", b"x" * 400]))),
+        (1000, continues), (2000, continues),
+    ):
+        add(reply=reply, limit=limit)
+
+    # 상한과 줄 길이 한도(65536)가 함께 걸리는 자리. 상한 오류가 먼저다.
+    long_lines = [
+        [["HTTP/1.1 200 ", 1], ["x", 70000], ["\r\n\r\n", 1]],
+        [["HTTP/1.1 200 OK\r\nX: ", 1], ["a", 70000], ["\r\n\r\n", 1]],
+        [["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nb;", 1], ["x", 70000], ["\r\n" + text(OK_BODY) + "\r\n0\r\n\r\n", 1]],
+        [["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nb\r\n" + text(OK_BODY) + "\r\n0\r\nT: ", 1], ["x", 70000], ["\r\n\r\n", 1]],
+    ]
+    for reply in long_lines:
+        before = reply[0][0]
+        # 긴 줄을 한 번 읽으면 65537바이트가 나온다. 그 앞까지 읽은 줄들의 길이를 더한 값이 경계다.
+        edge = len(before) - len(before.rsplit("\n", 1)[-1]) + 65537
+        for limit in (len(before), edge - 1, edge, 80000):
+            add(reply=reply, limit=limit)
     return out
 
 
@@ -447,8 +455,8 @@ def main():
     lines = []
     kinds = {}
     for case in cases(rng, scale):
-        case["python"] = run(case["session"], case["command"], case["payload"], case["reply"])
-        label = case["python"].get("native_refuses") or case["python"]["kind"]
+        case["python"] = run(case["session"], case["command"], case["payload"], case["reply"], case.get("limit"))
+        label = case["python"]["kind"]
         kinds[label] = kinds.get(label, 0) + 1
         lines.append(json.dumps(case, ensure_ascii=True, separators=(",", ":")))
     OUTPUT.parent.mkdir(exist_ok=True)

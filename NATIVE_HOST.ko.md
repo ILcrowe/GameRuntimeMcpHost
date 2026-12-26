@@ -91,25 +91,19 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 
 다르면 실행 파일의 결함이다. 예외는 아래 "알고 두는 차이"뿐이다.
 
-Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 표준 라이브러리가 3.12.0과 다른 만큼 다를 수 있다. 예: IPv4를 품은 IPv6 주소의 loopback 판정, 주소 해석의 세부, 유니코드 판.
+Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 표준 라이브러리가 3.12.0과 다른 만큼 다를 수 있다. 예: IPv4를 품은 IPv6 주소를 거절하는 시점과 문장(어느 판에서도 그 주소로 연결하지는 않는다), 주소 해석의 세부, 유니코드 판.
 
 ## 알고 두는 차이
 
 | 입력 | Python Host (3.12.0) | 단일 실행 파일 |
 |---|---|---|
-| `endpoint`가 http가 아닌 주소 (`https:`, `ftp:`, `file:`, `data:` 등) | urllib이 그 방식으로 연다. `file:`·`data:`는 그 내용을 Runtime 응답으로 읽는다 | `Runtime endpoint must use the http scheme.` 오류. 연결하지 않음 |
-| loopback 검사는 통과하지만 연결 대상에 다른 글자가 섞인 주소 (`http://user@127.0.0.1:…`, `http://[::1%1]:…`) | 그 글자가 섞인 이름으로 연결을 시도한다 | `Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).` 오류. 연결하지 않음 |
-| 숫자만으로 적지 않은 포트 (`+8765`, `8_765`, `-1`), 65535를 넘는 포트 | `int()`가 읽은 값으로 연결한다. 65535를 넘으면 운영체제가 잘라 낸 포트(81221이면 15685)로 연결한다 | `Runtime endpoint port must be a number from 0 to 65535 written in plain digits.` 오류. 연결하지 않음 |
-| 프록시 설정 (`http_proxy` 환경 변수 등) | urllib이 Session Token이 든 요청을 프록시로 보낸다 | 프록시를 쓰지 않고 loopback으로 직접 연결 |
 | 1,000단계보다 깊게 겹친 JSON (메시지, Runtime 응답) | 메시지 전체 기준 1,497단계까지 읽는다 | 1,000단계까지 읽는다. 넘으면 Python과 같은 문장의 `-32603`. 그 깊이의 값이 배열이냐 객체냐가 문장에 들어가므로 번갈아 겹친 입력에서는 낱말 하나가 다를 수 있다 |
-| stdin의 잘못된 UTF-8 바이트가 답(`id` 등)으로 되돌아가는 경우 | 날 바이트 그대로 쓴다. stdout이 올바른 UTF-8이 아니게 된다 | `\udcXX`로 적는다 |
-| 답에 짝 없는 서러게이트(`\ud800` 등)가 들어가는 경우 | stdout에 쓰다가 종료한다 (종료 코드 1) | `\udXXX`로 적고 다음 메시지를 계속 처리한다 |
 | Runtime이 받는 `User-Agent` | `Python-urllib/3.12` | `game-runtime-mcp-host/<버전>` |
 | `--help` 출력과 stderr 문구 | argparse 도움말, 오류는 traceback | 프로그램 이름이 `game-runtime-mcp-host`인 도움말(환경 변수 안내 포함), 오류는 한 줄. 종료 코드는 같다 |
 
-위의 거절 세 가지와 프록시는 Descriptor가 loopback 밖을 가리키게 만들 수 있는 길을 실행 파일에서 막은 것이다. 올바른 Descriptor(`http://127.0.0.1:<포트>/`)에서는 차이가 없다.
+연결 경계는 두 구현이 같다: http만 받는 `endpoint`, 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](SECURITY.md), 대조하는 입력과 기대 답은 `tests/parity/cases_boundary.py`.
 
-같은 목록을 기계가 읽는 꼴로 적은 곳은 `tests/parity/known_differences.py`다. 대조 테스트는 이 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다.
+깊이 한도 입력은 `tests/parity/known_differences.py`에 기계가 읽는 꼴로 적혀 있다. 대조 테스트는 그 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다. `User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 비교한다. `--help`는 종료 코드만 비교하고, stderr는 비교하지 않는다.
 
 ## 검증
 
@@ -118,8 +112,8 @@ Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 �
 | 겹 | 위치 | 내용 | 건수 |
 |---|---|---|---|
 | 표준 라이브러리 정답 표 | `rust/testdata/python312_vectors.txt` | Python 표준 라이브러리에 무작위 입력을 넣어 나온 값. 이름 맞추기(fnmatch), 경로, 사용자 폴더, endpoint 검사, 주소 해석, Redirect 주소, 대소문자 바꾸기 | 7,119 |
-| 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | Python Host의 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과) | 1,504 |
-| 프로세스 대조 | `tests/parity` | 두 구현을 실제로 띄워 같은 폴더·같은 가짜 Runtime에 같은 입력을 넣고 stdout과 Runtime이 받은 요청을 비교 | 1,349 (알고 두는 차이 19 포함) |
+| 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | Python Host의 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과). 응답 상한을 낮춰 그 경계를 확인하는 입력 포함 | 2,124 |
+| 프로세스 대조 | `tests/parity` | 두 구현을 실제로 띄워 같은 폴더·같은 가짜 Runtime에 같은 입력을 넣고 stdout과 Runtime이 받은 요청을 비교. 연결 경계 입력은 두 구현의 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,359 (알고 두는 차이 3 포함) |
 
 ```powershell
 # Rust 단위 테스트 (정답 표 두 개 대조 포함)
@@ -183,5 +177,5 @@ Runtime이 명령을 처리하는 시간은 들어 있지 않다. 실제 게임�
 - Windows 10, ARM64 Windows에서의 실행
 - 260자를 넘는 경로, 심볼릭 링크(정션은 대조함), 네트워크 드라이브에 있는 Descriptor
 - 탐색기에서 직접 실행할 때의 SmartScreen 동작
-- Windows 시스템 프록시가 켜진 기기 (프록시 환경 변수는 대조함)
+- Windows 시스템 프록시가 켜진 기기에서의 실행 (프록시 환경 변수는 대조하고, Python Host가 시스템 프록시 설정을 조회하지 않는 것은 단위 테스트로 확인함)
 - stdin·stdout이 파이프가 아니라 콘솔일 때의 한글 표시

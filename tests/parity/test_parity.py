@@ -16,6 +16,7 @@ import os
 import sys
 import unittest
 
+from .cases_boundary import check_expected
 from .collect import collect
 from .harness import EXE_ENV, REQUIRED_ENV, SELFCHECK_ENV, differences, native_executable
 from .known_differences import KNOWN, check_known, split_known
@@ -77,6 +78,11 @@ class ParityTest(unittest.TestCase):
         if not self.selfcheck:
             found, _ = split_known(found)
         self.assertEqual([], found, f"{len(found)} inputs answered differently:\n{_show(found)}")
+
+    def test_boundary_answers_are_as_written(self) -> None:
+        for name, records in (("python", self.reference), ("candidate", self.candidate)):
+            problems = check_expected(records)
+            self.assertEqual([], problems, f"{name}:\n{_show(problems)}")
 
     def test_known_differences_are_as_written(self) -> None:
         if self.selfcheck:

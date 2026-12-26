@@ -506,7 +506,7 @@ pub struct Style {
     /// 구분자를 `,`와 `:`로 쓴다. 아니면 Python 기본값 `, `와 `: `.
     pub compact: bool,
     /// 짝 없는 서러게이트를 `\udXXX`로 적는다. stdout으로 나가는 마지막 글에만 쓴다.
-    /// Python Host는 이 경우 죽거나 UTF-8이 아닌 바이트를 낸다.
+    /// UTF-8로 쓸 수 없는 글자라서, Python Host도 같은 표기로 바꿔 내보낸다.
     pub escape_lone_surrogates: bool,
 }
 

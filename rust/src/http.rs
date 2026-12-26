@@ -3,6 +3,7 @@
 //! Python Host는 `urllib.request`와 `http.client`(3.12)로 요청을 보낸다. 같은 Descriptor에서 같은 바이트가
 //! 나가고 같은 응답에서 같은 결과·같은 오류 문장이 나오도록, 그 두 모듈이 하는 일을 같은 순서로 한다.
 //! 검사는 Python과 같은 순서로 모두 마친 뒤에 연결하고, 연결 대상은 숫자 loopback 주소만 받는다.
+//! 응답은 Python Host와 같은 상한까지만 읽는다.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -19,8 +20,11 @@ pub const USER_AGENT: &str = concat!("game-runtime-mcp-host/", env!("CARGO_PKG_V
 pub const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_LINE: usize = 65536;
 const MAX_HEADERS: usize = 100;
+/// 호출 하나에서 Runtime으로부터 꺼내는 바이트의 상한. 상태 줄·헤더·조각 틀도 센다.
+/// Python Host의 `MAX_RESPONSE_BYTES`와 같다.
+pub const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Python Host는 받지만 이 실행 파일은 받지 않는 endpoint에 내는 문장.
+/// 연결하지 않고 거절하는 endpoint에 내는 문장. Python Host와 같은 글자다.
 pub const SCHEME_MESSAGE: &str = "Runtime endpoint must use the http scheme.";
 pub const HOST_MESSAGE: &str =
     "Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).";
@@ -112,7 +116,8 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// 연결할 주소. Python은 이름 풀이에 넘기지만, 여기서는 엄격한 숫자 loopback 주소와 0~65535 포트만 받는다.
+    /// 연결할 주소(`_LoopbackConnection.connect`). 숫자 loopback 주소와 숫자로만 적은 0~65535 포트만 받는다.
+    /// 이름 풀이는 하지 않는다.
     pub fn address(&self) -> Result<SocketAddr, PyError> {
         let address = match url::ip_address(&self.host.to_vec()) {
             Ok(Ip::V4(value)) if value >> 24 == 127 => std::net::IpAddr::V4(Ipv4Addr::from(value)),
@@ -202,14 +207,9 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
     request_headers.set(pystr::capitalize(&PyStr::from("Content-Type")), PyStr::from("application/json"));
     request_headers.set(pystr::capitalize(token_header), token.clone());
 
-    // OpenerDirector.open: 주소 종류에 맞는 처리기를 고른다.
+    // OpenerDirector.open: 처리기는 http 하나뿐이고, 다른 주소 종류는 모두 `unknown_open`이 거절한다.
     if !target.scheme.eq_str("http") {
-        if ["https", "ftp", "file", "data"].iter().any(|scheme| target.scheme.eq_str(scheme)) {
-            return Err(PyError::value(SCHEME_MESSAGE));
-        }
-        let mut reason = PyStr::from("unknown url type: ");
-        reason.push_py(&target.scheme);
-        return Err(PyError::url(&reason, false));
+        return Err(PyError::value(SCHEME_MESSAGE));
     }
 
     // AbstractHTTPHandler.do_request_
@@ -217,9 +217,6 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
         Some(host) if !host.is_empty() => host.clone(),
         _ => return Err(PyError::url(&PyStr::from("no host given"), false)),
     };
-    if host.contains_char('%') {
-        return Err(PyError::value(HOST_MESSAGE));
-    }
     let mut unredirected = Headers::default();
     let has = |unredirected: &Headers, name: &str| request_headers.has(name) || unredirected.has(name);
     if !has(&unredirected, "Content-length") && !has(&unredirected, "Transfer-encoding") {
@@ -232,6 +229,11 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
         unredirected.set(PyStr::from("User-agent"), PyStr::from(USER_AGENT));
     }
     let chunked_requested = has(&unredirected, "Transfer-encoding");
+
+    // _RuntimeHandler.http_open: `%` 표기를 풀기 전의 host에서 확인한다.
+    if host.contains_char('%') {
+        return Err(PyError::value(HOST_MESSAGE));
+    }
 
     // AbstractHTTPHandler.do_open
     let (connect_host, port, port_is_plain) = host_and_port(&host)?;
@@ -291,12 +293,21 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
     Ok(Plan { host: connect_host, port, port_is_plain, sends })
 }
 
+/// `_ResponseTooLarge`: 응답이 상한을 넘었다. `OSError` 계열이라 Tool 결과의 오류로 나간다.
+fn too_large(limit: u64) -> PyError {
+    PyError::os(format!("Runtime response is larger than {limit} bytes."))
+}
+
 /// 응답을 읽는 쪽. Python의 `socket.makefile("rb")`처럼 모아 두고 줄·바이트 단위로 내준다.
+/// Python Host의 `_BoundedReader`처럼 내준 바이트를 세고, 상한을 넘으면 오류를 낸다.
 struct Reader<'a> {
     transport: &'a mut dyn Transport,
     buffer: Vec<u8>,
     position: usize,
     ended: bool,
+    limit: u64,
+    /// 상한까지 더 내줄 수 있는 바이트 수.
+    left: u64,
 }
 
 impl Reader<'_> {
@@ -318,69 +329,57 @@ impl Reader<'_> {
         Ok(true)
     }
 
+    /// 내준 바이트를 센다. 상한을 넘으면 오류다.
+    fn spend(&mut self, count: usize) -> Result<(), PyError> {
+        match self.left.checked_sub(count as u64) {
+            Some(left) => {
+                self.left = left;
+                Ok(())
+            }
+            None => Err(too_large(self.limit)),
+        }
+    }
+
     /// `readline(limit)`: 줄바꿈까지, 많아도 `limit` 바이트.
     fn line(&mut self, limit: usize) -> Result<Vec<u8>, PyError> {
         let mut scanned = 0;
-        loop {
+        let count = loop {
             let available = &self.buffer[self.position..];
             let window = &available[..available.len().min(limit)];
             if let Some(newline) = window[scanned..].iter().position(|byte| *byte == b'\n') {
-                return Ok(self.take(scanned + newline + 1));
+                break scanned + newline + 1;
             }
             if window.len() == limit {
-                return Ok(self.take(limit));
+                break limit;
             }
             scanned = window.len();
             if !self.fill()? {
-                let rest = self.buffer.len() - self.position;
-                return Ok(self.take(rest));
+                break self.buffer.len() - self.position;
             }
-        }
-    }
-
-    fn take(&mut self, count: usize) -> Vec<u8> {
-        let out = self.buffer[self.position..self.position + count].to_vec();
+        };
+        let line = self.buffer[self.position..self.position + count].to_vec();
         self.position += count;
-        out
+        self.spend(count)?;
+        Ok(line)
     }
 
-    /// `read(amount)`: `amount` 바이트 또는 끝까지. 자리는 Python처럼 먼저 잡는다.
-    fn amount(&mut self, amount: usize) -> Result<Vec<u8>, PyError> {
+    /// `read(size)`: `size` 바이트 또는 끝까지(`None`).
+    /// 남은 양보다 한 바이트만 더 읽으면 넘었는지 알 수 있으므로, 응답이 적어 둔 크기만큼의 자리를 한 번에 잡지 않는다.
+    fn read(&mut self, size: Option<u64>) -> Result<Vec<u8>, PyError> {
+        let beyond = self.left.saturating_add(1);
+        let wanted = size.map_or(beyond, |size| size.min(beyond));
         let mut out: Vec<u8> = Vec::new();
-        if out.try_reserve_exact(amount).is_err() {
-            // MemoryError의 문장은 비어 있다.
-            return Err(PyError::other(PyStr::new()));
-        }
-        while out.len() < amount {
+        while (out.len() as u64) < wanted {
             if self.position == self.buffer.len() && !self.fill()? {
                 break;
             }
-            let count = (self.buffer.len() - self.position).min(amount - out.len());
+            let room = usize::try_from(wanted - out.len() as u64).unwrap_or(usize::MAX);
+            let count = (self.buffer.len() - self.position).min(room);
             out.extend_from_slice(&self.buffer[self.position..self.position + count]);
             self.position += count;
         }
+        self.spend(out.len())?;
         Ok(out)
-    }
-
-    /// `read()`: 끝까지.
-    fn rest(&mut self) -> Result<Vec<u8>, PyError> {
-        let mut out = self.buffer[self.position..].to_vec();
-        self.position = self.buffer.len();
-        while self.fill()? {
-            out.extend_from_slice(&self.buffer[self.position..]);
-            self.position = self.buffer.len();
-        }
-        Ok(out)
-    }
-
-    /// `fp.read(size)`에 넘어가는 크기를 Python이 받는 범위로 가린다.
-    fn sized(&mut self, size: Option<u64>) -> Result<(Vec<u8>, u64), PyError> {
-        const LARGEST: u64 = i64::MAX as u64;
-        match size {
-            Some(size) if size <= LARGEST - 33 => Ok((self.amount(size as usize)?, size)),
-            Some(size) if size <= LARGEST => Err(PyError::other("byte string is too large")),
-            _ => Err(PyError::other("cannot fit 'int' into an index-sized integer")),
-        }
     }
 }
 
@@ -545,7 +544,7 @@ fn read_chunked(reader: &mut Reader) -> Result<Vec<u8>, PyError> {
     let mut body: Vec<u8> = Vec::new();
     let mut first = true;
     loop {
-        if !first && reader.amount(2)?.len() < 2 {
+        if !first && reader.read(Some(2))?.len() < 2 {
             // 조각 끝의 CRLF.
             return Err(incomplete(body.len()));
         }
@@ -575,14 +574,15 @@ fn read_chunked(reader: &mut Reader) -> Result<Vec<u8>, PyError> {
         if negative {
             match size {
                 // `read(-1)`은 끝까지 읽는다.
-                Some(1) => body.extend_from_slice(&reader.rest()?),
+                Some(1) => body.extend_from_slice(&reader.read(None)?),
                 Some(size) if size <= 1 << 63 => return Err(PyError::value("read length must be non-negative or -1")),
                 _ => return Err(PyError::other("cannot fit 'int' into an index-sized integer")),
             }
             continue;
         }
-        let (chunk, wanted) = reader.sized(size)?;
-        if (chunk.len() as u64) < wanted {
+        // 적힌 크기가 아무리 커도 상한까지만 읽는다. 그보다 먼저 끝나면 조각이 모자란 것이다.
+        let chunk = reader.read(size)?;
+        if size.is_none_or(|size| (chunk.len() as u64) < size) {
             return Err(incomplete(body.len()));
         }
         body.extend_from_slice(&chunk);
@@ -620,8 +620,8 @@ fn http_failure(code: u64, reason: &PyStr, headers: &[(Vec<u8>, Vec<u8>)]) -> Py
     PyError::http(code, reason)
 }
 
-/// 연결해서 보내고 응답 본문을 읽는다.
-pub fn exchange(plan: &Plan, transport: &mut dyn Transport) -> Result<Vec<u8>, PyError> {
+/// 연결해서 보내고 응답 본문을 읽는다. 응답에서 꺼내는 바이트는 모두 합쳐 `limit`까지다.
+pub fn exchange(plan: &Plan, transport: &mut dyn Transport, limit: u64) -> Result<Vec<u8>, PyError> {
     let address = plan.address()?;
     // 연결과 전송의 실패는 `URLError`로 감싸인다.
     let wrapped = |error: SocketError| PyError::url(&error.message, error.refused);
@@ -631,7 +631,7 @@ pub fn exchange(plan: &Plan, transport: &mut dyn Transport) -> Result<Vec<u8>, P
     }
 
     // HTTPResponse.begin
-    let mut reader = Reader { transport, buffer: Vec::new(), position: 0, ended: false };
+    let mut reader = Reader { transport, buffer: Vec::new(), position: 0, ended: false, limit, left: limit };
     let (version, status, reason) = loop {
         let (version, status, reason) = read_status(&mut reader)?;
         if status != 100 {
@@ -658,14 +658,19 @@ pub fn exchange(plan: &Plan, transport: &mut dyn Transport) -> Result<Vec<u8>, P
         return Err(http_failure(status, &reason, &headers));
     }
 
-    // HTTPResponse.read
+    // _BoundedResponse.read
     if chunked {
         return read_chunked(&mut reader);
     }
     match length {
-        None => reader.rest(),
+        None => reader.read(None),
         Some(length) => {
-            let (body, wanted) = reader.sized(length.to_u64())?;
+            // 적어 둔 길이가 상한보다 크면 본문을 읽으러 가지 않는다.
+            let wanted = match length.to_u64() {
+                Some(wanted) if wanted <= limit => wanted,
+                _ => return Err(too_large(limit)),
+            };
+            let body = reader.read(Some(wanted))?;
             if (body.len() as u64) < wanted {
                 let missing = wanted - body.len() as u64;
                 return Err(PyError::other(format!("IncompleteRead({} bytes read, {missing} more expected)", body.len())));
@@ -675,16 +680,17 @@ pub fn exchange(plan: &Plan, transport: &mut dyn Transport) -> Result<Vec<u8>, P
     }
 }
 
-/// 명령 하나를 보내고 Runtime의 응답(JSON)을 돌려준다.
+/// 명령 하나를 보내고 Runtime의 응답(JSON)을 돌려준다. `limit`은 응답에서 읽는 바이트의 상한이다.
 pub fn call(
     endpoint: &PyStr,
     token_header: &PyStr,
     token: &PyStr,
     body: &[u8],
     transport: &mut dyn Transport,
+    limit: u64,
 ) -> Result<Val, PyError> {
     let plan = plan(endpoint, token_header, token, body)?;
-    let reply = exchange(&plan, transport)?;
+    let reply = exchange(&plan, transport, limit)?;
     let text = pystr::decode_utf8(&reply).map_err(PyError::value)?;
     pyjson::loads(&text)
 }
@@ -730,8 +736,14 @@ mod tests {
 
     fn run(endpoint: &str, header_name: &str, reply: &[u8]) -> (FakeTransport, Result<Val, PyError>) {
         let mut transport = FakeTransport { reply: reply.to_vec(), ..Default::default() };
-        let result =
-            call(&PyStr::from(endpoint), &PyStr::from(header_name), &PyStr::from("secret"), b"{\"protocol\":1}", &mut transport);
+        let result = call(
+            &PyStr::from(endpoint),
+            &PyStr::from(header_name),
+            &PyStr::from("secret"),
+            b"{\"protocol\":1}",
+            &mut transport,
+            MAX_RESPONSE_BYTES,
+        );
         (transport, result)
     }
 
@@ -752,17 +764,76 @@ mod tests {
     }
 
     #[test]
-    fn refuses_what_python_would_look_up() {
-        let message = |endpoint: &str| run(endpoint, "X-Token", b"").1.unwrap_err().message.to_string_lossy();
-        assert_eq!(message("https://127.0.0.1/rpc"), SCHEME_MESSAGE);
-        assert_eq!(message("file://127.0.0.1/C:/secret.json"), SCHEME_MESSAGE);
+    fn refuses_endpoints_without_connecting() {
+        let message = |endpoint: &str| {
+            let (transport, result) = run(endpoint, "X-Token", b"");
+            assert!(transport.connected.is_none(), "{endpoint} connected");
+            result.unwrap_err().message.to_string_lossy()
+        };
+        for endpoint in ["https://127.0.0.1/rpc", "file://127.0.0.1/C:/secret.json", "data://127.0.0.1/x", "gopher://127.0.0.1/rpc"] {
+            assert_eq!(message(endpoint), SCHEME_MESSAGE, "{endpoint}");
+        }
         assert_eq!(message("http://user@127.0.0.1/rpc"), HOST_MESSAGE);
         assert_eq!(message("http://[::1%eth0]/rpc"), HOST_MESSAGE);
+        assert_eq!(message("http://127.0.0.1:%38%30/rpc"), HOST_MESSAGE);
         assert_eq!(message("http://127.0.0.1:99999/rpc"), PORT_MESSAGE);
         assert_eq!(message("http://127.0.0.1:8_0/rpc"), PORT_MESSAGE);
-        assert_eq!(message("gopher://127.0.0.1/rpc"), "<urlopen error unknown url type: gopher>");
         assert_eq!(message("http://127.0.0.1:abc/rpc"), "nonnumeric port: 'abc'");
-        assert!(run("http://user@127.0.0.1/rpc", "X-Token", b"").0.connected.is_none());
+    }
+
+    /// 한 건을 돌려 (결과, 가짜 연결에서 가져간 바이트 수)를 낸다.
+    fn bounded(reply: &[u8], limit: u64) -> (String, usize) {
+        let mut transport = FakeTransport { reply: reply.to_vec(), ..Default::default() };
+        let plan = plan(&PyStr::from("http://127.0.0.1:1/rpc"), &PyStr::from("X-Token"), &PyStr::from("secret"), b"{}").unwrap();
+        let outcome = match exchange(&plan, &mut transport, limit) {
+            Ok(body) => format!("{} bytes", body.len()),
+            Err(error) => format!("{:?}: {}", error.class, error.message.to_string_lossy()),
+        };
+        (outcome, transport.position)
+    }
+
+    #[test]
+    fn stops_reading_at_the_response_limit() {
+        assert_eq!(MAX_RESPONSE_BYTES, 67_108_864);
+        let too_large = |limit: u64| format!("Os: Runtime response is larger than {limit} bytes.");
+        let body = vec![b'x'; 5000];
+
+        // 상태 줄과 헤더도 센다: 응답 전체가 상한과 같으면 읽고, 한 바이트 모자라면 거절한다.
+        let sized = [&b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n"[..], &body[..]].concat();
+        let total = sized.len() as u64;
+        assert_eq!(bounded(&sized, total).0, "5000 bytes");
+        assert_eq!(bounded(&sized, total - 1).0, too_large(total - 1));
+
+        // 길이를 적지 않은 본문, 조각 전송, 끝없이 이어지는 `100 Continue`도 상한을 넘긴 데서 멈춘다.
+        // 본문은 한 바이트, 줄은 그 줄 하나까지만 더 읽는다(가짜 연결은 한 번에 7바이트까지 내준다).
+        let unbounded = [&b"HTTP/1.1 200 OK\r\n\r\n"[..], &body[..]].concat();
+        let chunked = [&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1388\r\n"[..], &body[..], b"\r\n0\r\n\r\n"].concat();
+        let continues = b"HTTP/1.1 100 Continue\r\n\r\n".repeat(400);
+        for (reply, slack) in [(&unbounded, 8), (&chunked, 8), (&continues, 32)] {
+            let (outcome, pulled) = bounded(reply, 300);
+            assert_eq!(outcome, too_large(300));
+            assert!(pulled <= 300 + slack, "pulled {pulled}");
+        }
+        assert_eq!(bounded(&unbounded, unbounded.len() as u64).0, "5000 bytes");
+        assert_eq!(bounded(&chunked, chunked.len() as u64).0, "5000 bytes");
+
+        // 적어 둔 길이가 상한을 넘으면 본문을 읽으러 가지 않는다. 남은 양이 아니라 상한과 견준다.
+        for length in ["301", "99999999999999999999"] {
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let (outcome, pulled) = bounded(&[head.as_bytes(), &body[..]].concat(), 300);
+            assert_eq!(outcome, too_large(300));
+            assert!(pulled <= head.len() + 8, "pulled {pulled} of a {} byte head", head.len());
+        }
+        let short = b"HTTP/1.1 200 OK\r\nContent-Length: 300\r\n\r\nabc";
+        assert_eq!(bounded(short, 300).0, "Other: IncompleteRead(3 bytes read, 297 more expected)");
+
+        // 아주 큰 조각 크기는 그만큼의 자리를 잡지 않는다. 본문이 먼저 끝나면 모자란 조각이다.
+        let huge = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffffff\r\nabc";
+        assert_eq!(bounded(huge, 300).0, "Other: IncompleteRead(0 bytes read)");
+
+        // 2xx가 아니면 본문을 읽지 않으므로 상태 오류가 먼저다.
+        let denied = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 99999999999999999999\r\n\r\n";
+        assert_eq!(bounded(denied, 300).0, "Http { code: 401 }: HTTP Error 401: Unauthorized");
     }
 
     #[test]

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import ipaddress
 import json
 import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -19,6 +21,17 @@ from typing import Any
 
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+
+# 호출 하나에서 Runtime으로부터 읽는 바이트의 상한입니다. 상태 줄·헤더·조각 틀도 셉니다.
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
+_SCHEME_MESSAGE = "Runtime endpoint must use the http scheme."
+_HOST_MESSAGE = (
+    "Runtime endpoint host must be a plain numeric loopback address "
+    "(no user info, percent escapes or IPv6 zone)."
+)
+_PORT_MESSAGE = "Runtime endpoint port must be a number from 0 to 65535 written in plain digits."
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -32,7 +45,139 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
-_RUNTIME_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+class _ResponseTooLarge(OSError):
+    """Runtime 응답이 상한을 넘었습니다. Tool 결과의 `Runtime bridge error`로 나갑니다."""
+
+
+def _response_too_large(limit: int) -> _ResponseTooLarge:
+    return _ResponseTooLarge(f"Runtime response is larger than {limit} bytes.")
+
+
+class _BoundedReader:
+    """응답 스트림에서 꺼낸 바이트를 세고, 상한을 넘으면 오류를 냅니다.
+
+    `http.client`가 응답을 읽을 때 쓰는 `read`·`readline`·`flush`·`close`만 둡니다.
+    """
+
+    def __init__(self, stream, limit: int):
+        self._stream = stream
+        self._limit = limit
+        self._left = limit
+
+    def _spend(self, count: int) -> None:
+        self._left -= count
+        if self._left < 0:
+            raise _response_too_large(self._limit)
+
+    def readline(self, size: int = -1) -> bytes:
+        line = self._stream.readline(size)
+        self._spend(len(line))
+        return line
+
+    def read(self, size: int | None = -1) -> bytes:
+        if size is not None and size < -1:
+            return self._stream.read(size)
+        # 남은 양보다 한 바이트만 더 읽으면 넘었는지 알 수 있습니다.
+        # 응답이 적어 둔 크기만큼의 메모리를 한 번에 잡지 않습니다.
+        wanted = self._left + 1
+        if size is not None and 0 <= size < wanted:
+            wanted = size
+        pieces = []
+        while wanted > 0:
+            piece = self._stream.read(min(wanted, 65536))
+            if not piece:
+                break
+            pieces.append(piece)
+            wanted -= len(piece)
+        data = b"".join(pieces)
+        self._spend(len(data))
+        return data
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+class _BoundedResponse(http.client.HTTPResponse):
+    """읽는 양에 상한이 있는 Runtime 응답입니다."""
+
+    def __init__(self, sock, *args, **kwargs):
+        super().__init__(sock, *args, **kwargs)
+        self._runtime_limit = MAX_RESPONSE_BYTES
+        self.fp = _BoundedReader(self.fp, self._runtime_limit)
+
+    def read(self, amt=None):
+        # 적어 둔 길이가 상한보다 크면 본문을 읽으러 가지 않습니다.
+        if (
+            self.fp is not None
+            and isinstance(self.length, int)
+            and self.length > self._runtime_limit
+        ):
+            raise _response_too_large(self._runtime_limit)
+        return super().read(amt)
+
+
+class _LoopbackConnection(http.client.HTTPConnection):
+    """숫자 loopback 주소와 숫자로만 적은 포트에만 연결합니다.
+
+    세션을 읽을 때의 검사는 주소에 적힌 호스트만 봅니다. 여기서는 실제로 연결할 대상을
+    소켓을 열기 직전에 다시 확인합니다. 이름 풀이는 하지 않습니다.
+    """
+
+    response_class = _BoundedResponse
+
+    def __init__(self, host, **kwargs):
+        super().__init__(host, **kwargs)
+        colon = host.rfind(":")
+        self._port_text = host[colon + 1 :] if colon > host.rfind("]") else ""
+
+    def connect(self):
+        try:
+            address = ipaddress.ip_address(self.host)
+        except ValueError:
+            raise ValueError(_HOST_MESSAGE) from None
+        if address.version == 4:
+            loopback = int(address) >> 24 == 127
+        else:
+            loopback = int(address) == 1 and address.scope_id is None
+        if not loopback:
+            raise ValueError(_HOST_MESSAGE)
+        # `int()`는 `+8123`·`8_123`도 읽고, 65535를 넘는 수는 이름 풀이가 다른 포트로 감습니다.
+        if not all(digit in "0123456789" for digit in self._port_text) or self.port > 65535:
+            raise ValueError(_PORT_MESSAGE)
+        super().connect()
+
+
+class _RuntimeHandler(urllib.request.HTTPHandler):
+    """Runtime 요청을 여는 하나뿐인 처리기입니다. http만 열고 프록시를 거치지 않습니다."""
+
+    def http_open(self, req):
+        # `Request.host`는 `%` 표기를 이미 푼 값이므로 적힌 그대로의 주소에서 확인합니다.
+        if "%" in urllib.parse.urlsplit(req.full_url).netloc:
+            raise ValueError(_HOST_MESSAGE)
+        return self.do_open(_LoopbackConnection, req)
+
+    def unknown_open(self, req):
+        raise ValueError(_SCHEME_MESSAGE)
+
+
+def _build_runtime_opener() -> urllib.request.OpenerDirector:
+    """Runtime 전용 opener를 만듭니다. 프록시·file·ftp·data·https 처리기는 넣지 않습니다."""
+
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        _RuntimeHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        _NoRedirectHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+_RUNTIME_OPENER = _build_runtime_opener()
 
 
 @dataclass(frozen=True)
@@ -825,9 +970,10 @@ def main() -> None:
         except Exception as exc:
             output = rpc_response(None, error={"code": -32603, "message": str(exc)})
         if output is not None:
-            sys.stdout.write(
-                json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n"
-            )
+            line = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
+            # 짝 없는 서러게이트는 UTF-8로 쓸 수 없어 Host가 끝나므로 JSON escape로 적습니다.
+            line = _LONE_SURROGATE.sub(lambda match: "\\u%04x" % ord(match.group()), line)
+            sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
 

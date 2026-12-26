@@ -335,7 +335,7 @@ REPLIES = [
     ("length-empty", _response(b"HTTP/1.1 200 OK\r\nContent-Length:\r\n\r\n")),
     ("length-float", _response(b"HTTP/1.1 200 OK\r\nContent-Length: 11.0\r\n\r\n")),
     ("length-huge", _response(b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999\r\n\r\n")),
-    # 길이만 크게 적은 응답. 그만큼의 메모리를 잡으려다 실패하는 자리까지 같아야 한다.
+    # 길이만 크게 적은 응답. 본문을 읽기 전에 응답 상한으로 거절한다.
     ("length-2-to-62", _response(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % 2**62)),
     ("length-2-to-63-minus-34", _response(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (2**63 - 34))),
     ("length-2-to-63-minus-33", _response(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (2**63 - 33))),

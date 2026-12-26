@@ -67,6 +67,22 @@ Descriptor 변경·삭제·호출 실패 뒤에는 다음 호출에서 재탐색
 - 읽기 전용 `runtime_status` 재호출
 - 새 Runtime 정상 응답 뒤 작업 재개
 
+## Endpoint 거절
+
+오류 문구: `Runtime endpoint must use the http scheme.`, `Runtime endpoint host must be a plain numeric loopback address …`, `Runtime endpoint port must be a number from 0 to 65535 …`
+
+- Host가 그 주소로 연결하지 않고 거절. 명령은 그 Runtime에 전달되지 않음
+- 같은 호출 반복 금지. Descriptor의 `endpoint` 문제로 보고 (`http://127.0.0.1:<포트>/` 꼴 필요)
+- Runtime의 Descriptor 재게시 뒤 읽기 전용 `runtime_status` 재호출
+
+## 응답 상한 초과
+
+오류 문구: `Runtime response is larger than 67108864 bytes.` (호출 하나의 Runtime 응답 64 MiB 초과)
+
+- 명령은 실행됐을 수 있음. 행동 실행 여부 추측 금지
+- 같은 호출 반복 금지. 읽기 전용 호출로 상태 재확인
+- 응답을 줄이는 인자가 있으면 줄여서 재조회, 없으면 Adapter 문제로 보고
+
 ## 인증 실패
 
 Runtime 재시작 시 Session Token 교체 가능.

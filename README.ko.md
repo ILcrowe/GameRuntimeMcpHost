@@ -310,10 +310,11 @@ codex mcp add game_runtime `
 
 제약:
 
-- 숫자형 Loopback Endpoint
+- 숫자형 Loopback Endpoint (`http://127.0.0.1:<포트>/`): http 전용, 포트는 숫자만으로 적은 0~65535
 - 실행별 Token
 - Token의 Log·MCP 응답 노출 금지
 - Token 확인은 명령 처리보다 먼저, HTTP 401은 Token 불일치에만 사용. Host는 401을 실행 전 거절로 보고 다른 Session으로 1회 재전송 가능
+- Runtime 응답은 호출 하나에 64 MiB 이하. 넘으면 Host가 Tool 오류로 답함
 - 자동 탐색 대상은 `LocalLow/<회사>/<제품>` 바로 아래 게시 권장. 다른 깊이의 Descriptor는 그 자리에 조건에 맞는 것이 없을 때 `LocalLow` 전체 검색으로 탐색
 
 ## Tool Manifest
@@ -378,7 +379,7 @@ python -m unittest discover -s tests -v
 | Runtime Session 없음 | 게임 실행, Session Name, Product, Instance, Role |
 | 잘못된 Player 연결 | `--session-instance`, `--session-role`, `runtime_status` |
 | Connection Refused | Runtime Listener, 최신 Descriptor Port |
-| Endpoint 거부 | `127.0.0.1` 또는 `::1` |
+| Endpoint 거부 | `http://` 주소, `127.0.0.1` 또는 `::1`, 숫자만으로 적은 포트 |
 | 인증 실패 | Runtime 재시작 여부, 읽기 Tool 재호출을 통한 최신 Token 재로딩 |
 | 진단 비활성 | Bridge의 `Enable Diagnostics` |
 | 한글 깨짐 | `python -X utf8`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1` |
