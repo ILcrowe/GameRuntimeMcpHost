@@ -37,7 +37,7 @@ Tool 계약의 멱등성 명시 또는 Idempotency·Action Key 존재 시에만 
 
 ### 비멱등 상태 변경
 
-Timeout·Connection Loss 뒤:
+Timeout·Connection Loss·응답 상한 초과 뒤:
 
 ```text
 즉시 재제출 금지

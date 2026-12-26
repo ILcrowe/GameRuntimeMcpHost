@@ -22,6 +22,12 @@ Host의 책임: 전송과 Session 선택.
 권위 상태 변경
 ```
 
+## 연결 범위
+
+- Host와 Runtime은 같은 PC. `endpoint`는 `http://127.0.0.1:<포트>/` 꼴(숫자 loopback 주소)만
+- 다른 PC의 Runtime, `https`, 프록시 경유 연결 없음. 요청받으면 기능 미지원 보고
+- Descriptor는 Runtime이 게시. `endpoint`를 고쳐 쓰거나 프록시·터널을 만들어 우회 금지
+
 ## 다중 Session
 
 같은 Product의 Runtime이 여러 개면 MCP Client 등록 단계에서 대상을 고정.
@@ -110,6 +116,12 @@ runtime_status 재확인
 -> 최소 상태 재조회
 -> 다음 행동
 ```
+
+## Host 갱신 뒤
+
+- 이미 떠 있는 Host 프로세스는 갱신 전 코드·실행 파일로 계속 동작
+- MCP Client에서 서버 재연결 또는 Client 재시작 뒤 읽기 전용 `runtime_status`
+- 여러 Client·대화가 각자 Host를 띄운 경우 각각 재연결
 
 ## 대상 식별 우선순위
 

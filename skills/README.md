@@ -39,7 +39,7 @@ CLI 계층·두 번째 Runtime 전송 경로 추가 없음.
 <YourUnityProject>/.agents/skills/game-runtime-mcp-host/
 ```
 
-기존 설치본 교체:
+기존 설치본 교체. 설치본은 복사본이라 모듈을 갱신해도 그대로이므로, Skill 문서가 바뀐 뒤에도 같은 명령 사용:
 
 ```powershell
 & "C:\path\to\GameRuntimeMcpHost\skills\install-codex.ps1" `

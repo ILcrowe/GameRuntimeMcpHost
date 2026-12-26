@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file.
 - 두 구현이 다르게 답하는 입력은 세 가지: 1,000단계보다 깊게 겹친 JSON, `User-Agent` 값, `--help`·stderr 문구. 내용은 `NATIVE_HOST.ko.md`의 "알고 두는 차이"
 - 두 구현 대조 테스트 `tests/parity`와 Python 3.12.0 표준 라이브러리에서 뽑은 정답 표(`rust/testdata`)
 - 연결 경계 테스트: 소켓만 가짜로 바꾼 Python Host 단위 테스트(`tests/test_host_transport.py`), 두 구현의 경계 답 대조(`tests/parity/cases_boundary.py`)
+- Agent Skill 보강: 연결 범위(같은 PC의 http loopback만), Endpoint 거절·응답 상한 초과 대응, Host 갱신 뒤 MCP 서버 재연결, 설치본 교체 안내
 - GitHub Actions: Rust 단위 테스트·빌드·대조 작업 추가, `v*` 태그에서 실행 파일과 SHA-256을 Release 초안에 첨부
 - 패키징 계약 테스트: `rust/Cargo.toml`과 `pyproject.toml`의 버전 일치
 - Unity 개발 환경에서 선택적으로 등록하는 가상 마우스·키보드·문자 입력 명령과 별도 입력 도구 명세 추가

@@ -15,6 +15,7 @@ description: GameRuntimeMcpHost를 통해 실행 중인 빌드 Player를 제어�
 2. Unity Editor Scene·Prefab·Asset·Importer·제작 작업 → Editor Tool 체계
 3. C#·설정·Manifest 파일 수정 → Repository/File Tool
 4. 명시적 게임 Tool 존재 → 범용 진단으로 우회 금지
+5. 다른 PC에서 실행 중인 게임 → 미지원 (Host와 Runtime은 같은 PC)
 
 ## 도구 선택 순서
 
@@ -44,7 +45,7 @@ Runtime C# Eval 대체
 -> 행동
 ```
 
-연결 없음·재시작·인증 실패·Endpoint 거절·응답 상한 초과·Protocol 불일치: [references/connection.md](references/connection.md)
+연결 범위·연결 없음·재시작·인증 실패·Endpoint 거절·응답 상한 초과·Protocol 불일치·Host 갱신: [references/connection.md](references/connection.md)
 
 ## 행동 순서
 
@@ -122,7 +123,7 @@ Tool 호출 성공과 게임 결과 성공의 분리.
 ## 금지 규칙
 
 - Session Token 출력·요청·저장·노출 금지
-- Timeout 발생 비멱등 행동의 즉시 재호출 금지
+- Timeout·응답 상한 초과 발생 비멱등 행동의 즉시 재호출 금지
 - Runtime 전송 경로를 통한 게임 파일 수정 금지
 - 게임 소유 합법 행동 검증 우회 금지
 - Screenshot·Log·Metrics를 권위 상태 대체 근거로 사용 금지
