@@ -55,7 +55,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         internal static string DefaultTargetId(GameObject owner)
         {
-#if UNITY_6000_6_OR_NEWER
+#if UNITY_6000_4_OR_NEWER
             return $"instance:{owner.GetEntityId()}";
 #else
             return "instance:" + owner.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);

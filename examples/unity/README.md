@@ -31,7 +31,7 @@ MCP client
 
 ## Setup
 
-1. Copy `Runtime` into the Unity project.
+1. Add this folder to the Unity project as a package in `Packages/manifest.json`: `"com.llcrowe.game-runtime-mcp-host": "file:<path to this repository>/examples/unity"`. Several projects then share one bridge. Reference `lLCroweTool.GameRuntimeMcpHost.UnitySample` from other assembly definitions. To keep the code inside the project instead, copy `Runtime` into it.
 2. Add `GameRuntimeMcpBridge` to a runtime-services object.
 3. Add `SampleGameRuntimeHandler` to the controlled entity.
 4. Assign `Controlled Entity`.
@@ -102,6 +102,8 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
     "inventory_unavailable",
     "Inventory is unavailable.");
 ```
+
+Return already-serialized JSON with `RuntimeCommandResult.OkJson(json)`. A game may register `runtime.status` to replace the built-in answer; the other four diagnostics commands cannot be registered.
 
 Keep related commands in one handler while they share dependencies and lifetime. Split only at a real service, authority, or lifecycle boundary.
 

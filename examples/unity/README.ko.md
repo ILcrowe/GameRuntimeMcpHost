@@ -2,7 +2,7 @@
 
 [English guide](README.md)
 
-실행 중인 Unity Player와 `GameRuntimeMcpHost`를 연결하고, 범용 진단과 게임 플레이 명령을 하나의 Bridge에서 제공하는 복사형 샘플.
+실행 중인 Unity Player와 `GameRuntimeMcpHost`를 연결하고, 범용 진단과 게임 플레이 명령을 하나의 Bridge에서 제공하는 샘플. 패키지로 참조하거나 복사해 사용.
 
 원본 설계의 핵심 구조 유지: LLM Client → Python Host → 로컬 HTTP RPC → Unity 메인 스레드 → 게임 로직.
 
@@ -118,8 +118,8 @@ Boot Scene
 
 ## 설치
 
-1. `examples/unity/Runtime`을 Unity 프로젝트의 `Assets/GameRuntimeMcp/Runtime`으로 복사
-2. 선택적으로 `examples/unity/Tests` 복사
+1. Unity 프로젝트의 `Packages/manifest.json`에 이 폴더를 패키지로 추가: `"com.llcrowe.game-runtime-mcp-host": "file:<이 저장소 경로>/examples/unity"`. 여러 프로젝트가 같은 Bridge 한 벌을 함께 사용. 다른 어셈블리 정의에서 쓰려면 `lLCroweTool.GameRuntimeMcpHost.UnitySample` 참조 추가
+2. 프로젝트 안에 두려면 `examples/unity/Runtime`을 `Assets/GameRuntimeMcp/Runtime`으로 복사하고, 선택적으로 `examples/unity/Tests` 복사
 3. `RuntimeServices`에 `GameRuntimeMcpBridge` 추가
 4. 제어 대상에 `SampleGameRuntimeHandler` 추가
 5. `Controlled Entity` 연결
@@ -270,6 +270,8 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
     "inventory_unavailable",
     "인벤토리를 사용할 수 없습니다.");
 ```
+
+이미 JSON으로 만든 결과는 `RuntimeCommandResult.OkJson(json)`으로 그대로 전달. `runtime.status`는 게임이 같은 이름으로 등록하면 게임의 답으로 대체되고, 나머지 진단 명령 넷은 등록 불가.
 
 ### Handler 분리 기준
 

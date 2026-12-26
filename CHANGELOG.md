@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Unity Bridge: 이미 직렬화한 JSON을 그대로 돌려주는 `RuntimeCommandResult.OkJson` 추가. 게임이 `runtime.status`를 등록하면 기본 답 대신 게임의 답을 사용
+- `examples/unity`를 Unity 패키지(`com.llcrowe.game-runtime-mcp-host`)로 참조할 수 있게 `package.json`과 `.meta`를 추가. 게임마다 Bridge를 복사하지 않고 `Packages/manifest.json`의 `file:` 한 줄로 같은 코드를 함께 사용
 - 단일 실행 파일의 소스(`rust/src`)를 역할별 폴더(`connect/`, `manifest/`, `mcp/`, `pycompat/`)로 나눔. 동작은 그대로
 - `examples/`에서 게임 하나에만 쓰는 Tool Manifest 두 개(`storyllmmaster.tools.json`, `llm-conversation-runtime.tools.json`)를 뺌. 각 게임 프로젝트로 옮김
 - 기능 문서 8개(`NATIVE_HOST`, `MULTI_RUNTIME_SELECTION`, `RUNTIME_DIAGNOSTICS`, `TOOL_INPUT_VALIDATION`)를 `docs/`로 옮김

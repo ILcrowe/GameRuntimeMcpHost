@@ -1,0 +1,7 @@
+{
+  "name": "com.llcrowe.game-runtime-mcp-host",
+  "version": "0.5.0",
+  "displayName": "lLcrowe GameRuntimeMcpHost Bridge",
+  "description": "In-game loopback bridge for GameRuntimeMcpHost: listener, session descriptor, token check, main-thread command registry, runtime diagnostics and virtual input.",
+  "author": { "name": "lLcrowe" }
+}

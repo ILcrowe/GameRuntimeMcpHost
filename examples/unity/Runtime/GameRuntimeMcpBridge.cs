@@ -71,6 +71,22 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             /// <summary>
+            /// 이미 JSON으로 직렬화한 데이터를 그대로 담는 성공 결과를 만듭니다.
+            /// </summary>
+            public static RuntimeCommandResult OkJson(string dataJson)
+            {
+                return new RuntimeCommandResult
+                {
+                    Success = true,
+                    Code = "OK",
+                    Message = string.Empty,
+                    DataJson = string.IsNullOrWhiteSpace(dataJson)
+                        ? "null"
+                        : dataJson
+                };
+            }
+
+            /// <summary>
             /// 지정한 코드와 설명을 포함하는 실패 결과를 만듭니다.
             /// </summary>
             public static RuntimeCommandResult Fail(string code, string message)
@@ -585,7 +601,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     return false;
                 }
 
-                if (IsSystemCommand(command))
+                if (IsSystemCommand(command) &&
+                    command != RuntimeStatusCommand)
                 {
                     error = $"명령 '{command}'은 브리지 기본 명령입니다.";
                     return false;
@@ -1130,7 +1147,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 switch (request.command)
                 {
                     case RuntimeStatusCommand:
-                        return ResultReply(ReadRuntimeStatus());
+                        // 게임이 runtime.status를 등록했으면 그 답을 쓴다.
+                        if (!commandMap.ContainsKey(RuntimeStatusCommand))
+                        {
+                            return ResultReply(ReadRuntimeStatus());
+                        }
+
+                        break;
 
                     case RuntimeBuildInfoCommand:
                         return enableDiagnostics
