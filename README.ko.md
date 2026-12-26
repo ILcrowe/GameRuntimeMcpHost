@@ -212,6 +212,8 @@ skills/game-runtime-mcp-host/
 <YourUnityProject>/.agents/skills/game-runtime-mcp-host/
 ```
 
+설치본은 복사본이라 모듈을 갱신해도 그대로. Skill 문서가 바뀐 뒤에는 같은 명령으로 다시 설치.
+
 MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 절차 제공.
 
 ## 외부 Agent Session Adapter
@@ -287,6 +289,8 @@ codex mcp add game_runtime `
 단일 실행 파일은 `command`에 `game-runtime-mcp-host.exe` 경로를 넣고 `python`·`-X utf8`·Host 스크립트 경로와 `env`를 뺀다. 나머지 인자는 같다. 예: [`NATIVE_HOST.ko.md`](NATIVE_HOST.ko.md#사용)
 
 등록·Skill 변경 뒤 새 Client Session.
+
+Host 갱신(`git pull`, 실행 파일 교체) 뒤에도 이미 떠 있는 Host 프로세스는 갱신 전 코드로 동작. MCP Client에서 서버 재연결 또는 Client 재시작. Client 여러 개가 각자 Host를 띄웠으면 각각 재연결.
 
 ## Session Descriptor
 
@@ -375,11 +379,14 @@ python -m unittest discover -s tests -v
 | 증상 | 확인 |
 |---|---|
 | Tool 미노출 | Manifest JSON, Host 등록 경로, 새 Client Session |
+| Host 갱신 뒤에도 이전 동작 | 떠 있는 Host 프로세스가 갱신 전 코드. MCP 서버 재연결 또는 Client 재시작 |
 | Tool 인자 거부 | `inputSchema`, 필수 인자, 자료형, 범위, 미정의 인자 |
 | Runtime Session 없음 | 게임 실행, Session Name, Product, Instance, Role |
 | 잘못된 Player 연결 | `--session-instance`, `--session-role`, `runtime_status` |
 | Connection Refused | Runtime Listener, 최신 Descriptor Port |
 | Endpoint 거부 | `http://` 주소, `127.0.0.1` 또는 `::1`, 숫자만으로 적은 포트 |
+| 다른 PC의 Runtime 연결 | 미지원. Host와 Runtime의 동일 PC 실행 |
+| Runtime 응답 상한 초과 | 호출 하나의 응답을 64 MiB 이하로. 상태를 바꾸는 Tool이면 재호출 전에 읽기 Tool로 실행 여부 확인 |
 | 인증 실패 | Runtime 재시작 여부, 읽기 Tool 재호출을 통한 최신 Token 재로딩 |
 | 진단 비활성 | Bridge의 `Enable Diagnostics` |
 | 한글 깨짐 | `python -X utf8`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1` |

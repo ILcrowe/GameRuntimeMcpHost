@@ -155,6 +155,8 @@ Project-local Codex install:
   -TargetProject "C:\path\to\YourUnityProject"
 ```
 
+The installed skill is a copy and does not follow later changes in this repository. Run the same command again after the skill files change.
+
 Fixed low-reasoning order:
 
 ```text
@@ -213,6 +215,8 @@ For the single executable, put the path of `game-runtime-mcp-host.exe` in `comma
 
 Open a new client session after changing MCP registration or project-local skills.
 
+A host process that is already running keeps the code it started with. After updating the host (`git pull`, or a replaced executable), reconnect the MCP server in the client or restart the client. Each client that launched its own host needs this.
+
 ## Session descriptor
 
 ```json
@@ -229,7 +233,7 @@ Open a new client session after changing MCP registration or project-local skill
 }
 ```
 
-`instanceId` and `role` are optional selector metadata. Numeric loopback endpoints only, over plain `http`, with the port written in digits (`http://127.0.0.1:<port>/`). A runtime response may be at most 64 MiB for one call; a larger one becomes a tool error. Tokens never belong in logs or MCP responses. The adapter must check the token before it handles the command and answer HTTP 401 only for a token mismatch, because the host treats 401 as a rejection before execution and may resend the call once to a different session. For automatic discovery, publish the descriptor directly under `LocalLow/<company>/<product>`; a descriptor at another depth is found by the search of all of `LocalLow`, which runs only when nothing there matches.
+`instanceId` and `role` are optional selector metadata. Numeric loopback endpoints only, over plain `http`, with the port written in digits (`http://127.0.0.1:<port>/`). A runtime response may be at most 64 MiB for one call; a larger one becomes a tool error. The runtime has already handled that call, so check the result with a read tool before repeating a state-changing call. Tokens never belong in logs or MCP responses. The adapter must check the token before it handles the command and answer HTTP 401 only for a token mismatch, because the host treats 401 as a rejection before execution and may resend the call once to a different session. For automatic discovery, publish the descriptor directly under `LocalLow/<company>/<product>`; a descriptor at another depth is found by the search of all of `LocalLow`, which runs only when nothing there matches.
 
 ## Tool manifests
 
