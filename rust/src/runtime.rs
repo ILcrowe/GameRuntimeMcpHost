@@ -62,6 +62,8 @@ pub struct RuntimeClient {
     endpoint: PyStr,
     token: PyStr,
     token_header: PyStr,
+    /// Descriptor의 `tlsCertificateSha256` 값 그대로. https endpoint에서만 쓰고, 모양 검사는 요청을 만들 때 한다.
+    tls_pin: Option<Val>,
 }
 
 impl RuntimeClient {
@@ -72,6 +74,7 @@ impl RuntimeClient {
             endpoint: PyStr::new(),
             token: PyStr::new(),
             token_header: PyStr::new(),
+            tls_pin: None,
         };
         client.reload()?;
         Ok(client)
@@ -99,6 +102,7 @@ impl RuntimeClient {
         self.endpoint = PyStr::from_chars(base);
         self.token = required(session, "token")?;
         self.token_header = text_or(session, "tokenHeader", "X-Game-Runtime-Token");
+        self.tls_pin = session.get("tlsCertificateSha256").cloned();
         Ok(())
     }
 
@@ -116,7 +120,7 @@ impl RuntimeClient {
         request.set("command", Val::Str(command.clone()));
         request.set("payload", payload.clone());
         let body = pyjson::dumps(&Val::Dict(request), pyjson::BODY);
-        http::call(&self.endpoint, &self.token_header, &self.token, body.as_bytes(), transport, limit)
+        http::call(&self.endpoint, &self.token_header, &self.token, self.tls_pin.as_ref(), body.as_bytes(), transport, limit)
     }
 }
 
@@ -433,6 +437,8 @@ mod tests {
                 _ => Vec::new(),
             };
             let expected_target = python.get("target").filter(|target| !target.is_null()).map(|target| target.py_str().to_string_lossy());
+            // TLS를 맺으려 한 건에만 있는 칸: 그때 넘어간 지문(소문자 16진수).
+            let expected_pin = python.get("pin").map(|pin| pin.py_str().to_string_lossy());
             // 이 건에서만 쓰는 응답 상한. 없으면 기본값이다.
             let limit = match case.get("limit") {
                 Some(Val::Int(limit)) => limit.to_u64().unwrap(),
@@ -446,6 +452,7 @@ mod tests {
                 endpoint: PyStr::new(),
                 token: PyStr::new(),
                 token_header: PyStr::new(),
+                tls_pin: None,
             };
             let mut transport = FakeTransport { reply: reply_bytes(case.get("reply").unwrap()), ..Default::default() };
             let session = case.get("session").and_then(Val::as_dict).unwrap();
@@ -459,10 +466,11 @@ mod tests {
                 Err(error) => outcome("other", &error.message),
             };
             let got_target = transport.connected.map(|address| address.to_string());
+            let got_pin = transport.secured.map(|pin| pin.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
             checked += 1;
-            if got != expected || transport.sent != expected_sends || got_target != expected_target {
+            if got != expected || transport.sent != expected_sends || got_target != expected_target || got_pin != expected_pin {
                 wrong.push(format!(
-                    "{}\n  got      {got} to {got_target:?} sends {:?}\n  expected {expected} to {expected_target:?} sends {:?}",
+                    "{}\n  got      {got} to {got_target:?} pin {got_pin:?} sends {:?}\n  expected {expected} to {expected_target:?} pin {expected_pin:?} sends {:?}",
                     line.chars().take(400).collect::<String>(),
                     transport.sent.iter().map(|send| pystr::repr_bytes(send)).collect::<Vec<_>>(),
                     expected_sends.iter().map(|send| pystr::repr_bytes(send)).collect::<Vec<_>>(),

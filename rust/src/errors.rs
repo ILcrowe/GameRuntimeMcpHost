@@ -8,7 +8,8 @@ pub enum Class {
     Value,
     /// `OSError` 계열(파일, 소켓).
     Os,
-    /// `urllib.error.URLError`. `refused`는 연결이 거부된 경우다.
+    /// `urllib.error.URLError`. `refused`는 요청을 한 바이트도 보내기 전에 거절된 경우다
+    /// (연결 거부, TLS 연결 실패, 인증서 지문 불일치).
     Url { refused: bool },
     /// `urllib.error.HTTPError`.
     Http { code: u32 },
@@ -59,7 +60,7 @@ impl PyError {
         self.class != Class::Other
     }
 
-    /// Runtime이 명령을 실행하지 않고 거절한 실패인가(연결 거부 또는 HTTP 401).
+    /// Runtime이 명령을 실행하지 않고 거절한 실패인가(연결 거부, TLS 연결 실패, 인증서 지문 불일치, HTTP 401).
     pub fn rejected_before_execution(&self) -> bool {
         matches!(self.class, Class::Http { code: 401 } | Class::Url { refused: true })
     }

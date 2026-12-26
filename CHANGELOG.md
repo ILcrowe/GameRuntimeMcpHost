@@ -8,7 +8,11 @@ All notable changes to this project are documented in this file.
 - 같은 동작의 기준은 Python 3.12.0에서 돌린 Python Host. Python Host는 계속 동작의 기준이며 그대로 사용 가능
 - 연결 경계 강화 (Python Host와 실행 파일 공통, 기준은 `SECURITY.md`)
 - 프록시 설정(환경 변수, Windows 시스템 설정) 미사용: Runtime에 직접 연결, Session Token이 든 요청이 프록시로 가지 않음
-- `endpoint`는 http만: `https:`·`ftp:`·`file:`·`data:` 등은 아무것도 열지 않고 Tool 오류
+- `endpoint`는 http와 https만: `ftp:`·`file:`·`data:` 등은 아무것도 열지 않고 Tool 오류
+- `https` endpoint 지원 (Python Host와 실행 파일 공통): Session Descriptor에 `tlsCertificateSha256`(Runtime TLS 인증서 DER의 SHA-256, 16진수 64자리)이 있을 때만 연결. TLS 1.2, ECDHE 키 교환과 AES-GCM 조합만, 서버 이름(SNI) 미전송, 인증서는 지문으로만 확인(인증 기관·이름·유효기간 미확인), 연결 대상은 http와 같은 숫자 loopback 주소만
+- TLS 연결 실패와 지문 불일치는 요청을 보내기 전의 거절: 기억한 Session이면 다시 찾고 다른 Session이 잡히면 1회 재전송. 오류는 고정 문장(`SECURITY.md`)
+- 실행 파일의 `https`는 Windows SChannel 사용, Windows 10 1809 이상. 확인 범위: Python Host는 로컬 TLS 서버를 띄운 테스트(`tests/test_host_tls.py`), 실행 파일은 단위 테스트(연결 전 검사, 첫 인사 구성, 연결 실패 결과)까지이며 TLS 서버와의 전체 연결 테스트와 두 구현의 프로세스 대조는 아직 없음
+- `examples/unity`의 Adapter 샘플은 계속 http로 게시. `https`로 게시하는 Adapter는 아직 없음
 - 연결 대상은 숫자 loopback 주소(`127.0.0.0/8`, `::1`)만: user info·`%` 표기·IPv6 zone이 든 주소는 연결하지 않고 Tool 오류
 - 포트는 숫자만으로 적은 0~65535만: `+8765`·`8_765`·65535를 넘는 값은 연결하지 않고 Tool 오류
 - Runtime 응답 상한 64 MiB (상태 줄·헤더·조각 틀 포함): 넘는 응답과 더 큰 `Content-Length`를 적은 응답은 Tool 오류, Host는 계속 동작

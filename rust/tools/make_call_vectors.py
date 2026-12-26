@@ -71,6 +71,16 @@ def fake_connect(self):
 http.client.HTTPConnection.connect = fake_connect
 
 
+def fake_secure(sock, pin):
+    """TLS는 맺지 않고 넘어온 지문만 적는다. 요청 바이트는 http와 같은 길로 나간다."""
+
+    CURRENT["pin"] = pin.lower()
+    return sock
+
+
+host._secure_socket = fake_secure
+
+
 class FakeFile:
     def stat(self):
         return types.SimpleNamespace(st_mtime_ns=1)
@@ -123,6 +133,9 @@ def run(session, command, payload, reply, limit=None):
             assert sends[0].count(DEFAULT_AGENT) >= 1, sends[0]
             sends[0] = sends[0].replace(DEFAULT_AGENT, AGENT_MARK, 1)
         record["sends"] = [data.decode("latin-1") for data in sends]
+    if "pin" in CURRENT:
+        # TLS를 맺으려 한 건에만 적는다.
+        record["pin"] = CURRENT["pin"]
     return record
 
 
@@ -446,6 +459,26 @@ def cases(rng, scale):
         edge = len(before) - len(before.rsplit("\n", 1)[-1]) + 65537
         for limit in (len(before), edge - 1, edge, 80000):
             add(reply=reply, limit=limit)
+
+    # https: 지문이 있는 주소의 여러 꼴, 지문 칸의 모양, http에서는 지문 칸을 보지 않는 것.
+    # 앞의 건들이 쓰는 난수 순서가 바뀌지 않도록 맨 끝에 둔다.
+    pin = "0123456789abcdefABCDEF" + "5a" * 21
+    secure = {"endpoint": "https://127.0.0.1:8123", "token": "secret", "tlsCertificateSha256": pin}
+    for endpoint in ("https://127.0.0.1:8123", "https://127.0.0.1", "https://127.0.0.1:", "https://127.0.0.1:443/base/",
+                     "HTTPS://[::1]:8123", "https://[::1]", "https://127.0.0.1:99999", "https://127.0.0.1:8_0",
+                     "https://127.0.0.1:abc", "https://user@127.0.0.1:8123", "https://[::1%25eth0]:8123",
+                     "https://127.0.0.1:%38%30", "https://localhost:8123", "https://10.0.0.1:8123", "https:///rpc",
+                     "https://127.0.0.1:8123/caf\u00e9?x=1"):
+        add({**secure, "endpoint": endpoint})
+    for odd in (None, "", 5, True, 1.5, [pin], {"sha256": pin}, pin[:-1], pin + "0", pin[:-1] + "g", pin[:-1] + "\n",
+                " " + pin[1:], pin[:-1] + "\u0661", pin[:-1] + "\uff11", "0x" + pin[2:], pin.upper(), pin.lower(),
+                "\ud800" + pin[1:]):
+        add({**secure, "tlsCertificateSha256": odd})
+    add({"endpoint": "https://127.0.0.1:8123", "token": "secret"})
+    for odd in (None, 5, "not a pin", pin):
+        add({**BASE, "tlsCertificateSha256": odd})
+    for reply in (text(response(b"denied", "401 Unauthorized")), text(response(OK_BODY, length=False)), ""):
+        add(secure, reply=reply)
     return out
 
 

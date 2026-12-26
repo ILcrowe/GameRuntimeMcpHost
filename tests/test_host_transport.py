@@ -23,7 +23,7 @@ sys.path.insert(0, str(HOST_PATH.parent))
 
 import game_runtime_mcp_host as host  # noqa: E402
 
-SCHEME = "Runtime endpoint must use the http scheme."
+SCHEME = "Runtime endpoint must use the http or https scheme."
 HOST = (
     "Runtime endpoint host must be a plain numeric loopback address "
     "(no user info, percent escapes or IPv6 zone)."
@@ -315,8 +315,9 @@ class ProxyTests(TransportCase):
 
 
 class SchemeTests(TransportCase):
-    def test_only_http_is_opened(self):
-        for scheme in ("https", "HTTPS", "ftp", "gopher", "x-custom", "ws"):
+    def test_only_http_and_https_are_opened(self):
+        # https Session의 동작은 `test_host_tls`에서 본다.
+        for scheme in ("ftp", "gopher", "x-custom", "ws", "wss", "httpx"):
             with self.subTest(scheme=scheme):
                 self.refused(f"{scheme}://127.0.0.1:18761", SCHEME)
 

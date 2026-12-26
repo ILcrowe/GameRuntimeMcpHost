@@ -14,6 +14,7 @@ mod pypath;
 mod pystr;
 mod runtime;
 mod schema;
+mod tls;
 mod unicode_table;
 mod url;
 #[cfg(test)]

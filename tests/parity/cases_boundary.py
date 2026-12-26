@@ -18,7 +18,11 @@ BODY = b'{"ok":true}'
 # 호출 하나에서 Runtime으로부터 읽는 바이트의 상한(`MAX_RESPONSE_BYTES`).
 LIMIT = 64 * 1024 * 1024
 
-SCHEME = b"Runtime bridge error: Runtime endpoint must use the http scheme."
+SCHEME = b"Runtime bridge error: Runtime endpoint must use the http or https scheme."
+PIN = (
+    b"Runtime bridge error: Runtime session tlsCertificateSha256 must be 64 hexadecimal characters "
+    b"when the endpoint uses https."
+)
 HOST = (
     b"Runtime bridge error: Runtime endpoint host must be a plain numeric loopback address"
     b" (no user info, percent escapes or IPv6 zone)."
@@ -42,7 +46,8 @@ class Expected:
 
 # 입력 이름 -> 내야 하는 답.
 EXPECTED: dict[str, Expected] = {
-    "boundary/scheme-https": Expected((SCHEME,)),
+    # 지문(tlsCertificateSha256)이 없는 https는 연결하지 않고 거절한다.
+    "boundary/scheme-https": Expected((PIN,)),
     "boundary/scheme-ftp": Expected((SCHEME,)),
     "boundary/scheme-file": Expected((SCHEME,)),
     "boundary/scheme-data": Expected((SCHEME,)),

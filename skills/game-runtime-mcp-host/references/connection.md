@@ -24,8 +24,9 @@ Host의 책임: 전송과 Session 선택.
 
 ## 연결 범위
 
-- Host와 Runtime은 같은 PC. `endpoint`는 `http://127.0.0.1:<포트>/` 꼴(숫자 loopback 주소)만
-- 다른 PC의 Runtime, `https`, 프록시 경유 연결 없음. 요청받으면 기능 미지원 보고
+- Host와 Runtime은 같은 PC. `endpoint`는 `http://127.0.0.1:<포트>/` 또는 `https://127.0.0.1:<포트>/` 꼴(숫자 loopback 주소)만
+- 다른 PC의 Runtime, 프록시 경유 연결 없음. 요청받으면 기능 미지원 보고
+- `https` Session은 Descriptor에 `tlsCertificateSha256`(Runtime 인증서 지문)이 있어야 연결. 지문 값을 지어내거나 고쳐 쓰지 않음. 지문이 없거나 인증서와 다르면 Runtime 쪽 게시 문제로 보고
 - Descriptor는 Runtime이 게시. `endpoint`를 고쳐 쓰거나 프록시·터널을 만들어 우회 금지
 
 ## 다중 Session
@@ -75,9 +76,10 @@ Descriptor 변경·삭제·호출 실패 뒤에는 다음 호출에서 재탐색
 
 ## Endpoint 거절
 
-오류 문구: `Runtime endpoint must use the http scheme.`, `Runtime endpoint host must be a plain numeric loopback address …`, `Runtime endpoint port must be a number from 0 to 65535 …`, `unknown url type: …`(주소 종류를 적지 않은 `endpoint`)
+오류 문구: `Runtime endpoint must use the http or https scheme.`, `Runtime session tlsCertificateSha256 must be 64 hexadecimal characters when the endpoint uses https.`, `Runtime endpoint host must be a plain numeric loopback address …`, `Runtime endpoint port must be a number from 0 to 65535 …`, `unknown url type: …`(주소 종류를 적지 않은 `endpoint`)
 
 - Host가 그 주소로 연결하지 않고 거절. 명령은 그 Runtime에 전달되지 않음
+- `https`에서 `<urlopen error Runtime endpoint TLS handshake failed.>`·`<urlopen error Runtime endpoint certificate does not match tlsCertificateSha256.>`는 TLS를 맺지 못했거나 인증서가 지문과 달라 명령을 보내지 않은 거절. `Runtime endpoint TLS connection failed.`는 TLS가 맺어진 뒤의 실패이므로 명령 실행 여부를 추측하지 않고 읽기 전용 Tool로 상태 확인
 - 같은 호출 반복 금지. Descriptor의 `endpoint` 문제로 보고 (`http://127.0.0.1:<포트>/` 꼴 필요)
 - Runtime의 Descriptor 재게시 뒤 읽기 전용 `runtime_status` 재호출
 

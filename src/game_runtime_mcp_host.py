@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -19,18 +20,32 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+try:
+    import ssl
+except ImportError:  # ssl 없이 빌드한 파이썬입니다. http 세션은 그대로 됩니다.
+    ssl = None
+
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
 # 호출 하나에서 Runtime으로부터 읽는 바이트의 상한입니다. 상태 줄·헤더·조각 틀도 셉니다.
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
-_SCHEME_MESSAGE = "Runtime endpoint must use the http scheme."
+_SCHEME_MESSAGE = "Runtime endpoint must use the http or https scheme."
 _HOST_MESSAGE = (
     "Runtime endpoint host must be a plain numeric loopback address "
     "(no user info, percent escapes or IPv6 zone)."
 )
 _PORT_MESSAGE = "Runtime endpoint port must be a number from 0 to 65535 written in plain digits."
+_PIN_MESSAGE = (
+    "Runtime session tlsCertificateSha256 must be 64 hexadecimal characters "
+    "when the endpoint uses https."
+)
+_TLS_UNAVAILABLE_MESSAGE = "Runtime endpoint uses https but this Python has no ssl module."
+_TLS_HANDSHAKE_MESSAGE = "Runtime endpoint TLS handshake failed."
+_TLS_CERTIFICATE_MESSAGE = "Runtime endpoint certificate does not match tlsCertificateSha256."
+_TLS_CONNECTION_MESSAGE = "Runtime endpoint TLS connection failed."
+_PIN_PATTERN = re.compile("[0-9A-Fa-f]{64}")
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
@@ -150,8 +165,96 @@ class _LoopbackConnection(http.client.HTTPConnection):
         super().connect()
 
 
+class _TlsRejected(OSError):
+    """TLS 연결이 맺어지지 않았거나 인증서가 지문과 달랐습니다. 요청은 한 바이트도 보내지 않았습니다."""
+
+
+if ssl is not None:
+
+    class _RuntimeTlsSocket(ssl.SSLSocket):
+        """TLS가 맺어진 뒤의 읽기·쓰기 실패를 Python·OpenSSL 판과 무관한 결과로 바꿉니다.
+
+        OpenSSL이 만든 오류 문구는 판마다 달라 그대로 내보내지 않습니다.
+        """
+
+        def recv_into(self, *args, **kwargs):
+            try:
+                return super().recv_into(*args, **kwargs)
+            except ssl.SSLError:
+                # 풀리지 않는 레코드나 TLS 경고입니다.
+                raise OSError(_TLS_CONNECTION_MESSAGE) from None
+            except OSError as error:
+                if isinstance(error, TimeoutError) and error.errno is None:
+                    raise TimeoutError("timed out") from None
+                # 상대가 연결을 강제로 끊었습니다. Python 3.12까지는 이 경우가 종료 알림 없는 EOF와
+                # 똑같이 0바이트로 오므로, 그 뒤 판에서도 응답이 거기서 끝난 것으로 봅니다.
+                return 0
+
+        def sendall(self, *args, **kwargs):
+            try:
+                return super().sendall(*args, **kwargs)
+            except OSError as error:
+                if isinstance(error, TimeoutError) and error.errno is None:
+                    raise TimeoutError("timed out") from None
+                raise OSError(_TLS_CONNECTION_MESSAGE) from None
+
+
+def _tls_context():
+    """상대를 인증서 지문으로만 확인하는 TLS 1.2 문맥을 만듭니다.
+
+    인증 기관·이름·유효기간은 보지 않습니다. 상대가 맞는지는 `_secure_socket`이 확인합니다.
+    조합은 ECDHE 키 교환과 AES-GCM만 제안하고, 재협상은 하지 않습니다.
+    """
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    context.set_ciphers("ECDHE+AESGCM")
+    context.options |= ssl.OP_NO_RENEGOTIATION
+    context.sslsocket_class = _RuntimeTlsSocket
+    return context
+
+
+def _secure_socket(sock, pin: str):
+    """연결된 소켓을 TLS로 감싸고, 받은 인증서의 지문이 `pin`과 같을 때만 돌려줍니다.
+
+    서버 이름(SNI)은 보내지 않습니다. 실패하면 소켓을 닫고 오류를 냅니다.
+    이 함수가 돌아오기 전에는 토큰과 명령이 나가지 않습니다.
+    """
+
+    try:
+        secured = _tls_context().wrap_socket(sock)
+    except TimeoutError:
+        raise TimeoutError("timed out") from None
+    except OSError:
+        raise _TlsRejected(_TLS_HANDSHAKE_MESSAGE) from None
+    certificate = secured.getpeercert(binary_form=True)
+    if not certificate or hashlib.sha256(certificate).hexdigest() != pin.lower():
+        secured.close()
+        raise _TlsRejected(_TLS_CERTIFICATE_MESSAGE)
+    return secured
+
+
+class _PinnedConnection(_LoopbackConnection):
+    """`_LoopbackConnection`의 주소·포트 검사와 TCP 연결 뒤에 TLS 단계를 붙입니다."""
+
+    default_port = 443
+
+    def __init__(self, host, *, tls_certificate_sha256: str, **kwargs):
+        super().__init__(host, **kwargs)
+        self._pin = tls_certificate_sha256
+
+    def connect(self):
+        super().connect()
+        self.sock = _secure_socket(self.sock, self._pin)
+
+
 class _RuntimeHandler(urllib.request.HTTPHandler):
-    """Runtime 요청을 여는 하나뿐인 처리기입니다. http만 열고 프록시를 거치지 않습니다."""
+    """Runtime 요청을 여는 하나뿐인 처리기입니다. http와 https만 열고 프록시를 거치지 않습니다."""
+
+    https_request = urllib.request.AbstractHTTPHandler.do_request_
 
     def http_open(self, req):
         # `Request.host`는 `%` 표기를 이미 푼 값이므로 적힌 그대로의 주소에서 확인합니다.
@@ -159,12 +262,23 @@ class _RuntimeHandler(urllib.request.HTTPHandler):
             raise ValueError(_HOST_MESSAGE)
         return self.do_open(_LoopbackConnection, req)
 
+    def https_open(self, req):
+        if "%" in urllib.parse.urlsplit(req.full_url).netloc:
+            raise ValueError(_HOST_MESSAGE)
+        # 지문이 없는 https는 상대를 확인할 방법이 없으므로 연결하지 않습니다.
+        pin = getattr(req, "tls_certificate_sha256", None)
+        if not isinstance(pin, str) or _PIN_PATTERN.fullmatch(pin) is None:
+            raise ValueError(_PIN_MESSAGE)
+        if ssl is None:
+            raise ValueError(_TLS_UNAVAILABLE_MESSAGE)
+        return self.do_open(_PinnedConnection, req, tls_certificate_sha256=pin)
+
     def unknown_open(self, req):
         raise ValueError(_SCHEME_MESSAGE)
 
 
 def _build_runtime_opener() -> urllib.request.OpenerDirector:
-    """Runtime 전용 opener를 만듭니다. 프록시·file·ftp·data·https 처리기는 넣지 않습니다."""
+    """Runtime 전용 opener를 만듭니다. 프록시·file·ftp·data 처리기는 넣지 않습니다."""
 
     opener = urllib.request.OpenerDirector()
     for handler in (
@@ -459,6 +573,7 @@ class RuntimeClient:
         self.endpoint = ""
         self.token = ""
         self.token_header = ""
+        self.tls_certificate_sha256: Any = None
         self._reload_session()
 
     def _reload_session(self) -> None:
@@ -473,6 +588,8 @@ class RuntimeClient:
         self.endpoint = endpoint.rstrip("/") + "/" + rpc_path.lstrip("/")
         self.token = str(session["token"])
         self.token_header = str(session.get("tokenHeader", "X-Game-Runtime-Token"))
+        # https 세션에서만 쓰는 값입니다. 모양 검사는 연결을 여는 처리기가 합니다.
+        self.tls_certificate_sha256 = session.get("tlsCertificateSha256")
         self.session_mtime_ns = self.session_file.stat().st_mtime_ns
 
     def _reload_session_if_changed(self) -> None:
@@ -495,6 +612,7 @@ class RuntimeClient:
             },
             method="POST",
         )
+        request.tls_certificate_sha256 = self.tls_certificate_sha256
         with _RUNTIME_OPENER.open(request, timeout=timeout_seconds) as response:
             return json.loads(response.read().decode("utf-8"))
 
@@ -502,14 +620,15 @@ class RuntimeClient:
 def _rejected_before_execution(error: BaseException) -> bool:
     """Runtime이 명령을 실행하지 않고 거절한 실패인지 확인합니다.
 
-    연결 거부는 요청이 전달되지 않은 실패입니다. HTTP 401은 Runtime Adapter가 Session Token을
-    명령보다 먼저 확인하고 맞지 않을 때만 돌려준다는 계약에 기대어 실행 전 거절로 봅니다.
+    연결 거부, TLS 연결 실패, 인증서 지문 불일치는 요청이 전달되지 않은 실패입니다.
+    HTTP 401은 Runtime Adapter가 Session Token을 명령보다 먼저 확인하고 맞지 않을 때만
+    돌려준다는 계약에 기대어 실행 전 거절로 봅니다.
     """
 
     if isinstance(error, urllib.error.HTTPError):
         return error.code == 401
     return isinstance(error, urllib.error.URLError) and isinstance(
-        error.reason, ConnectionRefusedError
+        error.reason, (ConnectionRefusedError, _TlsRejected)
     )
 
 

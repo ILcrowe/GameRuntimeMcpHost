@@ -3,6 +3,7 @@
 //! Python Host는 `urllib.request`와 `http.client`(3.12)로 요청을 보낸다. 같은 Descriptor에서 같은 바이트가
 //! 나가고 같은 응답에서 같은 결과·같은 오류 문장이 나오도록, 그 두 모듈이 하는 일을 같은 순서로 한다.
 //! 검사는 Python과 같은 순서로 모두 마친 뒤에 연결하고, 연결 대상은 숫자 loopback 주소만 받는다.
+//! https endpoint는 연결한 뒤 TLS를 맺고 인증서 지문을 확인한 다음에 요청을 보낸다(`tls.rs`).
 //! 응답은 Python Host와 같은 상한까지만 읽는다.
 
 use std::io::{Read, Write};
@@ -12,6 +13,7 @@ use std::time::Duration;
 use crate::errors::PyError;
 use crate::pyjson::{self, PyInt, Val};
 use crate::pystr::{self, PyStr};
+use crate::tls::TlsStream;
 use crate::url::{self, Ip};
 use crate::winapi;
 
@@ -25,29 +27,40 @@ const MAX_HEADERS: usize = 100;
 pub const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 연결하지 않고 거절하는 endpoint에 내는 문장. Python Host와 같은 글자다.
-pub const SCHEME_MESSAGE: &str = "Runtime endpoint must use the http scheme.";
+pub const SCHEME_MESSAGE: &str = "Runtime endpoint must use the http or https scheme.";
 pub const HOST_MESSAGE: &str =
     "Runtime endpoint host must be a plain numeric loopback address (no user info, percent escapes or IPv6 zone).";
 pub const PORT_MESSAGE: &str = "Runtime endpoint port must be a number from 0 to 65535 written in plain digits.";
+pub const PIN_MESSAGE: &str =
+    "Runtime session tlsCertificateSha256 must be 64 hexadecimal characters when the endpoint uses https.";
 
 /// 소켓 연산의 실패. `message`는 Python의 `str(OSError)`와 같다.
 pub struct SocketError {
     pub message: PyStr,
+    /// 요청을 한 바이트도 보내기 전에 거절됐다(연결 거부, TLS 연결 실패, 인증서 지문 불일치).
     pub refused: bool,
 }
 
 /// 연결 하나. 테스트는 이것을 가짜로 바꿔 나간 바이트를 본다.
 pub trait Transport {
     fn connect(&mut self, address: SocketAddr) -> Result<(), SocketError>;
+    /// 맺은 연결 위에서 TLS를 맺고, 상대 인증서(DER)의 SHA-256이 `pin`과 같은지 확인한다.
+    /// 성공한 뒤의 `send`·`receive`는 TLS 위에서 오간다.
+    fn secure(&mut self, pin: &[u8; 32]) -> Result<(), SocketError>;
     fn send(&mut self, data: &[u8]) -> Result<(), SocketError>;
     /// 받은 바이트 수. 0이면 상대가 닫았다.
     fn receive(&mut self, buffer: &mut [u8]) -> Result<usize, SocketError>;
 }
 
-/// 실제 TCP 연결.
+/// 실제 TCP 연결. https endpoint에서는 `secure` 뒤로 TLS 연결이 된다.
 #[derive(Default)]
 pub struct TcpTransport {
     stream: Option<TcpStream>,
+    secured: Option<TlsStream>,
+}
+
+fn not_connected() -> SocketError {
+    SocketError { message: PyStr::from("not connected"), refused: false }
 }
 
 fn socket_error(error: &std::io::Error) -> SocketError {
@@ -63,6 +76,9 @@ fn socket_error(error: &std::io::Error) -> SocketError {
 
 impl Transport for TcpTransport {
     fn connect(&mut self, address: SocketAddr) -> Result<(), SocketError> {
+        // 같은 호출 안에서 다시 연결할 때 앞선 연결(TLS 포함)이 남지 않게 먼저 놓는다.
+        self.secured = None;
+        self.stream = None;
         let stream = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|error| socket_error(&error))?;
         stream.set_read_timeout(Some(TIMEOUT)).map_err(|error| socket_error(&error))?;
         stream.set_write_timeout(Some(TIMEOUT)).map_err(|error| socket_error(&error))?;
@@ -72,17 +88,30 @@ impl Transport for TcpTransport {
         Ok(())
     }
 
+    fn secure(&mut self, pin: &[u8; 32]) -> Result<(), SocketError> {
+        // 실패하면 소켓은 닫힌 채로 끝난다.
+        let stream = self.stream.take().ok_or_else(not_connected)?;
+        self.secured = Some(TlsStream::connect(stream, pin)?);
+        Ok(())
+    }
+
     fn send(&mut self, data: &[u8]) -> Result<(), SocketError> {
+        if let Some(secured) = self.secured.as_mut() {
+            return secured.send(data);
+        }
         match self.stream.as_mut() {
             Some(stream) => stream.write_all(data).map_err(|error| socket_error(&error)),
-            None => Err(SocketError { message: PyStr::from("not connected"), refused: false }),
+            None => Err(not_connected()),
         }
     }
 
     fn receive(&mut self, buffer: &mut [u8]) -> Result<usize, SocketError> {
+        if let Some(secured) = self.secured.as_mut() {
+            return secured.receive(buffer);
+        }
         match self.stream.as_mut() {
             Some(stream) => stream.read(buffer).map_err(|error| socket_error(&error)),
-            None => Err(SocketError { message: PyStr::from("not connected"), refused: false }),
+            None => Err(not_connected()),
         }
     }
 }
@@ -111,6 +140,8 @@ pub struct Plan {
     /// `HTTPConnection.port`. Python의 `int()`가 읽은 값이라 범위를 벗어날 수 있다.
     pub port: PyInt,
     port_is_plain: bool,
+    /// https endpoint에서 상대 인증서(DER)의 SHA-256이 같아야 하는 값. http에서는 없다.
+    pub pin: Option<[u8; 32]>,
     /// 순서대로 보내는 바이트 덩어리.
     pub sends: Vec<Vec<u8>>,
 }
@@ -142,8 +173,25 @@ fn invalid_url(subject: &PyStr) -> Option<PyError> {
     Some(PyError::other(message))
 }
 
+/// Session Descriptor의 `tlsCertificateSha256`을 읽는다. 16진수 64자리 문자열일 때만 값이 있다(`[0-9A-Fa-f]{64}`).
+fn pin_bytes(value: Option<&Val>) -> Option<[u8; 32]> {
+    let Some(Val::Str(text)) = value else { return None };
+    let codes = text.to_vec();
+    if codes.len() != 64 {
+        return None;
+    }
+    let mut pin = [0u8; 32];
+    for (slot, pair) in pin.iter_mut().zip(codes.chunks(2)) {
+        let high = char::from_u32(pair[0])?.to_digit(16)?;
+        let low = char::from_u32(pair[1])?.to_digit(16)?;
+        *slot = (high * 16 + low) as u8;
+    }
+    Some(pin)
+}
+
 /// `HTTPConnection._get_hostport`: (host, port, 포트가 숫자로만 적혔는가).
-fn host_and_port(host: &PyStr) -> Result<(PyStr, PyInt, bool), PyError> {
+/// `default_port`는 포트를 적지 않았을 때의 값이다(http 80, https 443).
+fn host_and_port(host: &PyStr, default_port: u64) -> Result<(PyStr, PyInt, bool), PyError> {
     let codes = host.to_vec();
     let colon = codes.iter().rposition(|code| *code == ':' as u32);
     let bracket = codes.iter().rposition(|code| *code == ']' as u32);
@@ -156,7 +204,7 @@ fn host_and_port(host: &PyStr) -> Result<(PyStr, PyInt, bool), PyError> {
                     let plain = port_text.chars().all(|code| ('0' as u32..='9' as u32).contains(&code));
                     (name, port, plain)
                 }
-                Err(_) if port_text.is_empty() => (name, PyInt::from_u64(80), true),
+                Err(_) if port_text.is_empty() => (name, PyInt::from_u64(default_port), true),
                 Err(_) => {
                     let mut message = PyStr::from("nonnumeric port: '");
                     message.push_py(&port_text);
@@ -165,7 +213,7 @@ fn host_and_port(host: &PyStr) -> Result<(PyStr, PyInt, bool), PyError> {
                 }
             }
         }
-        _ => (codes, PyInt::from_u64(80), true),
+        _ => (codes, PyInt::from_u64(default_port), true),
     };
     if name.len() >= 2 && name[0] == '[' as u32 && name[name.len() - 1] == ']' as u32 {
         name = name[1..name.len() - 1].to_vec();
@@ -200,15 +248,17 @@ fn header_line(name: &PyStr, value: &PyStr) -> Result<Vec<u8>, PyError> {
 }
 
 /// 요청을 만든다. 실패는 Python Host가 연결하기 전에 내는 것과 같은 오류다.
-pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) -> Result<Plan, PyError> {
+/// `pin`은 Session Descriptor의 `tlsCertificateSha256` 값 그대로이고, https endpoint에서만 본다.
+pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, pin: Option<&Val>, body: &[u8]) -> Result<Plan, PyError> {
     // urllib.request.Request(...)
     let target = url::request_target(endpoint)?;
     let mut request_headers = Headers::default();
     request_headers.set(pystr::capitalize(&PyStr::from("Content-Type")), PyStr::from("application/json"));
     request_headers.set(pystr::capitalize(token_header), token.clone());
 
-    // OpenerDirector.open: 처리기는 http 하나뿐이고, 다른 주소 종류는 모두 `unknown_open`이 거절한다.
-    if !target.scheme.eq_str("http") {
+    // OpenerDirector.open: 처리기는 http와 https뿐이고, 다른 주소 종류는 모두 `unknown_open`이 거절한다.
+    let secure = target.scheme.eq_str("https");
+    if !secure && !target.scheme.eq_str("http") {
         return Err(PyError::value(SCHEME_MESSAGE));
     }
 
@@ -230,13 +280,18 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
     }
     let chunked_requested = has(&unredirected, "Transfer-encoding");
 
-    // _RuntimeHandler.http_open: `%` 표기를 풀기 전의 host에서 확인한다.
+    // _RuntimeHandler.http_open·https_open: `%` 표기를 풀기 전의 host에서 확인한다.
     if host.contains_char('%') {
         return Err(PyError::value(HOST_MESSAGE));
     }
+    // https_open: 지문이 없는 https는 상대를 확인할 방법이 없으므로 연결하지 않는다. http에서는 지문 칸을 보지 않는다.
+    let pin = match secure {
+        true => Some(pin_bytes(pin).ok_or_else(|| PyError::value(PIN_MESSAGE))?),
+        false => None,
+    };
 
     // AbstractHTTPHandler.do_open
-    let (connect_host, port, port_is_plain) = host_and_port(&host)?;
+    let (connect_host, port, port_is_plain) = host_and_port(&host, if secure { 443 } else { 80 })?;
     if let Some(error) = invalid_url(&connect_host) {
         return Err(error);
     }
@@ -290,7 +345,7 @@ pub fn plan(endpoint: &PyStr, token_header: &PyStr, token: &PyStr, body: &[u8]) 
     if encode_chunked {
         sends.push(b"0\r\n\r\n".to_vec());
     }
-    Ok(Plan { host: connect_host, port, port_is_plain, sends })
+    Ok(Plan { host: connect_host, port, port_is_plain, pin, sends })
 }
 
 /// `_ResponseTooLarge`: 응답이 상한을 넘었다. `OSError` 계열이라 Tool 결과의 오류로 나간다.
@@ -626,6 +681,10 @@ pub fn exchange(plan: &Plan, transport: &mut dyn Transport, limit: u64) -> Resul
     // 연결과 전송의 실패는 `URLError`로 감싸인다.
     let wrapped = |error: SocketError| PyError::url(&error.message, error.refused);
     transport.connect(address).map_err(wrapped)?;
+    if let Some(pin) = &plan.pin {
+        // _PinnedConnection.connect: TLS가 맺어지고 지문이 맞기 전에는 아무것도 보내지 않는다.
+        transport.secure(pin).map_err(wrapped)?;
+    }
     for data in &plan.sends {
         transport.send(data).map_err(wrapped)?;
     }
@@ -685,11 +744,12 @@ pub fn call(
     endpoint: &PyStr,
     token_header: &PyStr,
     token: &PyStr,
+    pin: Option<&Val>,
     body: &[u8],
     transport: &mut dyn Transport,
     limit: u64,
 ) -> Result<Val, PyError> {
-    let plan = plan(endpoint, token_header, token, body)?;
+    let plan = plan(endpoint, token_header, token, pin, body)?;
     let reply = exchange(&plan, transport, limit)?;
     let text = pystr::decode_utf8(&reply).map_err(PyError::value)?;
     pyjson::loads(&text)
@@ -703,6 +763,8 @@ pub mod testing {
     #[derive(Default)]
     pub struct FakeTransport {
         pub connected: Option<SocketAddr>,
+        /// `secure`가 받은 지문. TLS는 맺지 않는다.
+        pub secured: Option<[u8; 32]>,
         pub sent: Vec<Vec<u8>>,
         pub reply: Vec<u8>,
         pub position: usize,
@@ -711,6 +773,11 @@ pub mod testing {
     impl Transport for FakeTransport {
         fn connect(&mut self, address: SocketAddr) -> Result<(), SocketError> {
             self.connected = Some(address);
+            Ok(())
+        }
+
+        fn secure(&mut self, pin: &[u8; 32]) -> Result<(), SocketError> {
+            self.secured = Some(*pin);
             Ok(())
         }
 
@@ -735,11 +802,16 @@ mod tests {
     use super::*;
 
     fn run(endpoint: &str, header_name: &str, reply: &[u8]) -> (FakeTransport, Result<Val, PyError>) {
+        run_pinned(endpoint, header_name, None, reply)
+    }
+
+    fn run_pinned(endpoint: &str, header_name: &str, pin: Option<&Val>, reply: &[u8]) -> (FakeTransport, Result<Val, PyError>) {
         let mut transport = FakeTransport { reply: reply.to_vec(), ..Default::default() };
         let result = call(
             &PyStr::from(endpoint),
             &PyStr::from(header_name),
             &PyStr::from("secret"),
+            pin,
             b"{\"protocol\":1}",
             &mut transport,
             MAX_RESPONSE_BYTES,
@@ -770,9 +842,11 @@ mod tests {
             assert!(transport.connected.is_none(), "{endpoint} connected");
             result.unwrap_err().message.to_string_lossy()
         };
-        for endpoint in ["https://127.0.0.1/rpc", "file://127.0.0.1/C:/secret.json", "data://127.0.0.1/x", "gopher://127.0.0.1/rpc"] {
+        for endpoint in ["ftp://127.0.0.1/rpc", "file://127.0.0.1/C:/secret.json", "data://127.0.0.1/x", "gopher://127.0.0.1/rpc"] {
             assert_eq!(message(endpoint), SCHEME_MESSAGE, "{endpoint}");
         }
+        // 지문이 없는 https는 연결하지 않는다.
+        assert_eq!(message("https://127.0.0.1/rpc"), PIN_MESSAGE);
         assert_eq!(message("http://user@127.0.0.1/rpc"), HOST_MESSAGE);
         assert_eq!(message("http://[::1%eth0]/rpc"), HOST_MESSAGE);
         assert_eq!(message("http://127.0.0.1:%38%30/rpc"), HOST_MESSAGE);
@@ -781,10 +855,50 @@ mod tests {
         assert_eq!(message("http://127.0.0.1:abc/rpc"), "nonnumeric port: 'abc'");
     }
 
+    #[test]
+    fn pins_https_endpoints_before_sending() {
+        let reply = b"HTTP/1.1 200 OK\r\n\r\n[1]";
+        let outcome = |result: Result<Val, PyError>| result.map(|_| ()).map_err(|error| error.message.to_string_lossy());
+
+        // 대소문자를 가리지 않는 16진수 64자리. 포트를 적지 않으면 443이다.
+        let (transport, result) = run_pinned("https://127.0.0.1/rpc", "X-Token", Some(&Val::str(&"aB".repeat(32))), reply);
+        assert_eq!(outcome(result), Ok(()));
+        assert_eq!(transport.connected.unwrap().to_string(), "127.0.0.1:443");
+        assert_eq!(transport.secured, Some([0xAB; 32]));
+        assert_eq!(transport.sent.len(), 2);
+
+        // http에서는 지문 칸을 보지 않고 TLS도 맺지 않는다.
+        let (transport, result) = run_pinned("http://127.0.0.1/rpc", "X-Token", Some(&Val::int(7)), reply);
+        assert_eq!(outcome(result), Ok(()));
+        assert_eq!(transport.connected.unwrap().to_string(), "127.0.0.1:80");
+        assert_eq!(transport.secured, None);
+
+        // 모양이 다른 지문은 연결하기 전에 거절한다.
+        let odd = [
+            Val::Null,
+            Val::int(7),
+            Val::str(""),
+            Val::str(&"ab".repeat(31)),
+            Val::str(&"ab".repeat(33)),
+            Val::str(&format!("{}g", "a".repeat(63))),
+            Val::str(&format!("{}\n", "a".repeat(64))),
+            Val::str(&format!("{}\u{0661}", "a".repeat(63))),
+        ];
+        for pin in &odd {
+            let (transport, result) = run_pinned("https://127.0.0.1:8123/rpc", "X-Token", Some(pin), reply);
+            assert_eq!(outcome(result), Err(PIN_MESSAGE.to_string()), "{pin:?}");
+            assert!(transport.connected.is_none(), "{pin:?} connected");
+        }
+
+        // 주소 검사는 http와 같고, 지문 칸 검사보다 `%` 검사가 먼저다.
+        let (_, result) = run_pinned("https://[::1%25eth0]/rpc", "X-Token", None, reply);
+        assert_eq!(outcome(result), Err(HOST_MESSAGE.to_string()));
+    }
+
     /// 한 건을 돌려 (결과, 가짜 연결에서 가져간 바이트 수)를 낸다.
     fn bounded(reply: &[u8], limit: u64) -> (String, usize) {
         let mut transport = FakeTransport { reply: reply.to_vec(), ..Default::default() };
-        let plan = plan(&PyStr::from("http://127.0.0.1:1/rpc"), &PyStr::from("X-Token"), &PyStr::from("secret"), b"{}").unwrap();
+        let plan = plan(&PyStr::from("http://127.0.0.1:1/rpc"), &PyStr::from("X-Token"), &PyStr::from("secret"), None, b"{}").unwrap();
         let outcome = match exchange(&plan, &mut transport, limit) {
             Ok(body) => format!("{} bytes", body.len()),
             Err(error) => format!("{:?}: {}", error.class, error.message.to_string_lossy()),

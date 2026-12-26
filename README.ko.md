@@ -314,7 +314,8 @@ Host 갱신(`git pull`, 실행 파일 교체) 뒤에도 이미 떠 있는 Host �
 
 제약:
 
-- 숫자형 Loopback Endpoint (`http://127.0.0.1:<포트>/`): http 전용, 포트는 숫자만으로 적은 0~65535
+- 숫자형 Loopback Endpoint (`http://127.0.0.1:<포트>/` 또는 `https://127.0.0.1:<포트>/`): 포트는 숫자만으로 적은 0~65535
+- `https` Endpoint는 Descriptor에 `tlsCertificateSha256`(Adapter TLS 인증서 DER의 SHA-256, 16진수 64자리)을 함께 게시. Host는 TLS 1.2(ECDHE + AES-GCM)로 연결하고 인증서를 이 지문으로만 확인. 지문이 없거나 다르면 요청을 보내지 않음. 실행 파일은 Windows 10 1809 이상. `examples/unity`의 샘플 Adapter는 http로 게시
 - 실행별 Token
 - Token의 Log·MCP 응답 노출 금지
 - Token 확인은 명령 처리보다 먼저, HTTP 401은 Token 불일치에만 사용. Host는 401을 실행 전 거절로 보고 다른 Session으로 1회 재전송 가능
