@@ -1,6 +1,6 @@
 [package]
 name = "game-runtime-mcp-host"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "MCP stdio proxy for token-authenticated localhost game runtime adapters, built as a single executable."
 publish = false

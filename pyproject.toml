@@ -1,6 +1,6 @@
 [project]
 name = "game-runtime-mcp-host"
-version = "0.4.0"
+version = "0.5.0"
 description = "Dependency-free MCP runtime host with CLI-backed external-agent session adapters"
 readme = "README.md"
 requires-python = ">=3.10"
