@@ -273,6 +273,21 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
 
 이미 JSON으로 만든 결과는 `RuntimeCommandResult.OkJson(json)`으로 그대로 전달. `runtime.status`는 게임이 같은 이름으로 등록하면 게임의 답으로 대체되고, 나머지 진단 명령 넷은 등록 불가.
 
+게임이 코드에서 정하는 설정(StartBridge 전):
+
+| 속성 | 기본값 | 용도 |
+|---|---|---|
+| `SessionFileName`, `SessionProductName`, `PreferredPort`, `PortSearchCount` | 샘플 값 | 세션 파일 이름·제품 이름·포트 |
+| `TokenHeaderName` | `X-Game-Runtime-Token` | 토큰을 싣는 헤더 이름. 세션 파일의 `tokenHeader`에 기록 |
+| `MaxRequestBytes`, `RequestTimeoutSeconds`, `MaxRequestsPerFrame` | 65536, 10, 8 | 요청 제한 |
+| `MaxConcurrentRequests` | 1 | 동시에 받아 둘 요청 수. 1이면 한 번에 하나씩. 2 이상이면 요청마다 작업 스레드가 받고, 자리가 찰 때는 새 요청을 받지 않고 기다림 |
+| `ProcessRequestsInUpdate` | true | 끄면 Bridge의 Update가 요청을 실행하지 않음. 게임이 자기 Update의 원하는 자리에서 `ProcessPendingRequests()` 호출 |
+| `RequestObserver` | null | 요청이 지나가는 시점(받음·대기 줄·실행 시작·실행 끝·응답)을 받아 보는 `IRequestObserver`. 호출 시간 계측용 |
+
+명령 실행은 설정과 관계없이 Unity 메인 스레드에서 한 건씩 진행.
+
+게임이 코드에서 만든 Bridge는 `Destroy` 대신 `Shutdown()`으로 정리. 듣기를 멈추고 등록을 비운 뒤 `Instance`를 바로 내려놓으므로, 같은 프레임에 새 Bridge를 만들어도 정리 중인 것을 집지 않음.
+
 ### Handler 분리 기준
 
 | 상황 | 구성 |

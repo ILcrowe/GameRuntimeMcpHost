@@ -105,6 +105,21 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
 
 Return already-serialized JSON with `RuntimeCommandResult.OkJson(json)`. A game may register `runtime.status` to replace the built-in answer; the other four diagnostics commands cannot be registered.
 
+Settings a game sets from code (before `StartBridge`):
+
+| Property | Default | Purpose |
+|---|---|---|
+| `SessionFileName`, `SessionProductName`, `PreferredPort`, `PortSearchCount` | sample values | Session file name, product name, port |
+| `TokenHeaderName` | `X-Game-Runtime-Token` | Header that carries the token. Written to `tokenHeader` in the session file |
+| `MaxRequestBytes`, `RequestTimeoutSeconds`, `MaxRequestsPerFrame` | 65536, 10, 8 | Request limits |
+| `MaxConcurrentRequests` | 1 | Requests held at once. 1 handles one at a time. With 2 or more, each request gets a worker thread, and the listener stops accepting while all slots are in use |
+| `ProcessRequestsInUpdate` | true | When off, the bridge's Update does not run requests. The game calls `ProcessPendingRequests()` where it wants in its own Update |
+| `RequestObserver` | null | An `IRequestObserver` that sees each request stage (accepted, queued, dispatch start, dispatch end, response). For call timing |
+
+Commands always run one at a time on the Unity main thread.
+
+When the game creates the bridge from code, clean it up with `Shutdown()` instead of `Destroy`. It stops listening, clears registrations, and releases `Instance` immediately, so a bridge created in the same frame does not pick up the one being torn down.
+
 Keep related commands in one handler while they share dependencies and lifetime. Split only at a real service, authority, or lifecycle boundary.
 
 ## Recommended low-reasoning order

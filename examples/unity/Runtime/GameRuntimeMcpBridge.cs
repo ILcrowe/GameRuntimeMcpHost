@@ -129,6 +129,38 @@ namespace lLCroweTool.GameRuntimeMcpHost
         }
 
         /// <summary>
+        /// 요청 한 건이 지나가는 시점을 받아 보는 관측자입니다.
+        /// 호출 시간 재기 같은 게임 쪽 계측에 씁니다. 관측자가 던진 예외는 요청 처리에 영향을 주지 않습니다.
+        /// </summary>
+        public interface IRequestObserver
+        {
+            /// <summary>
+            /// 요청을 받은 직후 듣는 스레드에서 불립니다. 0이 아닌 값을 돌려주면 이후 시점에 그 값이 전달됩니다.
+            /// </summary>
+            long OnAccepted(HttpListenerRequest request);
+
+            /// <summary>
+            /// 본문을 읽어 메인 스레드 대기 줄에 넣기 직전 작업 스레드에서 불립니다.
+            /// </summary>
+            void OnEnqueued(long ticket, string requestJson);
+
+            /// <summary>
+            /// 메인 스레드가 요청을 꺼내 실행하기 직전에 불립니다.
+            /// </summary>
+            void OnDispatchStarted(long ticket);
+
+            /// <summary>
+            /// 메인 스레드 실행이 끝난 직후에 불립니다.
+            /// </summary>
+            void OnDispatchCompleted(long ticket);
+
+            /// <summary>
+            /// HTTP 응답을 쓴 직후 작업 스레드에서 불립니다.
+            /// </summary>
+            void OnResponseWritten(long ticket);
+        }
+
+        /// <summary>
         /// 연결된 Player의 현재 상태입니다.
         /// </summary>
         [Serializable]
@@ -268,9 +300,39 @@ namespace lLCroweTool.GameRuntimeMcpHost
             public string StackTrace;
         }
 
+        // StartBridge 한 번이 만든 Listener와 그 요청들. 늦게 도는 작업 스레드가 다음 세션을 건드리지 못하게 묶는다.
+        private sealed class ListenerRun
+        {
+            public HttpListener Listener;
+            public string Token;
+            public string TokenHeaderName;
+            public int Capacity;
+            public SemaphoreSlim Admission;
+            public CancellationTokenSource StopSource;
+            public ManualResetEventSlim WorkersIdle;
+            public readonly object Gate = new object();
+            public readonly HashSet<HttpWork> WorkSet = new HashSet<HttpWork>();
+            public volatile bool Stopping;
+        }
+
+        // 동시에 받는 요청 한 건. 아래 bool 칸은 Run.Gate 안에서만 바꾼다.
+        private sealed class HttpWork
+        {
+            public ListenerRun Run;
+            public HttpListenerContext Context;
+            public long Ticket;
+            public bool Started;
+            public bool HttpFinished;
+            public bool DispatchFinished = true;
+            public bool SlotReturned;
+        }
+
         private sealed class PendingRequest
         {
             public string RequestJson;
+            public ListenerRun Run;
+            public HttpWork Work;
+            public long Ticket;
 
             public readonly TaskCompletionSource<HttpReply> Completion =
                 new TaskCompletionSource<HttpReply>(
@@ -337,11 +399,14 @@ namespace lLCroweTool.GameRuntimeMcpHost
         [SerializeField, Min(1)] private int preferredPort = DefaultPort;
         [SerializeField, Min(1)] private int portSearchCount = 10;
         [SerializeField] private string rpcPath = DefaultRpcPath;
+        [SerializeField] private string tokenHeaderName = TokenHeader;
 
         [Header("요청 제한")]
         [SerializeField, Min(1024)] private int maxRequestBytes = 65536;
         [SerializeField, Min(1)] private int requestTimeoutSeconds = 10;
         [SerializeField, Min(1)] private int maxRequestsPerFrame = 8;
+        [SerializeField, Min(1)] private int maxConcurrentRequests = 1;
+        [SerializeField] private bool processRequestsInUpdate = true;
 
         [Header("범용 진단")]
         [SerializeField] private bool enableDiagnostics = true;
@@ -365,9 +430,10 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         private HttpListener listener;
         private Thread listenerThread;
+        private ListenerRun activeRun;
+        private volatile IRequestObserver requestObserver;
         private string sessionToken = string.Empty;
         private string sessionPath = string.Empty;
-        private volatile bool stopping;
         private bool started;
         internal event Action SessionStopped;
 
@@ -420,6 +486,78 @@ namespace lLCroweTool.GameRuntimeMcpHost
         {
             get => preferredPort;
             set => preferredPort = value;
+        }
+
+        /// <summary>
+        /// 우선 포트가 사용 중일 때 이어서 시도할 포트 개수입니다. StartBridge 전에 정합니다.
+        /// </summary>
+        public int PortSearchCount
+        {
+            get => portSearchCount;
+            set => portSearchCount = value;
+        }
+
+        /// <summary>
+        /// 세션 토큰을 싣는 HTTP 헤더 이름입니다. 세션 파일의 tokenHeader에 기록됩니다. StartBridge 전에 정합니다.
+        /// </summary>
+        public string TokenHeaderName
+        {
+            get => tokenHeaderName;
+            set => tokenHeaderName = value;
+        }
+
+        /// <summary>
+        /// 요청 본문 크기 상한(바이트)입니다.
+        /// </summary>
+        public int MaxRequestBytes
+        {
+            get => maxRequestBytes;
+            set => maxRequestBytes = value;
+        }
+
+        /// <summary>
+        /// 메인 스레드 처리를 기다리는 시간(초)입니다.
+        /// </summary>
+        public int RequestTimeoutSeconds
+        {
+            get => requestTimeoutSeconds;
+            set => requestTimeoutSeconds = value;
+        }
+
+        /// <summary>
+        /// 한 번의 처리에서 실행할 요청 수 상한입니다.
+        /// </summary>
+        public int MaxRequestsPerFrame
+        {
+            get => maxRequestsPerFrame;
+            set => maxRequestsPerFrame = value;
+        }
+
+        /// <summary>
+        /// 동시에 받아 둘 수 있는 요청 수입니다. 1이면 한 번에 하나씩 받습니다. StartBridge 전에 정합니다.
+        /// </summary>
+        public int MaxConcurrentRequests
+        {
+            get => maxConcurrentRequests;
+            set => maxConcurrentRequests = value;
+        }
+
+        /// <summary>
+        /// 브리지의 Update가 요청을 처리할지 여부입니다. 끄면 게임이 원하는 시점에 ProcessPendingRequests를 부릅니다.
+        /// </summary>
+        public bool ProcessRequestsInUpdate
+        {
+            get => processRequestsInUpdate;
+            set => processRequestsInUpdate = value;
+        }
+
+        /// <summary>
+        /// 요청이 지나가는 시점을 받아 볼 관측자입니다. 없으면 null입니다.
+        /// </summary>
+        public IRequestObserver RequestObserver
+        {
+            get => requestObserver;
+            set => requestObserver = value;
         }
 
         /// <summary>
@@ -492,6 +630,24 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 Debug.LogWarning($"[GameRuntimeMcpBridge] {warning}", this);
             }
 
+            if (processRequestsInUpdate)
+            {
+                ProcessPendingRequests();
+            }
+        }
+
+        /// <summary>
+        /// 대기 중인 요청을 메인 스레드에서 실행하고 실행한 건수를 돌려줍니다.
+        /// ProcessRequestsInUpdate를 끈 게임이 자기 Update의 원하는 자리에서 부릅니다.
+        /// </summary>
+        public int ProcessPendingRequests()
+        {
+            if (Thread.CurrentThread.ManagedThreadId != mainThreadId)
+            {
+                return 0;
+            }
+
+            int processedCount = 0;
             int requestBudget = Mathf.Max(1, maxRequestsPerFrame);
             while (requestBudget-- > 0 &&
                    requestQueue.TryDequeue(out PendingRequest pending))
@@ -500,6 +656,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 {
                     continue;
                 }
+
+                ObserveDispatch(pending.Ticket, false);
 
                 HttpReply reply;
                 try
@@ -514,8 +672,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         exception.Message);
                 }
 
+                ObserveDispatch(pending.Ticket, true);
                 pending.Complete(reply);
+                FinishDispatch(pending);
+                processedCount++;
             }
+
+            return processedCount;
         }
 
         private void OnDisable()
@@ -696,7 +859,6 @@ namespace lLCroweTool.GameRuntimeMcpHost
             previousRunInBackground = Application.runInBackground;
             Application.runInBackground = true;
             sessionToken = Guid.NewGuid().ToString("N");
-            stopping = false;
             started = true;
 
             ResetLogBuffer();
@@ -724,7 +886,20 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return false;
             }
 
-            listenerThread = new Thread(ListenLoop)
+            int capacity = Mathf.Max(1, maxConcurrentRequests);
+            var run = new ListenerRun
+            {
+                Listener = listener,
+                Token = sessionToken,
+                TokenHeaderName = GetTokenHeaderName(),
+                Capacity = capacity,
+                Admission = new SemaphoreSlim(capacity, capacity),
+                StopSource = new CancellationTokenSource(),
+                WorkersIdle = new ManualResetEventSlim(true)
+            };
+            activeRun = run;
+
+            listenerThread = new Thread(() => ListenLoop(run))
             {
                 IsBackground = true,
                 Name = "GameRuntimeMcpListener"
@@ -747,8 +922,48 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return;
             }
 
-            stopping = true;
             UnsubscribeLogs();
+
+            ListenerRun run = activeRun;
+            activeRun = null;
+            HttpWork[] workArray = new HttpWork[0];
+
+            if (run != null)
+            {
+                // 같은 Gate가 대기 줄 넣기를 막으므로, 이 뒤로는 늦은 요청이 줄에 들어오지 못한다.
+                lock (run.Gate)
+                {
+                    run.Stopping = true;
+                    AbandonQueuedRequests();
+
+                    workArray = new HttpWork[run.WorkSet.Count];
+                    run.WorkSet.CopyTo(workArray);
+
+                    for (int index = 0; index < workArray.Length; index++)
+                    {
+                        // 아직 시작하지 않은 작업은 자리를 지금 돌려주고, 나중에 돌면 아무것도 하지 않고 끝난다.
+                        if (workArray[index].Started)
+                        {
+                            continue;
+                        }
+
+                        workArray[index].HttpFinished = true;
+                        ReturnSlot(workArray[index]);
+                    }
+                }
+
+                try
+                {
+                    run.StopSource.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+            else
+            {
+                AbandonQueuedRequests();
+            }
 
             try
             {
@@ -761,24 +976,16 @@ namespace lLCroweTool.GameRuntimeMcpHost
             {
             }
 
-            while (requestQueue.TryDequeue(out PendingRequest pending))
+            for (int index = 0; index < workArray.Length; index++)
             {
-                if (!pending.TryAbandon())
-                {
-                    continue;
-                }
-
-                pending.Complete(
-                    ErrorReply(
-                        503,
-                        "runtime_stopping",
-                        "Unity 런타임이 종료 중입니다."));
+                CloseHttpContext(workArray[index].Context, true);
             }
 
-            if (listenerThread != null &&
-                listenerThread.IsAlive)
+            Thread stoppedThread = listenerThread;
+            if (stoppedThread != null &&
+                stoppedThread.IsAlive)
             {
-                listenerThread.Join(500);
+                stoppedThread.Join(500);
             }
 
             listenerThread = null;
@@ -792,13 +999,67 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             listener = null;
+
+            if (run != null)
+            {
+                // 작업 스레드가 모두 끝난 것을 확인했을 때만 정리한다. 남아 있으면 그 스레드가 쓰도록 둔다.
+                bool workersStopped = run.WorkersIdle.Wait(500);
+                if (workersStopped &&
+                    (stoppedThread == null || !stoppedThread.IsAlive))
+                {
+                    run.Admission.Dispose();
+                    run.StopSource.Dispose();
+                    run.WorkersIdle.Dispose();
+                }
+            }
+
             DeleteOwnSessionDescriptor();
             Application.runInBackground = previousRunInBackground;
             sessionToken = string.Empty;
             activePort = 0;
-            stopping = false;
             started = false;
             SessionStopped?.Invoke();
+        }
+
+        /// <summary>
+        /// 브리지를 멈추고 이 컴포넌트가 붙은 GameObject를 없앱니다.
+        /// 호출 직후부터 Instance가 이 브리지를 가리키지 않으므로, 같은 프레임에 새 브리지를 만들어도 섞이지 않습니다.
+        /// 브리지 오브젝트를 코드로 만든 게임이 자신이 사라질 때 부릅니다.
+        /// </summary>
+        public void Shutdown()
+        {
+            StopBridge();
+            commandMap.Clear();
+
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+
+            Destroy(gameObject);
+        }
+
+        private void AbandonQueuedRequests()
+        {
+            while (requestQueue.TryDequeue(out PendingRequest pending))
+            {
+                if (!pending.TryAbandon())
+                {
+                    continue;
+                }
+
+                pending.Complete(
+                    ErrorReply(
+                        503,
+                        "runtime_stopping",
+                        "Unity 런타임이 종료 중입니다."));
+
+                if (pending.Work != null)
+                {
+                    pending.Work.DispatchFinished = true;
+                    ReturnSlot(pending.Work);
+                }
+            }
         }
 
         private bool TryStartListener(
@@ -859,6 +1120,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             {
                 endpoint = endpoint,
                 token = sessionToken,
+                tokenHeader = GetTokenHeaderName(),
                 rpcPath = NormalizePath(rpcPath),
                 product = GetSessionProductName(),
                 processId = System.Diagnostics.Process
@@ -935,19 +1197,30 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
         }
 
-        private void ListenLoop()
+        private void ListenLoop(ListenerRun run)
         {
-            while (!stopping &&
-                   listener != null &&
-                   listener.IsListening)
+            if (run.Capacity > 1)
+            {
+                ListenConcurrently(run);
+                return;
+            }
+
+            // 한 번에 하나씩: 듣는 스레드가 받은 요청을 끝까지 처리한 뒤 다음 요청을 받는다.
+            while (!run.Stopping &&
+                   run.Listener.IsListening)
             {
                 try
                 {
-                    HandleHttp(listener.GetContext());
+                    HttpListenerContext context = run.Listener.GetContext();
+                    HandleHttp(
+                        run,
+                        context,
+                        null,
+                        ObserveAccepted(context.Request));
                 }
                 catch (HttpListenerException)
                 {
-                    if (!stopping)
+                    if (!run.Stopping)
                     {
                         warningQueue.Enqueue(
                             "로컬 Listener가 예기치 않게 중단되었습니다.");
@@ -959,7 +1232,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 }
                 catch (Exception exception)
                 {
-                    if (!stopping)
+                    if (!run.Stopping)
                     {
                         warningQueue.Enqueue(
                             $"Listener 오류: {exception.Message}");
@@ -968,7 +1241,317 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
         }
 
-        private void HandleHttp(HttpListenerContext context)
+        private void ListenConcurrently(ListenerRun run)
+        {
+            while (!run.Stopping &&
+                   run.Listener.IsListening)
+            {
+                bool slotHeld = false;
+                bool registered = false;
+                bool scheduled = false;
+                HttpListenerContext context = null;
+                HttpWork work = null;
+
+                try
+                {
+                    // 자리가 날 때까지 받지 않는다. 가득 찼다고 HTTP 오류를 지어내지 않는다.
+                    run.Admission.Wait(run.StopSource.Token);
+                    slotHeld = true;
+
+                    if (run.Stopping)
+                    {
+                        return;
+                    }
+
+                    context = run.Listener.GetContext();
+                    work = new HttpWork
+                    {
+                        Run = run,
+                        Context = context,
+                        Ticket = ObserveAccepted(context.Request)
+                    };
+
+                    lock (run.Gate)
+                    {
+                        if (run.Stopping)
+                        {
+                            return;
+                        }
+
+                        run.WorkSet.Add(work);
+                        run.WorkersIdle.Reset();
+                        registered = true;
+
+                        // 이제 자리는 작업의 것이다. HTTP와 메인 스레드 실행이 모두 끝나야 돌아온다.
+                        slotHeld = false;
+                    }
+
+                    scheduled = ThreadPool.QueueUserWorkItem(
+                        ProcessHttpWork,
+                        work);
+
+                    if (!scheduled)
+                    {
+                        throw new InvalidOperationException(
+                            "요청 작업을 예약하지 못했습니다.");
+                    }
+                }
+                catch (OperationCanceledException) when (run.Stopping)
+                {
+                    return;
+                }
+                catch (HttpListenerException) when (run.Stopping)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException) when (run.Stopping)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    if (!run.Stopping)
+                    {
+                        warningQueue.Enqueue(
+                            $"Listener 오류: {exception.Message}");
+                    }
+                }
+                finally
+                {
+                    if (!scheduled)
+                    {
+                        CloseHttpContext(context, true);
+
+                        if (registered)
+                        {
+                            FinishHttp(work);
+                        }
+                    }
+
+                    if (slotHeld)
+                    {
+                        run.Admission.Release();
+                    }
+                }
+            }
+        }
+
+        private void ProcessHttpWork(object state)
+        {
+            var work = (HttpWork)state;
+            ListenerRun run = work.Run;
+
+            try
+            {
+                lock (run.Gate)
+                {
+                    if (run.Stopping || work.SlotReturned)
+                    {
+                        return;
+                    }
+
+                    work.Started = true;
+                }
+
+                HandleHttp(run, work.Context, work, work.Ticket);
+            }
+            catch (OperationCanceledException) when (run.Stopping)
+            {
+            }
+            catch (Exception exception)
+            {
+                if (!run.Stopping)
+                {
+                    warningQueue.Enqueue(
+                        $"Listener 오류: {exception.Message}");
+                }
+            }
+            finally
+            {
+                CloseHttpContext(work.Context, run.Stopping);
+                FinishHttp(work);
+            }
+        }
+
+        private void FinishHttp(HttpWork work)
+        {
+            lock (work.Run.Gate)
+            {
+                work.HttpFinished = true;
+                ReturnSlot(work);
+            }
+        }
+
+        private void FinishDispatch(PendingRequest pending)
+        {
+            HttpWork work = pending.Work;
+            if (work == null)
+            {
+                return;
+            }
+
+            lock (work.Run.Gate)
+            {
+                work.DispatchFinished = true;
+                ReturnSlot(work);
+            }
+        }
+
+        // Run.Gate 안에서 부른다. 응답이 시간 초과로 먼저 끝나도 메인 스레드가 실행 중인 요청의 자리는 돌려주지 않는다.
+        private static void ReturnSlot(HttpWork work)
+        {
+            if (work.SlotReturned ||
+                !work.HttpFinished ||
+                !work.DispatchFinished)
+            {
+                return;
+            }
+
+            work.SlotReturned = true;
+            ListenerRun run = work.Run;
+            run.WorkSet.Remove(work);
+
+            try
+            {
+                run.Admission.Release();
+
+                if (run.WorkSet.Count == 0)
+                {
+                    run.WorkersIdle.Set();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private static void CloseHttpContext(
+            HttpListenerContext context,
+            bool abort)
+        {
+            if (context == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (abort)
+                {
+                    context.Response.Abort();
+                }
+                else
+                {
+                    context.Response.Close();
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                context.Request.InputStream.Close();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private long ObserveAccepted(HttpListenerRequest request)
+        {
+            IRequestObserver observer = requestObserver;
+            if (observer == null)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return observer.OnAccepted(request);
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        private void ObserveEnqueued(long ticket, string requestJson)
+        {
+            IRequestObserver observer = requestObserver;
+            if (observer == null || ticket == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                observer.OnEnqueued(ticket, requestJson);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private void ObserveDispatch(long ticket, bool completed)
+        {
+            IRequestObserver observer = requestObserver;
+            if (observer == null || ticket == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if (completed)
+                {
+                    observer.OnDispatchCompleted(ticket);
+                }
+                else
+                {
+                    observer.OnDispatchStarted(ticket);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private void Reply(
+            ListenerRun run,
+            HttpWork work,
+            HttpListenerContext context,
+            long ticket,
+            HttpReply reply)
+        {
+            // 동시 처리에서는 정지가 시작되면 연결을 끊는 쪽이 맡는다.
+            if (work != null && run.Stopping)
+            {
+                return;
+            }
+
+            WriteHttp(context.Response, reply);
+
+            IRequestObserver observer = requestObserver;
+            if (observer == null || ticket == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                observer.OnResponseWritten(ticket);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private void HandleHttp(
+            ListenerRun run,
+            HttpListenerContext context,
+            HttpWork work,
+            long ticket)
         {
             HttpListenerRequest request = context.Request;
             string path = NormalizePath(rpcPath);
@@ -976,8 +1559,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
             if (request.RemoteEndPoint != null &&
                 !IPAddress.IsLoopback(request.RemoteEndPoint.Address))
             {
-                WriteHttp(
-                    context.Response,
+                Reply(
+                    run,
+                    work,
+                    context,
+                    ticket,
                     ErrorReply(
                         403,
                         "loopback_only",
@@ -995,8 +1581,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     path,
                     StringComparison.Ordinal))
             {
-                WriteHttp(
-                    context.Response,
+                Reply(
+                    run,
+                    work,
+                    context,
+                    ticket,
                     ErrorReply(
                         404,
                         "not_found",
@@ -1004,13 +1593,17 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return;
             }
 
-            if (!string.Equals(
-                    request.Headers[TokenHeader],
-                    sessionToken,
+            if (string.IsNullOrEmpty(run.Token) ||
+                !string.Equals(
+                    request.Headers[run.TokenHeaderName],
+                    run.Token,
                     StringComparison.Ordinal))
             {
-                WriteHttp(
-                    context.Response,
+                Reply(
+                    run,
+                    work,
+                    context,
+                    ticket,
                     ErrorReply(
                         401,
                         "unauthorized",
@@ -1021,8 +1614,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
             int bodyLimit = Math.Max(1024, maxRequestBytes);
             if (!TryReadBody(request, bodyLimit, out string requestJson))
             {
-                WriteHttp(
-                    context.Response,
+                Reply(
+                    run,
+                    work,
+                    context,
+                    ticket,
                     ErrorReply(
                         413,
                         "request_too_large",
@@ -1032,19 +1628,55 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             var pending = new PendingRequest
             {
-                RequestJson = requestJson
+                RequestJson = requestJson,
+                Run = run,
+                Work = work,
+                Ticket = ticket
             };
-            requestQueue.Enqueue(pending);
 
-            TimeSpan timeout = TimeSpan.FromSeconds(
-                Math.Max(1, requestTimeoutSeconds));
+            ObserveEnqueued(ticket, requestJson);
 
-            if (!pending.Completion.Task.Wait(timeout))
+            lock (run.Gate)
+            {
+                // 정지와 같은 Gate를 쓰므로 정지 뒤에는 줄에 넣지 못한다.
+                if (run.Stopping)
+                {
+                    return;
+                }
+
+                if (work != null)
+                {
+                    work.DispatchFinished = false;
+                }
+
+                requestQueue.Enqueue(pending);
+            }
+
+            int timeoutMilliseconds = (int)Math.Min(
+                int.MaxValue,
+                Math.Max(1, requestTimeoutSeconds) * 1000L);
+
+            bool completed = work == null
+                ? pending.Completion.Task.Wait(timeoutMilliseconds)
+                : pending.Completion.Task.Wait(
+                    timeoutMilliseconds,
+                    run.StopSource.Token);
+
+            if (!completed)
             {
                 bool notStarted = pending.TryAbandon();
 
-                WriteHttp(
-                    context.Response,
+                if (notStarted)
+                {
+                    // 실행되지 않을 요청이므로 자리를 붙잡지 않는다.
+                    FinishDispatch(pending);
+                }
+
+                Reply(
+                    run,
+                    work,
+                    context,
+                    ticket,
                     ErrorReply(
                         504,
                         notStarted
@@ -1056,8 +1688,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return;
             }
 
-            WriteHttp(
-                context.Response,
+            Reply(
+                run,
+                work,
+                context,
+                ticket,
                 pending.Completion.Task.Result);
         }
 
@@ -1531,6 +2166,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
             return string.IsNullOrWhiteSpace(sessionProductName)
                 ? Application.productName
                 : sessionProductName.Trim();
+        }
+
+        private string GetTokenHeaderName()
+        {
+            return string.IsNullOrWhiteSpace(tokenHeaderName)
+                ? TokenHeader
+                : tokenHeaderName.Trim();
         }
 
         private static bool IsSystemCommand(string command)
