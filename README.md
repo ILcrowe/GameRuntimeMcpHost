@@ -22,9 +22,9 @@ The host owns transport and published tool argument validation. The game adapter
 | Single executable | `rust/` → `game-runtime-mcp-host.exe` | Distribution that runs without Python. Windows x64 |
 
 - The Python host run on Python 3.12.0 is the reference. The executable is a port that takes the same command-line options and environment variables, returns the same MCP responses, and sends the same requests to the runtime.
-- If the two answer differently, the executable is wrong. The only exceptions are the "Known differences" listed in [`NATIVE_HOST.md`](NATIVE_HOST.md).
+- If the two answer differently, the executable is wrong. The only exceptions are the "Known differences" listed in [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md).
 - A change to host behavior is made in both implementations. `tests/parity` feeds the same input to both and compares the responses and the requests the runtime received.
-- Getting it, building it, a registration example, and how it is verified: [`NATIVE_HOST.md`](NATIVE_HOST.md)
+- Getting it, building it, a registration example, and how it is verified: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md)
 - Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory).
 - Not included in the executable: the external agent session adapters (`game_runtime_*_session.py`) and the game-side scripts that use them. Those still need Python.
 
@@ -75,7 +75,7 @@ anyOf mismatch
 
 Unsupported schema keywords fail host construction instead of being silently ignored.
 
-Details: [`TOOL_INPUT_VALIDATION.md`](TOOL_INPUT_VALIDATION.md)
+Details: [`docs/TOOL_INPUT_VALIDATION.md`](docs/TOOL_INPUT_VALIDATION.md)
 
 ## Multiple runtime selection
 
@@ -99,7 +99,7 @@ game-runtime-mcp-session-*.json
 
 Without selectors, the newest matching session is chosen when the host searches, then kept until its descriptor changes or a call fails. A matching session directly under `LocalLow/<company>/<product>` wins over sessions at other depths, even newer ones.
 
-Details: [`MULTI_RUNTIME_SELECTION.md`](MULTI_RUNTIME_SELECTION.md)
+Details: [`docs/MULTI_RUNTIME_SELECTION.md`](docs/MULTI_RUNTIME_SELECTION.md)
 
 ## Unified Unity sample
 
@@ -211,7 +211,7 @@ Details: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 }
 ```
 
-For the single executable, put the path of `game-runtime-mcp-host.exe` in `command` and drop `python`, `-X utf8`, the host script path, and `env`. The other arguments stay the same. Example: [`NATIVE_HOST.md`](NATIVE_HOST.md#use)
+For the single executable, put the path of `game-runtime-mcp-host.exe` in `command` and drop `python`, `-X utf8`, the host script path, and `env`. The other arguments stay the same. Example: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#use)
 
 Open a new client session after changing MCP registration or project-local skills.
 
@@ -242,8 +242,8 @@ A host process that is already running keeps the code it started with. After upd
 | `examples/tools.example.json` | Minimal generic contract |
 | `examples/runtime-diagnostics.tools.json` | Diagnostics-only contract |
 | `examples/unity/game-runtime.tools.json` | Unified Unity diagnostics and gameplay sample |
-| `examples/storyllmmaster.tools.json` | External game-master control surface |
-| `examples/llm-conversation-runtime.tools.json` | Multi-participant conversation runtime |
+
+A manifest used by a single game lives in that game's own project.
 
 ## Environment variables
 
@@ -284,7 +284,7 @@ python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover` skips the parity test (`tests/parity`) unless Python is 3.12.0 and the executable is built. Verifying the single executable: [`NATIVE_HOST.md`](NATIVE_HOST.md#verification)
+`unittest discover` skips the parity test (`tests/parity`) unless Python is 3.12.0 and the executable is built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
 
 ## Scope
 

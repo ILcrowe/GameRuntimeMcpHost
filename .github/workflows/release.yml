@@ -66,7 +66,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --draft --verify-tag --title $tag --notes "단일 실행 파일(Windows x64, 서명 없음). 사용법과 Python Host와의 차이는 NATIVE_HOST.ko.md / NATIVE_HOST.md, 바뀐 점은 CHANGELOG.md."
+            gh release create $tag --draft --verify-tag --title $tag --notes "단일 실행 파일(Windows x64, 서명 없음). 사용법과 Python Host와의 차이는 docs/NATIVE_HOST.ko.md / docs/NATIVE_HOST.md, 바뀐 점은 CHANGELOG.md."
             if ($LASTEXITCODE -ne 0) { throw "could not create the draft release" }
           }
           gh release upload $tag release/game-runtime-mcp-host.exe release/game-runtime-mcp-host.exe.sha256 --clobber

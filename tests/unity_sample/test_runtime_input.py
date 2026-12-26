@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import Mock
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 UNITY = ROOT / "examples" / "unity"
 sys.path.insert(0, str(ROOT / "src"))
 

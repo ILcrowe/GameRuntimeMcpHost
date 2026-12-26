@@ -46,7 +46,7 @@ cargo build --release
 
 ## Use
 
-The command-line options and environment variables are the same as the Python host's (see "Quick start" and "Environment variables" in the [README](README.md)). Put the path of the executable where `python -X utf8 …\game_runtime_mcp_host.py` was. `PYTHONIOENCODING` and `PYTHONUTF8` are not needed.
+The command-line options and environment variables are the same as the Python host's (see "Quick start" and "Environment variables" in the [README](../README.md)). Put the path of the executable where `python -X utf8 …\game_runtime_mcp_host.py` was. `PYTHONIOENCODING` and `PYTHONUTF8` are not needed.
 
 ```json
 {
@@ -101,9 +101,9 @@ The Python host run on another Python version (3.10, 3.13, and so on) can differ
 | The `User-Agent` the runtime receives | `Python-urllib/3.12` | `game-runtime-mcp-host/<version>` |
 | `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
 
-The connection boundary is the same in both: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
+The connection boundary is the same in both: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
 
-`https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process comparison yet. The single executable uses Windows SChannel and the Python host uses OpenSSL. Both are written to give the same fixed error sentences, but they have not been compared against a real TLS server. The Python host's `https` path is covered by `tests/test_host_tls.py`, which runs a local TLS server. For the single executable, unit tests cover the checks before connecting, the ClientHello it sends (TLS 1.2, ECDHE with AES-GCM only, no server name) and the result of a failed handshake. `https` in the single executable needs Windows 10 version 1809 or later.
+`https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process comparison yet. The single executable uses Windows SChannel and the Python host uses OpenSSL. Both are written to give the same fixed error sentences, but they have not been compared against a real TLS server. The Python host's `https` path is covered by `tests/host/test_host_tls.py`, which runs a local TLS server. For the single executable, unit tests cover the checks before connecting, the ClientHello it sends (TLS 1.2, ECDHE with AES-GCM only, no server name) and the result of a failed handshake. `https` in the single executable needs Windows 10 version 1809 or later.
 
 The depth-limit inputs are listed in machine-readable form in `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together. For `User-Agent` only the value is masked and the rest of the request is compared byte for byte. For `--help` only the exit code is compared, and stderr is not compared.
 

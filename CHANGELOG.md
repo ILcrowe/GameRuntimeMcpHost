@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file.
 ## 미출시
 
 - 단일 실행 파일의 소스(`rust/src`)를 역할별 폴더(`connect/`, `manifest/`, `mcp/`, `pycompat/`)로 나눔. 동작은 그대로
+- `examples/`에서 게임 하나에만 쓰는 Tool Manifest 두 개(`storyllmmaster.tools.json`, `llm-conversation-runtime.tools.json`)를 뺌. 각 게임 프로젝트로 옮김
+- 기능 문서 8개(`NATIVE_HOST`, `MULTI_RUNTIME_SELECTION`, `RUNTIME_DIAGNOSTICS`, `TOOL_INPUT_VALIDATION`)를 `docs/`로 옮김
+- Host 테스트를 `tests/host/`로, Unity 샘플 테스트를 `tests/unity_sample/`로 옮김
 
 ## 0.5.0 — 2026-12-26
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import test_host_transport as transport  # noqa: E402
 import tls_fixture  # noqa: E402

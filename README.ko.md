@@ -22,9 +22,9 @@ Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권
 | 단일 실행 파일 | `rust/` → `game-runtime-mcp-host.exe` | Python 없이 쓰는 배포본. Windows x64 |
 
 - 기준은 Python 3.12.0에서 돌린 Python Host. 실행 파일은 같은 명령행 옵션·환경 변수로 같은 MCP 응답을 내고 Runtime에 같은 요청을 보내는 옮김
-- 두 구현의 답이 다르면 실행 파일 쪽 결함. 예외는 [`NATIVE_HOST.ko.md`](NATIVE_HOST.ko.md)의 "알고 두는 차이" 목록뿐
+- 두 구현의 답이 다르면 실행 파일 쪽 결함. 예외는 [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)의 "알고 두는 차이" 목록뿐
 - Host 동작을 바꿀 때는 두 구현을 함께 수정. `tests/parity`가 같은 입력을 두 구현에 넣어 응답과 Runtime이 받은 요청을 대조
-- 받기·빌드·등록 예·검증 방법: [`NATIVE_HOST.ko.md`](NATIVE_HOST.ko.md)
+- 받기·빌드·등록 예·검증 방법: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)
 - 실행 파일에 들어가는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)
 - 실행 파일에 들어가지 않는 것: 외부 Agent Session Adapter(`game_runtime_*_session.py`)와 그것을 쓰는 게임 쪽 스크립트. 이쪽은 계속 Python 필요
 
@@ -89,7 +89,7 @@ anyOf 불일치
 
 지원하지 않는 Schema Keyword는 Host 시작 시 오류. 제약의 조용한 무시 금지.
 
-상세: [`TOOL_INPUT_VALIDATION.ko.md`](TOOL_INPUT_VALIDATION.ko.md)
+상세: [`docs/TOOL_INPUT_VALIDATION.ko.md`](docs/TOOL_INPUT_VALIDATION.ko.md)
 
 ## 다중 Runtime 선택
 
@@ -113,7 +113,7 @@ game-runtime-mcp-session-*.json
 
 선택자가 없으면 탐색할 때 Product가 일치하는 가장 최근 Session 선택. `LocalLow/<회사>/<제품>` 바로 아래에 일치하는 Session이 있으면 다른 깊이의 Session은 더 최근이어도 선택 안 함. 선택한 뒤에는 Descriptor가 바뀌거나 호출이 실패할 때까지 유지.
 
-상세: [`MULTI_RUNTIME_SELECTION.ko.md`](MULTI_RUNTIME_SELECTION.ko.md)
+상세: [`docs/MULTI_RUNTIME_SELECTION.ko.md`](docs/MULTI_RUNTIME_SELECTION.ko.md)
 
 ## Unity 통합 샘플
 
@@ -156,7 +156,7 @@ examples/unity/
 
 게임별 명령 대체 금지. Runtime 임의 C# 실행 미포함.
 
-진단 계약: [`RUNTIME_DIAGNOSTICS.ko.md`](RUNTIME_DIAGNOSTICS.ko.md)
+진단 계약: [`docs/RUNTIME_DIAGNOSTICS.ko.md`](docs/RUNTIME_DIAGNOSTICS.ko.md)
 
 ## 게임 플레이 Tool
 
@@ -286,7 +286,7 @@ codex mcp add game_runtime `
   --tools-file C:\path\to\GameRuntimeMcpHost\examples\unity\game-runtime.tools.json
 ```
 
-단일 실행 파일은 `command`에 `game-runtime-mcp-host.exe` 경로를 넣고 `python`·`-X utf8`·Host 스크립트 경로와 `env`를 뺀다. 나머지 인자는 같다. 예: [`NATIVE_HOST.ko.md`](NATIVE_HOST.ko.md#사용)
+단일 실행 파일은 `command`에 `game-runtime-mcp-host.exe` 경로를 넣고 `python`·`-X utf8`·Host 스크립트 경로와 `env`를 뺀다. 나머지 인자는 같다. 예: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#사용)
 
 등록·Skill 변경 뒤 새 Client Session.
 
@@ -329,8 +329,8 @@ Host 갱신(`git pull`, 실행 파일 교체) 뒤에도 이미 떠 있는 Host �
 | [`examples/tools.example.json`](examples/tools.example.json) | 최소 범용 계약 |
 | [`examples/runtime-diagnostics.tools.json`](examples/runtime-diagnostics.tools.json) | 진단 전용 계약 예시 |
 | [`examples/unity/game-runtime.tools.json`](examples/unity/game-runtime.tools.json) | Unity 통합 진단·게임 플레이 샘플 |
-| [`examples/storyllmmaster.tools.json`](examples/storyllmmaster.tools.json) | 외부 게임 마스터 제어면 |
-| [`examples/llm-conversation-runtime.tools.json`](examples/llm-conversation-runtime.tools.json) | 다중 참여자 대화 Runtime |
+
+게임 하나에만 쓰는 Manifest는 그 게임 프로젝트에 둔다.
 
 `clientName`은 관측 메타데이터. 권한 수단 아님.
 
@@ -373,7 +373,7 @@ python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover`는 Python 3.12.0이 아니거나 실행 파일을 빌드하지 않았으면 대조(`tests/parity`)를 건너뛴다. 단일 실행 파일 검증: [`NATIVE_HOST.ko.md`](NATIVE_HOST.ko.md#검증)
+`unittest discover`는 Python 3.12.0이 아니거나 실행 파일을 빌드하지 않았으면 대조(`tests/parity`)를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
 
 ## 문제 해결
 

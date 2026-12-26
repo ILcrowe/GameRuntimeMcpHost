@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).parents[2] / "src"))
 
 from game_runtime_mcp_host import (
     DiscoveringRuntimeClient,
@@ -1605,30 +1605,6 @@ class McpHostTests(unittest.TestCase):
 
         self.assertTrue(timed_out["result"]["isError"])
         self.assertFalse(recovered["result"]["isError"])
-
-    def test_storyllmmaster_manifest_exposes_complete_turn_control_surface(self):
-        manifest_path = (
-            Path(__file__).parents[1]
-            / "examples"
-            / "storyllmmaster.tools.json"
-        )
-        routes = McpHost(self.client, load_json(manifest_path)).routes
-
-        self.assertEqual(
-            {
-                route.command
-                for route in routes.values()
-                if route.command.startswith("turn.")
-            },
-            {
-                "turn.list_units",
-                "turn.get_pending",
-                "turn.ensure",
-                "turn.get_context",
-                "turn.submit",
-                "turn.get_result",
-            },
-        )
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 UNITY_ROOT = ROOT / "examples" / "unity"
 MANIFEST = UNITY_ROOT / "game-runtime.tools.json"
 BRIDGE = UNITY_ROOT / "Runtime" / "GameRuntimeMcpBridge.cs"

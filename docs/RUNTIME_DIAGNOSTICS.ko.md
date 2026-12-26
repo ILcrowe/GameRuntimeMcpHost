@@ -14,9 +14,9 @@ Unity 통합 샘플은 `GameRuntimeMcpBridge` 안에 이 기능을 포함. 별�
 | `runtime_metrics_snapshot` | `runtime.metrics.snapshot` | 단일 성능 Snapshot |
 | `runtime_capture_screenshot` | `runtime.capture_screenshot` | 관리 경로의 화면 Capture |
 
-진단 전용 Manifest 예시: [`examples/runtime-diagnostics.tools.json`](examples/runtime-diagnostics.tools.json)
+진단 전용 Manifest 예시: [`examples/runtime-diagnostics.tools.json`](../examples/runtime-diagnostics.tools.json)
 
-통합 Unity Manifest: [`examples/unity/game-runtime.tools.json`](examples/unity/game-runtime.tools.json)
+통합 Unity Manifest: [`examples/unity/game-runtime.tools.json`](../examples/unity/game-runtime.tools.json)
 
 ## 경계
 

@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-HOST_PATH = Path(__file__).parents[1] / "src" / "game_runtime_mcp_host.py"
+HOST_PATH = Path(__file__).parents[2] / "src" / "game_runtime_mcp_host.py"
 sys.path.insert(0, str(HOST_PATH.parent))
 
 import game_runtime_mcp_host as host  # noqa: E402
