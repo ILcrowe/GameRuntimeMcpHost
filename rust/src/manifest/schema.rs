@@ -3,9 +3,9 @@
 
 use std::cmp::Ordering;
 
-use crate::errors::PyError;
-use crate::pyjson::{compare_numbers, equal, float_to_int, int_from_str, Dict, IntError, PyInt, Val};
-use crate::pystr::{self, PyStr};
+use crate::pycompat::errors::PyError;
+use crate::pycompat::pyjson::{compare_numbers, equal, float_to_int, int_from_str, Dict, IntError, PyInt, Val};
+use crate::pycompat::pystr::{self, PyStr};
 
 const SCHEMA_KEYS: [&str; 24] = [
     "$id",
@@ -408,7 +408,7 @@ pub fn validate_value(value: &Val, schema: &Val, path: &PyStr) -> Result<(), Fai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pyjson::loads;
+    use crate::pycompat::pyjson::loads;
 
     fn value(source: &str) -> Val {
         loads(&PyStr::from(source)).unwrap()

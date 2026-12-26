@@ -6,8 +6,8 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use crate::errors::PyError;
-use crate::pystr::{self, PyStr};
+use crate::pycompat::errors::PyError;
+use crate::pycompat::pystr::{self, PyStr};
 
 /// 이보다 깊게 겹친 배열·객체는 읽지 않는다. Python은 재귀 한도로 같은 종류의 오류를 낸다.
 pub const MAX_DEPTH: usize = 1000;

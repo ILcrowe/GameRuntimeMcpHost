@@ -10,12 +10,12 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-use crate::errors::PyError;
-use crate::pyjson::{self, PyInt, Val};
-use crate::pystr::{self, PyStr};
-use crate::tls::TlsStream;
-use crate::url::{self, Ip};
-use crate::winapi;
+use crate::pycompat::errors::PyError;
+use crate::pycompat::pyjson::{self, PyInt, Val};
+use crate::pycompat::pystr::{self, PyStr};
+use crate::connect::tls::TlsStream;
+use crate::connect::url::{self, Ip};
+use crate::pycompat::winapi;
 
 pub const USER_AGENT: &str = concat!("game-runtime-mcp-host/", env!("CARGO_PKG_VERSION"));
 /// 소켓 연산 하나마다의 제한 시간. Python Host의 `timeout_seconds`와 같다.

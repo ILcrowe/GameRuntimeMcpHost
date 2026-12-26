@@ -1,6 +1,6 @@
 //! Python Host가 내는 예외를, 어디서 잡히는지에 따라 나눈 것.
 
-use crate::pystr::PyStr;
+use crate::pycompat::pystr::PyStr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {

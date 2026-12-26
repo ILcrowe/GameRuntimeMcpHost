@@ -2,7 +2,7 @@
 
 use std::os::windows::ffi::OsStrExt;
 
-use crate::pystr::{self, PyStr};
+use crate::pycompat::pystr::{self, PyStr};
 
 /// 옵션에 들어온 값.
 #[derive(Clone, Debug, PartialEq)]

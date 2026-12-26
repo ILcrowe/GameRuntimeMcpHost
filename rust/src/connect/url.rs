@@ -3,8 +3,8 @@
 //! Runtime endpoint가 loopback인지 가리는 판정과 요청 주소를 나누는 방식이 Python Host와 같아야
 //! 같은 Descriptor에서 같은 곳으로 같은 요청이 간다. 그래서 표준 규격이 아니라 Python의 동작을 따른다.
 
-use crate::errors::PyError;
-use crate::pystr::{self, PyStr};
+use crate::pycompat::errors::PyError;
+use crate::pycompat::pystr::{self, PyStr};
 
 fn text(codes: &[u32]) -> PyStr {
     PyStr::from_chars(codes.iter().copied())
@@ -420,7 +420,7 @@ pub fn quote_latin1(source: &[u32]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vectors::{field, rows as vectors, show};
+    use crate::pycompat::vectors::{field, rows as vectors, show};
 
     #[test]
     fn checks_endpoints_like_python() {

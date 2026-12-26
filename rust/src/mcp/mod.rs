@@ -1,11 +1,11 @@
 //! MCP 메시지 하나를 받아 응답 하나를 만든다. Python Host의 `McpHost`와 같은 순서로 일한다.
 
-use crate::errors::PyError;
-use crate::http::Transport;
-use crate::pyjson::{self, Dict, Val};
-use crate::pystr::PyStr;
-use crate::runtime::Client;
-use crate::schema::{self, Failure};
+use crate::pycompat::errors::PyError;
+use crate::connect::http::Transport;
+use crate::pycompat::pyjson::{self, Dict, Val};
+use crate::pycompat::pystr::PyStr;
+use crate::connect::runtime::Client;
+use crate::manifest::schema::{self, Failure};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
@@ -254,9 +254,9 @@ fn parse_routes(manifest: &Dict) -> Result<Vec<Route>, PyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::testing::FakeTransport;
-    use crate::pypath::PyPath;
-    use crate::runtime::RuntimeClient;
+    use crate::connect::http::testing::FakeTransport;
+    use crate::pycompat::pypath::PyPath;
+    use crate::connect::runtime::RuntimeClient;
 
     const MANIFEST: &str = r#"{"serverName":"demo","tools":[
         {"name":"status","description":"Reads status.","command":"runtime.status","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}},"additionalProperties":false}},

@@ -1,4 +1,4 @@
-"""src/unicode_table.rs를 만든다. 기준 판인 Python 3.12로 실행한다.
+"""src/pycompat/unicode_table.rs를 만든다. 기준 판인 Python 3.12로 실행한다.
 
     python rust/tools/make_unicode_table.py
 
@@ -217,7 +217,7 @@ lines = [
     *rows(["(0x%X, 0x%X)," % item for item in case_ignorable], 6),
     "];",
 ]
-target = Path(__file__).resolve().parents[1] / "src" / "unicode_table.rs"
+target = Path(__file__).resolve().parents[1] / "src" / "pycompat" / "unicode_table.rs"
 target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 print(
     len(not_printable), "not printable,", len(decimal_zeros), "zeros,", len(nfkc_delimiters), "delimiters,",

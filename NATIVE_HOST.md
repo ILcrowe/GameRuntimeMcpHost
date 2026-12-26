@@ -136,7 +136,7 @@ py -3.12 -X utf8 -m unittest parity.test_parity -v
 Regenerating the tables:
 
 ```powershell
-py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\unicode_table.rs
+py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
 py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
 py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
 ```
@@ -144,6 +144,18 @@ py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_ca
 `--scale N` multiplies the random input by N. The repository keeps the tables at the default size.
 
 GitHub Actions runs, on Python 3.12.0: a check that the tables match the ones in the repository, the Rust unit tests, the build, and the process parity. Pushing a tag that starts with `v` attaches the executable that passed the same checks, and its SHA-256, to a **draft** release. A person publishes it.
+
+## Source layout
+
+`rust/src` is split into folders by role.
+
+| Location | Role |
+|---|---|
+| `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
+| `manifest/` | Tool Manifest input validation |
+| `mcp/` | MCP message handling |
+| `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
+| `main.rs`, `args.rs` | Entry point and command-line arguments |
 
 ## Changing host behavior
 

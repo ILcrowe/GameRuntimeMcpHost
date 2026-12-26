@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use crate::pystr::PyStr;
+use crate::pycompat::pystr::PyStr;
 
 const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0000_0200;
 const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x0000_1000;

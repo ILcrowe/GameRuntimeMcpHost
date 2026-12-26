@@ -6,30 +6,21 @@
 compile_error!("game-runtime-mcp-host is built for Windows only.");
 
 mod args;
-mod errors;
-mod http;
+mod connect;
+mod manifest;
 mod mcp;
-mod pyjson;
-mod pypath;
-mod pystr;
-mod runtime;
-mod schema;
-mod tls;
-mod unicode_table;
-mod url;
-#[cfg(test)]
-mod vectors;
-mod winapi;
+mod pycompat;
 
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use args::{Given, Stop};
-use errors::PyError;
-use http::TcpTransport;
+use connect::http::TcpTransport;
+use connect::runtime::{self, Client, DiscoveringClient, RuntimeClient, Selection};
 use mcp::McpHost;
-use pystr::PyStr;
-use runtime::{Client, DiscoveringClient, RuntimeClient, Selection};
+use pycompat::errors::PyError;
+use pycompat::pystr::PyStr;
+use pycompat::{pyjson, pypath};
 
 /// 깊게 겹친 JSON을 읽고 쓸 수 있는 스택 크기.
 const STACK_BYTES: usize = 64 << 20;

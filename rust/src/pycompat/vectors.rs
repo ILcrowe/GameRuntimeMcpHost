@@ -1,9 +1,9 @@
 //! 단위 테스트가 견주는 정답 표(`testdata/python312_vectors.txt`).
 //! `tools/make_test_vectors.py`가 기준 판인 Python 3.12의 표준 라이브러리에서 뽑는다.
 
-use crate::pystr::{self, PyStr};
+use crate::pycompat::pystr::{self, PyStr};
 
-const VECTORS: &str = include_str!("../testdata/python312_vectors.txt");
+const VECTORS: &str = include_str!("../../testdata/python312_vectors.txt");
 
 /// 칸 하나. 코드 포인트(16진수)를 빈칸으로 이어 적은 글자이고, `-`는 빈 글자, `~`는 없음이다.
 pub fn field(source: &str) -> Option<PyStr> {

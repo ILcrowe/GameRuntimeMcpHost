@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## 미출시
+
+- 단일 실행 파일의 소스(`rust/src`)를 역할별 폴더(`connect/`, `manifest/`, `mcp/`, `pycompat/`)로 나눔. 동작은 그대로
+
 ## 0.5.0 — 2026-12-26
 
 - 단일 실행 파일 `game-runtime-mcp-host.exe`(`rust/`): MCP Host를 Rust로 옮긴 Windows x64 배포본. Python 없이 실행, 외부 crate 없음, 명령행 옵션·환경 변수는 Python Host와 같음

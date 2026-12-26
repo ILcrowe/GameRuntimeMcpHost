@@ -7,9 +7,9 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
-use crate::errors::PyError;
-use crate::pystr::{self, PyStr};
-use crate::winapi::{self, EntryKind};
+use crate::pycompat::errors::PyError;
+use crate::pycompat::pystr::{self, PyStr};
+use crate::pycompat::winapi::{self, EntryKind};
 
 const SEP: u32 = '\\' as u32;
 const ALT: u32 = '/' as u32;
@@ -856,7 +856,7 @@ pub fn rglob(root: &PyPath, pattern: &PyStr) -> Result<Vec<PyPath>, PyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vectors::{field, rows as vectors, show};
+    use crate::pycompat::vectors::{field, rows as vectors, show};
 
     fn path(source: &str) -> String {
         PyPath::new(&PyStr::from(source)).as_str().to_string_lossy()

@@ -2,12 +2,12 @@
 //!
 //! Python Host의 `load_json`, `RuntimeClient`, `DiscoveringRuntimeClient`, `discover_session_file`과 같은 순서로 일한다.
 
-use crate::errors::PyError;
-use crate::http::{self, Transport};
-use crate::pyjson::{self, Dict, Val};
-use crate::pypath::{self, PyPath};
-use crate::pystr::{self, PyStr};
-use crate::url;
+use crate::pycompat::errors::PyError;
+use crate::connect::http::{self, Transport};
+use crate::pycompat::pyjson::{self, Dict, Val};
+use crate::pycompat::pypath::{self, PyPath};
+use crate::pycompat::pystr::{self, PyStr};
+use crate::connect::url;
 
 /// `open(path, encoding="utf-8-sig").read()`: BOM 하나를 떼고, 줄 끝을 `\n`으로 바꾼다.
 fn decode_text(bytes: &[u8]) -> Result<PyStr, PyError> {
@@ -358,7 +358,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::testing::FakeTransport;
+    use crate::connect::http::testing::FakeTransport;
 
     fn latin1(text: &PyStr) -> Vec<u8> {
         text.chars().map(|code| code as u8).collect()
@@ -420,7 +420,7 @@ mod tests {
     }
 
     /// `tools/make_call_vectors.py`가 Python Host의 `RuntimeClient`를 가짜 소켓으로 돌려 적은 표.
-    const CALLS: &str = include_str!("../testdata/python312_calls.jsonl");
+    const CALLS: &str = include_str!("../../testdata/python312_calls.jsonl");
 
     #[test]
     fn calls_like_the_python_host() {

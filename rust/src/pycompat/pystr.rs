@@ -3,7 +3,7 @@
 //! Python Host는 짝 없는 서러게이트가 든 문자열도 그대로 다룬다(stdin의 잘못된 바이트,
 //! JSON의 `\ud800`). Rust `String`은 그런 값을 담지 못하므로 코드 포인트를 직접 다룬다.
 
-use crate::unicode_table::{
+use crate::pycompat::unicode_table::{
     CASED, CASED_PROPERTY, CASE_IGNORABLE, DECIMAL_ZEROS, EXTRA_CASES, LOWER_MULTI, LOWER_RUNS, NFKC_URL_DELIMITERS,
     NOT_PRINTABLE, SIMPLE_LOWER, TITLE_MULTI, TITLE_RUNS, UPPER_MULTI, UPPER_RUNS,
 };
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn changes_case_like_python() {
-        use crate::vectors::{field, rows, show};
+        use crate::pycompat::vectors::{field, rows, show};
         let mut wrong = Vec::new();
         for row in rows("case") {
             let source = field(row[0]).unwrap();

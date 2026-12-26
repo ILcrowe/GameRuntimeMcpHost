@@ -136,7 +136,7 @@ py -3.12 -X utf8 -m unittest parity.test_parity -v
 정답 표 다시 만들기:
 
 ```powershell
-py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\unicode_table.rs
+py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
 py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
 py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
 ```
@@ -144,6 +144,18 @@ py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_ca
 `--scale N`을 주면 무작위 입력이 N배가 된다. 저장소에는 기본 크기로 만든 표를 둔다.
 
 GitHub Actions는 Python 3.12.0에서 정답 표가 저장소의 것과 같은지, Rust 단위 테스트, 빌드, 프로세스 대조를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
+
+## 소스 구성
+
+`rust/src`는 역할별 폴더로 나뉜다.
+
+| 자리 | 역할 |
+|---|---|
+| `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
+| `manifest/` | Tool Manifest의 입력 검사 |
+| `mcp/` | MCP 메시지 처리 |
+| `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
+| `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
 
 ## Host 동작을 바꿀 때
 

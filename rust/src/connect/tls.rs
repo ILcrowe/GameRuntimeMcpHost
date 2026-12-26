@@ -11,8 +11,8 @@ use std::net::TcpStream;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use crate::http::{SocketError, TIMEOUT};
-use crate::pystr::PyStr;
+use crate::connect::http::{SocketError, TIMEOUT};
+use crate::pycompat::pystr::PyStr;
 
 /// Python Host와 같은 글자다.
 pub const HANDSHAKE_MESSAGE: &str = "Runtime endpoint TLS handshake failed.";

@@ -56,7 +56,7 @@ jobs:
           python -X utf8 rust/tools/make_unicode_table.py
           python -X utf8 rust/tools/make_test_vectors.py
           python -X utf8 rust/tools/make_call_vectors.py
-          git diff --exit-code -- rust/src/unicode_table.rs rust/testdata
+          git diff --exit-code -- rust/src/pycompat/unicode_table.rs rust/testdata
 
       - name: Rust 단위 테스트
         working-directory: rust
