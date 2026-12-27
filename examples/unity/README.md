@@ -33,7 +33,7 @@ MCP client
 
 ## Setup
 
-1. Add this folder to the Unity project as a package in `Packages/manifest.json`: `"com.llcrowe.game-runtime-mcp-host": "file:<path to this repository>/examples/unity"`. Several projects then share one bridge. Reference `lLCroweTool.GameRuntimeMcpHost.UnitySample` from other assembly definitions. To keep the code inside the project instead, copy `Runtime` into it.
+1. Add this folder to the Unity project as a package in `Packages/manifest.json`: `"com.llcrowe.game-runtime-mcp-host": "file:<path to this repository>/examples/unity"`. Several projects then share one bridge. Reference `lLCroweTool.GameRuntimeMcpHost.UnitySample` from other assembly definitions. The package declares the built-in Unity modules it uses (Physics, JSON Serialize, Screen Capture, and Unity Web Request for the tests), so they are enabled with it. To keep the code inside the project instead, copy `Runtime` into it and enable those modules in the Package Manager yourself.
 2. Add `GameRuntimeMcpBridge` to a runtime-services object.
 3. Add `SampleGameRuntimeHandler` to the controlled entity.
 4. Assign `Controlled Entity`.
@@ -213,8 +213,11 @@ Unity PlayMode test:
 
 ```text
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
+GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 ```
+
+When the bridge is added as a package, list `com.llcrowe.game-runtime-mcp-host` under `testables` in `Packages/manifest.json` so the Test Runner shows these tests.
 
 ## A/B test
 

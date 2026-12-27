@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 - Python Host의 단위 테스트(`tests/host`)와 호출 정답 표를 만드는 도구(`rust/tools/make_call_vectors.py`)를 뺌. 호출 정답 표(`rust/testdata/python312_calls.jsonl`)는 0.6.0에서 굳힌 것을 그대로 사용
 - Unity 입력 샘플 테스트(`tests/unity_sample/test_runtime_input.py`)가 실행 파일을 띄워 확인하게 바꿈
 - Unity Bridge: 게임이 AI에게 맡길 일을 쌓아 두고 바깥에서 물어 가져가 답을 넣게 하는 선택 구성 요소 `GameRuntimeAgentQueue` 추가. 명령은 `runtime.agent.pending`·`runtime.agent.submit`·`runtime.agent.fail`, 견본 Manifest는 `examples/unity/runtime-agent.tools.json`. 구성 요소를 붙이지 않으면 기존 동작 그대로
+- Unity Bridge 패키지(`examples/unity/package.json`)에 패키지가 쓰는 Unity 기본 모듈을 의존성으로 적음(`com.unity.modules.jsonserialize`·`physics`·`screencapture`·`unitywebrequest`). 이 모듈이 꺼진 프로젝트에 패키지를 붙이면 `Collider`를 찾지 못해 컴파일이 실패하던 것을 고침
 
 ## 0.6.0 — 2026-12-27
 

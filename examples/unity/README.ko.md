@@ -121,8 +121,8 @@ Boot Scene
 
 ## 설치
 
-1. Unity 프로젝트의 `Packages/manifest.json`에 이 폴더를 패키지로 추가: `"com.llcrowe.game-runtime-mcp-host": "file:<이 저장소 경로>/examples/unity"`. 여러 프로젝트가 같은 Bridge 한 벌을 함께 사용. 다른 어셈블리 정의에서 쓰려면 `lLCroweTool.GameRuntimeMcpHost.UnitySample` 참조 추가
-2. 프로젝트 안에 두려면 `examples/unity/Runtime`을 `Assets/GameRuntimeMcp/Runtime`으로 복사하고, 선택적으로 `examples/unity/Tests` 복사
+1. Unity 프로젝트의 `Packages/manifest.json`에 이 폴더를 패키지로 추가: `"com.llcrowe.game-runtime-mcp-host": "file:<이 저장소 경로>/examples/unity"`. 여러 프로젝트가 같은 Bridge 한 벌을 함께 사용. 다른 어셈블리 정의에서 쓰려면 `lLCroweTool.GameRuntimeMcpHost.UnitySample` 참조 추가. 패키지가 쓰는 Unity 기본 모듈(Physics·JSON Serialize·Screen Capture, 테스트용 Unity Web Request)은 패키지 의존성으로 함께 켜짐
+2. 프로젝트 안에 두려면 `examples/unity/Runtime`을 `Assets/GameRuntimeMcp/Runtime`으로 복사하고, 선택적으로 `examples/unity/Tests` 복사. 이 방식에서는 위 기본 모듈을 Package Manager에서 직접 켬
 3. `RuntimeServices`에 `GameRuntimeMcpBridge` 추가
 4. 제어 대상에 `SampleGameRuntimeHandler` 추가
 5. `Controlled Entity` 연결
@@ -405,8 +405,11 @@ python -m unittest discover -s tests -v
 
 ```text
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
+GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 ```
+
+패키지로 붙인 프로젝트에서는 `Packages/manifest.json`의 `testables`에 `com.llcrowe.game-runtime-mcp-host`를 넣어야 Test Runner에 표시.
 
 검증 범위:
 

@@ -3,5 +3,11 @@
   "version": "0.6.0",
   "displayName": "lLcrowe GameRuntimeMcpHost Bridge",
   "description": "In-game loopback bridge for GameRuntimeMcpHost: listener, session descriptor, token check, main-thread command registry, runtime diagnostics and virtual input.",
-  "author": { "name": "lLcrowe" }
+  "author": { "name": "lLcrowe" },
+  "dependencies": {
+    "com.unity.modules.jsonserialize": "1.0.0",
+    "com.unity.modules.physics": "1.0.0",
+    "com.unity.modules.screencapture": "1.0.0",
+    "com.unity.modules.unitywebrequest": "1.0.0"
+  }
 }
