@@ -137,17 +137,20 @@ examples/unity/
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
 │  ├─ GameRuntimeInputHandler.cs
+│  ├─ GameRuntimeAgentQueue.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  └─ SampleRuntimeMcpInteractable.cs
 ├─ Tests/
 │  └─ GameRuntimeMcpTests.cs
 ├─ runtime-input.tools.json
+├─ runtime-agent.tools.json
 └─ game-runtime.tools.json
 ```
 
 역할:
 
 - `GameRuntimeMcpBridge`: Session·Token·Loopback Listener·Main Thread Queue·Command Registry·범용 진단
+- `GameRuntimeAgentQueue`: 게임이 AI에게 맡길 일의 대기 목록과 묻기·답 넣기 명령(선택). [사용법](examples/unity/README.ko.md#ai에게-맡길-일)
 - `SampleGameRuntimeHandler`: 상태·주변·이동·상호작용·채팅
 - `SampleRuntimeMcpInteractable`: Inspector 부착형 상호작용 예제
 - `game-runtime.tools.json`: MCP Tool Schema와 내부 RPC Command 매핑

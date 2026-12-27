@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using NUnit.Framework;
@@ -505,6 +506,103 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             yield return null;
         }
 #endif
+
+        /// <summary>
+        /// 맡길 일 명령의 등록, 묻기, 답 넣기, 실패 보고, 거두기, 닫힘 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentQueueCarriesRequestsAndReplies()
+        {
+            var services = new GameObject("AgentRuntimeServices");
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-runtime-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19975;
+                yield return null;
+
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                const string pending = GameRuntimeAgentQueue.PendingCommand;
+                const string submit = GameRuntimeAgentQueue.SubmitCommand;
+                string json = null;
+                yield return PostRpc(descriptor, Rpc(pending), value => json = value);
+                StringAssert.Contains("unknown_command", json);
+
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                Assert.That(GameRuntimeAgentQueue.Instance, Is.SameAs(queue));
+                yield return PostRpc(descriptor, Rpc(pending), value => json = value);
+                StringAssert.Contains("\"requests\":[]", json);
+
+                var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
+                Assert.That(queue.TryEnqueue("gm", "첫 일", replyList.Add,
+                    out string firstId, out string error), Is.True, error);
+                Assert.That(queue.TryEnqueue("gm", "둘째 일", replyList.Add,
+                    out string secondId, out error), Is.True, error);
+                Assert.That(queue.TryEnqueue(" ", "종류 없음", replyList.Add, out _, out error), Is.False);
+                Assert.That(queue.TryEnqueue("gm", "", replyList.Add, out _, out error), Is.False);
+                Assert.That(queue.TryEnqueue("gm", "받을 곳 없음", null, out _, out error), Is.False);
+
+                // 오래된 일부터 담고, 묻기만으로는 목록에서 빠지지 않음
+                yield return PostRpc(descriptor, Rpc(pending, "\"limit\":1"), value => json = value);
+                StringAssert.Contains(firstId, json);
+                StringAssert.Contains("첫 일", json);
+                StringAssert.DoesNotContain(secondId, json);
+                StringAssert.Contains("\"remaining\":1", json);
+                Assert.That(queue.PendingCount, Is.EqualTo(2));
+
+                string firstSubmit = Rpc(submit, $"\"requestId\":\"{firstId}\",\"result\":\"답\"");
+                yield return PostRpc(descriptor, firstSubmit, value => json = value);
+                StringAssert.Contains("\"accepted\":true", json);
+                Assert.That(replyList.Count, Is.EqualTo(1));
+                Assert.That(replyList[0].RequestId, Is.EqualTo(firstId));
+                Assert.That(replyList[0].Success, Is.True);
+                Assert.That(replyList[0].Result, Is.EqualTo("답"));
+
+                // 닫힌 일에 다시 넣은 답
+                yield return PostRpc(descriptor, firstSubmit, value => json = value);
+                StringAssert.Contains("request_not_found", json);
+                Assert.That(replyList.Count, Is.EqualTo(1));
+
+                yield return PostRpc(descriptor, Rpc(GameRuntimeAgentQueue.FailCommand,
+                        $"\"requestId\":\"{secondId}\",\"code\":\"provider_failed\",\"message\":\"한도\""),
+                    value => json = value);
+                StringAssert.Contains("\"accepted\":true", json);
+                Assert.That(replyList.Count, Is.EqualTo(2));
+                Assert.That(replyList[1].Success, Is.False);
+                Assert.That(replyList[1].Code, Is.EqualTo("provider_failed"));
+                Assert.That(replyList[1].Message, Is.EqualTo("한도"));
+
+                // 게임이 거둔 일
+                Assert.That(queue.TryEnqueue("gm", "거둘 일", replyList.Add,
+                    out string canceledId, out error), Is.True, error);
+                Assert.That(queue.Cancel(canceledId), Is.True);
+                Assert.That(queue.Cancel(canceledId), Is.False);
+                yield return PostRpc(descriptor,
+                    Rpc(submit, $"\"requestId\":\"{canceledId}\",\"result\":\"늦은 답\""),
+                    value => json = value);
+                StringAssert.Contains("request_not_found", json);
+                Assert.That(replyList.Count, Is.EqualTo(2));
+
+                // 답을 받기 전에 꺼지면 닫힘으로 한 번 돌아옴
+                Assert.That(queue.TryEnqueue("gm", "남은 일", replyList.Add,
+                    out string openId, out error), Is.True, error);
+                queue.enabled = false;
+                Assert.That(replyList.Count, Is.EqualTo(3));
+                Assert.That(replyList[2].RequestId, Is.EqualTo(openId));
+                Assert.That(replyList[2].Success, Is.False);
+                Assert.That(replyList[2].Code, Is.EqualTo(GameRuntimeAgentQueue.ClosedCode));
+                Assert.That(GameRuntimeAgentQueue.Instance, Is.Null);
+                Assert.That(queue.TryEnqueue("gm", "꺼진 뒤", replyList.Add, out _, out error), Is.False);
+                yield return PostRpc(descriptor, Rpc(pending), value => json = value);
+                StringAssert.Contains("unknown_command", json);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(services);
+            }
+            yield return null;
+        }
 
         private static string Rpc(
             string command,

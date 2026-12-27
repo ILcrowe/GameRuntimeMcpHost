@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file.
 - `tests/parity`: 두 구현을 대조하던 검사를, 실행 파일의 답을 굳혀 둔 답(`expected_records.txt`, 0.6.0 실행 파일의 답 1,358건)과 견주는 검사로 바꿈. Python 판 조건(3.12.0) 없이 돌고, 가짜 Runtime은 정해 둔 포트(38611~38615)를 사용. 답을 다시 굳히는 명령은 `python -m parity --freeze`
 - Python Host의 단위 테스트(`tests/host`)와 호출 정답 표를 만드는 도구(`rust/tools/make_call_vectors.py`)를 뺌. 호출 정답 표(`rust/testdata/python312_calls.jsonl`)는 0.6.0에서 굳힌 것을 그대로 사용
 - Unity 입력 샘플 테스트(`tests/unity_sample/test_runtime_input.py`)가 실행 파일을 띄워 확인하게 바꿈
+- Unity Bridge: 게임이 AI에게 맡길 일을 쌓아 두고 바깥에서 물어 가져가 답을 넣게 하는 선택 구성 요소 `GameRuntimeAgentQueue` 추가. 명령은 `runtime.agent.pending`·`runtime.agent.submit`·`runtime.agent.fail`, 견본 Manifest는 `examples/unity/runtime-agent.tools.json`. 구성 요소를 붙이지 않으면 기존 동작 그대로
 
 ## 0.6.0 — 2026-12-27
 

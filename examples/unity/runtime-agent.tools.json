@@ -1,0 +1,47 @@
+{
+  "serverName": "unity-runtime-agent",
+  "serverVersion": "0.1.0",
+  "tools": [
+    {
+      "name": "runtime_agent_pending",
+      "command": "runtime.agent.pending",
+      "description": "게임이 AI에게 맡긴 일 가운데 아직 닫히지 않은 것을 오래된 순서로 돌려줍니다. 가져가도 목록에서 빠지지 않으며 runtime_agent_submit이나 runtime_agent_fail로 닫아야 빠집니다. remaining은 이번 답에 담지 못한 건수입니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 8}
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_agent_submit",
+      "command": "runtime.agent.submit",
+      "description": "맡은 일의 답을 게임에 넣고 그 일을 닫습니다. result는 게임이 정한 형식의 문자열입니다. 이미 닫혔거나 게임이 거둔 일이면 request_not_found 오류가 납니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {"type": "string", "minLength": 1, "maxLength": 64},
+          "result": {"type": "string", "minLength": 1}
+        },
+        "required": ["requestId", "result"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_agent_fail",
+      "command": "runtime.agent.fail",
+      "description": "맡은 일을 해내지 못했다고 게임에 알리고 그 일을 닫습니다. 게임은 code와 message를 받아 스스로 대신할 방법을 정합니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {"type": "string", "minLength": 1, "maxLength": 64},
+          "code": {"type": "string", "minLength": 1, "maxLength": 64},
+          "message": {"type": "string", "maxLength": 2000}
+        },
+        "required": ["requestId", "code"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

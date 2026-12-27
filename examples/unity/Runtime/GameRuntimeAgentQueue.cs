@@ -1,0 +1,464 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Result = lLCroweTool.GameRuntimeMcpHost.GameRuntimeMcpBridge.RuntimeCommandResult;
+
+namespace lLCroweTool.GameRuntimeMcpHost
+{
+    /// <summary>
+    /// 게임이 AI에게 맡길 일을 쌓아 두고, 밖에서 물어 가져가 답을 넣게 하는 선택적 명령 등록기
+    /// 브리지와 같은 게임 오브젝트에 배치
+    /// </summary>
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(GameRuntimeMcpBridge))]
+    public sealed class GameRuntimeAgentQueue : MonoBehaviour
+    {
+        /// <summary>
+        /// 답을 기다리는 일을 묻는 명령 이름입니다.
+        /// </summary>
+        public const string PendingCommand = "runtime.agent.pending";
+
+        /// <summary>
+        /// 맡은 일의 답을 넣는 명령 이름입니다.
+        /// </summary>
+        public const string SubmitCommand = "runtime.agent.submit";
+
+        /// <summary>
+        /// 맡은 일을 해내지 못했다고 알리는 명령 이름입니다.
+        /// </summary>
+        public const string FailCommand = "runtime.agent.fail";
+
+        /// <summary>
+        /// 이 구성 요소가 꺼지면서 답 없이 닫힌 일에 붙는 코드입니다.
+        /// </summary>
+        public const string ClosedCode = "agent_queue_closed";
+
+        private const int MaxKindLength = 64;
+        private const int DefaultPendingLimit = 8;
+        private const int MaxPendingLimit = 64;
+
+        /// <summary>
+        /// 맡긴 일 한 건이 닫힐 때 게임이 받는 결과입니다.
+        /// </summary>
+        public readonly struct AgentReply
+        {
+            /// <summary>
+            /// 일을 맡길 때 받은 식별자입니다.
+            /// </summary>
+            public readonly string RequestId;
+
+            /// <summary>
+            /// 답이 들어왔으면 true, 실패 보고나 닫힘이면 false입니다.
+            /// </summary>
+            public readonly bool Success;
+
+            /// <summary>
+            /// 들어온 답입니다. 실패하면 빈 문자열입니다.
+            /// </summary>
+            public readonly string Result;
+
+            /// <summary>
+            /// 성공하면 "OK", 실패하면 밖에서 보낸 코드나 닫힘 코드입니다.
+            /// </summary>
+            public readonly string Code;
+
+            /// <summary>
+            /// 실패 설명입니다.
+            /// </summary>
+            public readonly string Message;
+
+            internal AgentReply(
+                string requestId,
+                bool success,
+                string result,
+                string code,
+                string message)
+            {
+                RequestId = requestId;
+                Success = success;
+                Result = result ?? string.Empty;
+                Code = code ?? string.Empty;
+                Message = message ?? string.Empty;
+            }
+        }
+
+        private sealed class Entry
+        {
+            public string RequestId;
+            public string Kind;
+            public string Content;
+            public Action<AgentReply> OnReply;
+        }
+
+        [Serializable]
+        private sealed class Envelope
+        {
+            public Payload payload = new Payload();
+        }
+
+        [Serializable]
+        private sealed class Payload
+        {
+            public int limit = 0;
+            public string requestId = string.Empty;
+            public string result = string.Empty;
+            public string code = string.Empty;
+            public string message = string.Empty;
+        }
+
+        [Serializable]
+        private sealed class PendingItem
+        {
+            public string requestId = string.Empty;
+            public string kind = string.Empty;
+            public string content = string.Empty;
+        }
+
+        [Serializable]
+        private sealed class PendingReply
+        {
+            public PendingItem[] requests = Array.Empty<PendingItem>();
+            public int remaining = 0;
+        }
+
+        [Serializable]
+        private sealed class ClosedReply
+        {
+            public bool accepted = true;
+            public int remaining = 0;
+        }
+
+        [SerializeField, Min(1)] private int maxPendingRequests = 64;
+        [SerializeField, Min(1)] private int maxContentLength = 200000;
+        [SerializeField, Min(1)] private int maxReplyContentLength = 400000;
+
+        private readonly List<Entry> entryList = new List<Entry>();
+        private GameRuntimeMcpBridge bridge;
+
+        /// <summary>
+        /// 명령을 등록해 일을 받을 수 있는 구성 요소입니다. 없으면 null입니다.
+        /// </summary>
+        public static GameRuntimeAgentQueue Instance { get; private set; }
+
+        /// <summary>
+        /// 명령이 등록되어 일을 맡길 수 있는 상태인지 나타냅니다.
+        /// </summary>
+        public bool IsOpen => bridge != null;
+
+        /// <summary>
+        /// 답을 기다리는 일의 수입니다.
+        /// </summary>
+        public int PendingCount => entryList.Count;
+
+        /// <summary>
+        /// 동시에 기다릴 수 있는 일의 최대 수입니다.
+        /// </summary>
+        public int MaxPendingRequests
+        {
+            get => maxPendingRequests;
+            set => maxPendingRequests = Mathf.Max(1, value);
+        }
+
+        /// <summary>
+        /// 일 한 건의 내용이 가질 수 있는 최대 글자 수입니다.
+        /// </summary>
+        public int MaxContentLength
+        {
+            get => maxContentLength;
+            set => maxContentLength = Mathf.Max(1, value);
+        }
+
+        /// <summary>
+        /// 묻는 명령 한 번의 답에 담는 내용 글자 수의 상한입니다. 가장 오래된 한 건은 상한과 관계없이 담습니다.
+        /// </summary>
+        public int MaxReplyContentLength
+        {
+            get => maxReplyContentLength;
+            set => maxReplyContentLength = Mathf.Max(1, value);
+        }
+
+        private void OnEnable()
+        {
+            bridge = GetComponent<GameRuntimeMcpBridge>();
+            if (bridge != GameRuntimeMcpBridge.Instance)
+            {
+                bridge = null;
+                return;
+            }
+
+            if (!bridge.RegisterAll(this, out string error,
+                    GameRuntimeMcpBridge.Bind(PendingCommand, ReadPending),
+                    GameRuntimeMcpBridge.Bind(SubmitCommand, Submit),
+                    GameRuntimeMcpBridge.Bind(FailCommand, ReportFailure)))
+            {
+                bridge = null;
+                Debug.LogWarning($"[GameRuntimeAgentQueue] {error}", this);
+                return;
+            }
+
+            Instance = this;
+        }
+
+        private void OnDisable()
+        {
+            if (bridge != null)
+            {
+                bridge.UnregisterAll(this);
+                bridge = null;
+            }
+
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+
+            CloseAll();
+        }
+
+        /// <summary>
+        /// AI에게 맡길 일 한 건을 쌓습니다. Unity 메인 스레드에서 부릅니다.
+        /// 맡긴 일은 답, 실패 보고, 닫힘 가운데 하나로 한 번만 onReply에 돌아옵니다. Cancel로 거둔 일은 돌아오지 않습니다.
+        /// </summary>
+        /// <param name="kind">일의 종류를 가르는 짧은 이름입니다. 게임이 정합니다.</param>
+        /// <param name="content">AI가 읽을 내용입니다. 평문이든 JSON 글이든 게임이 정한 문자열 그대로 전달됩니다.</param>
+        /// <param name="onReply">일이 닫힐 때 메인 스레드에서 불립니다.</param>
+        /// <param name="requestId">쌓인 일의 식별자입니다.</param>
+        /// <param name="error">쌓지 못한 까닭입니다.</param>
+        public bool TryEnqueue(
+            string kind,
+            string content,
+            Action<AgentReply> onReply,
+            out string requestId,
+            out string error)
+        {
+            requestId = string.Empty;
+            error = string.Empty;
+            string normalizedKind = kind?.Trim() ?? string.Empty;
+
+            if (!IsOpen)
+            {
+                error = "맡길 일 명령이 등록되지 않았습니다. 브리지와 이 구성 요소가 켜져 있는지 확인하세요.";
+                return false;
+            }
+
+            if (normalizedKind.Length == 0 || normalizedKind.Length > MaxKindLength)
+            {
+                error = $"kind는 1~{MaxKindLength}자여야 합니다.";
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(content) || content.Length > maxContentLength)
+            {
+                error = $"content는 1~{maxContentLength}자여야 합니다.";
+                return false;
+            }
+
+            if (onReply == null)
+            {
+                error = "답을 받을 onReply가 필요합니다.";
+                return false;
+            }
+
+            if (entryList.Count >= maxPendingRequests)
+            {
+                error = $"답을 기다리는 일이 {maxPendingRequests}건으로 가득 찼습니다.";
+                return false;
+            }
+
+            requestId = Guid.NewGuid().ToString("N");
+            entryList.Add(new Entry
+            {
+                RequestId = requestId,
+                Kind = normalizedKind,
+                Content = content,
+                OnReply = onReply
+            });
+            return true;
+        }
+
+        /// <summary>
+        /// 맡긴 일을 답 없이 거둡니다. 거둔 뒤에 들어온 답은 request_not_found로 거절됩니다.
+        /// </summary>
+        public bool Cancel(string requestId)
+        {
+            int index = FindIndex(requestId);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            entryList.RemoveAt(index);
+            return true;
+        }
+
+        private Result ReadPending(string requestJson)
+        {
+            Payload payload = ReadPayload(requestJson);
+            if (payload == null)
+            {
+                return Result.Fail("invalid_request", "요청을 읽지 못했습니다.");
+            }
+
+            int limit = payload.limit > 0
+                ? Mathf.Min(payload.limit, MaxPendingLimit)
+                : DefaultPendingLimit;
+            var itemList = new List<PendingItem>();
+            int contentLength = 0;
+
+            // 오래된 일부터, 답이 지나치게 커지지 않는 만큼만
+            for (int index = 0; index < entryList.Count && itemList.Count < limit; index++)
+            {
+                Entry entry = entryList[index];
+                if (itemList.Count > 0 &&
+                    contentLength + entry.Content.Length > maxReplyContentLength)
+                {
+                    break;
+                }
+
+                contentLength += entry.Content.Length;
+                itemList.Add(new PendingItem
+                {
+                    requestId = entry.RequestId,
+                    kind = entry.Kind,
+                    content = entry.Content
+                });
+            }
+
+            return Result.Ok(new PendingReply
+            {
+                requests = itemList.ToArray(),
+                remaining = entryList.Count - itemList.Count
+            });
+        }
+
+        private Result Submit(string requestJson)
+        {
+            Payload payload = ReadPayload(requestJson);
+            if (payload == null || string.IsNullOrEmpty(payload.requestId))
+            {
+                return Result.Fail("invalid_request", "requestId가 필요합니다.");
+            }
+
+            if (string.IsNullOrEmpty(payload.result))
+            {
+                return Result.Fail("invalid_request", "result는 비어 있지 않은 문자열이어야 합니다.");
+            }
+
+            return Close(new AgentReply(
+                payload.requestId, true, payload.result, "OK", string.Empty));
+        }
+
+        private Result ReportFailure(string requestJson)
+        {
+            Payload payload = ReadPayload(requestJson);
+            if (payload == null || string.IsNullOrEmpty(payload.requestId))
+            {
+                return Result.Fail("invalid_request", "requestId가 필요합니다.");
+            }
+
+            if (string.IsNullOrWhiteSpace(payload.code))
+            {
+                return Result.Fail("invalid_request", "code가 필요합니다.");
+            }
+
+            return Close(new AgentReply(
+                payload.requestId, false, string.Empty, payload.code.Trim(), payload.message));
+        }
+
+        private Result Close(AgentReply reply)
+        {
+            int index = FindIndex(reply.RequestId);
+            if (index < 0)
+            {
+                return Result.Fail(
+                    "request_not_found",
+                    "기다리는 일이 아닙니다. 이미 닫혔거나 게임이 거둔 일입니다.");
+            }
+
+            Entry entry = entryList[index];
+            entryList.RemoveAt(index);
+
+            try
+            {
+                entry.OnReply(reply);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, this);
+                return Result.Fail(
+                    "reply_handler_failed",
+                    $"게임이 결과를 처리하다 예외가 났습니다. {exception.GetType().Name}");
+            }
+
+            return Result.Ok(new ClosedReply
+            {
+                accepted = true,
+                remaining = entryList.Count
+            });
+        }
+
+        private void CloseAll()
+        {
+            if (entryList.Count == 0)
+            {
+                return;
+            }
+
+            Entry[] closedList = entryList.ToArray();
+            entryList.Clear();
+
+            for (int index = 0; index < closedList.Length; index++)
+            {
+                Entry entry = closedList[index];
+
+                try
+                {
+                    entry.OnReply(new AgentReply(
+                        entry.RequestId,
+                        false,
+                        string.Empty,
+                        ClosedCode,
+                        "답을 받기 전에 맡길 일 구성 요소가 꺼졌습니다."));
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception, this);
+                }
+            }
+        }
+
+        private int FindIndex(string requestId)
+        {
+            if (string.IsNullOrEmpty(requestId))
+            {
+                return -1;
+            }
+
+            for (int index = 0; index < entryList.Count; index++)
+            {
+                if (string.Equals(
+                        entryList[index].RequestId,
+                        requestId,
+                        StringComparison.Ordinal))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+
+        private static Payload ReadPayload(string requestJson)
+        {
+            try
+            {
+                Envelope envelope = JsonUtility.FromJson<Envelope>(requestJson);
+                return envelope?.payload ?? new Payload();
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+    }
+}

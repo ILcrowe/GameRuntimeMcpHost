@@ -27,10 +27,12 @@ examples/unity/
 ├─ README.md
 ├─ game-runtime.tools.json
 ├─ runtime-input.tools.json
+├─ runtime-agent.tools.json
 │
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
 │  ├─ GameRuntimeInputHandler.cs
+│  ├─ GameRuntimeAgentQueue.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  ├─ SampleRuntimeMcpInteractable.cs
 │  └─ lLCroweTool.GameRuntimeMcpHost.UnitySample.asmdef
@@ -45,6 +47,7 @@ examples/unity/
 | 파일 | 역할 |
 |---|---|
 | `GameRuntimeMcpBridge.cs` | 세션·토큰·Loopback Listener·메인 스레드 큐·명령 Registry·범용 진단 |
+| `GameRuntimeAgentQueue.cs` | 게임이 AI에게 맡길 일의 대기 목록과 묻기·답 넣기 명령(선택) |
 | `SampleGameRuntimeHandler.cs` | 게임 상태·주변 조회·이동·상호작용·채팅 |
 | `SampleRuntimeMcpInteractable.cs` | Inspector에서 바로 붙이는 최소 상호작용 샘플 |
 | `game-runtime.tools.json` | MCP Tool 이름·입력 Schema·Unity RPC 명령 매핑 |
@@ -187,6 +190,62 @@ game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game
 - `active`는 가상 장치 존재 여부이며 `mouseId`, `keyboardId`는 장치 번호입니다. `frame`은 게임 프레임 번호, `x`, `y`는 위치, `buttons`는 눌린 마우스 버튼 비트, `keys`는 눌린 키 목록입니다. `pick`은 해당 위치에서 찾은 UI Toolkit 요소의 참고 정보입니다. 실제 동작 결과는 게임 상태로 확인하세요.
 - 입력 종료 시 초기화를 호출합니다. 입력 없이 30초가 지나거나, 처리기를 비활성화하거나, 브리지 세션을 종료하면 가상 장치를 해제합니다. 호스트 프로세스만 닫으면 유휴 시간 제한까지 장치가 남을 수 있습니다.
 - `unknown_command`이면 처리기 활성화와 등록 충돌을 확인합니다. `input_unavailable`이면 입력 모듈 설치와 입력 시스템 설정을 확인합니다. `input_rejected`이면 응답 메시지의 사유를 확인합니다. `INPUT_BUSY`이면 상태를 조회하고 `INPUT_TIMEOUT`이면 초기화한 뒤 다시 시작합니다.
+
+## AI에게 맡길 일
+
+게임이 AI에게 일을 맡기고 답을 돌려받는 선택 기능입니다. 게임은 맡길 일을 쌓아 두기만 하고, 바깥(AI나 AI를 대신 부르는 프로그램)이 "할 일 있어?"를 물어 가져간 뒤 답을 넣습니다. 진행자(GM) 역할의 AI에게 장면 서술을 맡기는 경우가 한 예입니다. 맡길 내용, 답의 형식, 프롬프트는 게임이 정하고 이 기능은 나르는 일만 합니다.
+
+```text
+게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ runtime_agent_pending ─ 바깥
+게임 코드 ◀─ onReply ──── 대기 목록 ◀─ runtime_agent_submit · runtime_agent_fail ─ 바깥
+```
+
+### 붙이는 방법
+
+1. 브리지 오브젝트에 `GameRuntimeAgentQueue`를 추가합니다. 추가하지 않으면 세 명령은 등록되지 않고 브리지 동작도 그대로입니다. 등록 충돌이 있으면 기존 소유자를 유지하고 이 묶음 전체를 건너뜁니다.
+2. 호스트 명세에 `runtime-agent.tools.json`의 도구 세 개를 더합니다. 합치는 방법은 [기존 진단 도구와 함께 사용](#기존-진단-도구와-함께-사용)과 같습니다.
+
+### 게임 코드에서 맡기기
+
+```csharp
+GameRuntimeAgentQueue queue = GameRuntimeAgentQueue.Instance;
+if (queue != null &&
+    queue.TryEnqueue("gm.scene", promptText, OnAgentReply, out string requestId, out string error))
+{
+    // requestId를 기억해 두면 Cancel(requestId)로 거둘 수 있습니다.
+}
+
+void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
+{
+    if (reply.Success)
+    {
+        // reply.Result를 게임이 정한 형식으로 해석
+    }
+    else
+    {
+        // reply.Code, reply.Message를 보고 게임이 대신할 방법 선택
+    }
+}
+```
+
+- `kind`는 일의 종류를 가르는 1~64자 이름이고 `content`는 AI가 읽을 문자열입니다. JSON으로 주고받으려면 JSON 글을 문자열로 넣습니다.
+- 맡긴 일은 답, 실패 보고, 닫힘(`agent_queue_closed`, 구성 요소가 꺼질 때) 가운데 하나로 한 번만 `onReply`에 돌아옵니다. `Cancel`로 거둔 일은 돌아오지 않습니다.
+- 기다릴 수 있는 일은 기본 64건, 내용은 한 건에 200,000자까지입니다. Inspector와 속성에서 바꿉니다.
+- 기다리는 시간 제한은 없습니다. 답이 늦을 때는 게임이 `Cancel`로 거두고 대신할 방법을 정합니다.
+- `TryEnqueue`와 `Cancel`은 Unity 메인 스레드에서 부릅니다.
+
+### 바깥에서 부르는 도구
+
+| 도구 | 인자 예시 | 동작 |
+|---|---|---|
+| `runtime_agent_pending` | `{}` 또는 `{"limit":1}` | 닫히지 않은 일을 오래된 순서로 반환. 기본 8건, 최대 64건. 가져가도 목록에서 빠지지 않음 |
+| `runtime_agent_submit` | `{"requestId":"…","result":"…"}` | 답을 넣고 그 일을 닫음 |
+| `runtime_agent_fail` | `{"requestId":"…","code":"provider_failed","message":"…"}` | 해내지 못했다고 알리고 그 일을 닫음 |
+
+- `runtime_agent_pending`의 답은 `{"requests":[{"requestId":"…","kind":"…","content":"…"}],"remaining":0}` 모양입니다. 한 번의 답에 담는 내용은 400,000자까지이고 가장 오래된 한 건은 늘 담습니다. 담지 못한 건수가 `remaining`입니다.
+- 같은 일을 여러 번 가져갈 수 있습니다. 가져간 쪽이 처리 중인 `requestId`를 기억해 두 번 처리하지 않게 합니다. 먼저 닫은 쪽만 받아들여지고 그 뒤의 답은 `request_not_found`입니다.
+- 답의 길이는 브리지의 요청 크기 제한(`MaxRequestBytes`, 기본 65,536바이트) 안이어야 합니다.
+- `unknown_command`이면 구성 요소 추가와 등록 충돌을 확인합니다. 게임이 답을 처리하다 예외를 내면 `reply_handler_failed`가 돌아오고 그 일은 닫힌 채로 남습니다.
 
 ## Codex MCP 등록
 
@@ -346,6 +405,7 @@ python -m unittest discover -s tests -v
 
 ```text
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
+GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 ```
 
 검증 범위:
