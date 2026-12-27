@@ -332,6 +332,7 @@ Host 갱신(`git pull`, 실행 파일 교체) 뒤에도 이미 떠 있는 Host �
 | [`examples/tools.example.json`](examples/tools.example.json) | 최소 범용 계약 |
 | [`examples/runtime-diagnostics.tools.json`](examples/runtime-diagnostics.tools.json) | 진단 전용 계약 예시 |
 | [`examples/unity/game-runtime.tools.json`](examples/unity/game-runtime.tools.json) | Unity 통합 진단·게임 플레이 샘플 |
+| [`examples/unity/runtime-agent.tools.json`](examples/unity/runtime-agent.tools.json) | 게임이 AI에게 맡길 일을 묻고 답하는 선택 도구 |
 
 게임 하나에만 쓰는 Manifest는 그 게임 프로젝트에 둔다.
 

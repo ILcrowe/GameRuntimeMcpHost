@@ -22,9 +22,11 @@ MCP client
 | File | Purpose |
 |---|---|
 | `Runtime/GameRuntimeMcpBridge.cs` | Session, token, listener, main-thread queue, command registry, diagnostics |
+| `Runtime/GameRuntimeAgentQueue.cs` | Optional queue of work the game hands to an AI, with the commands to ask for it and answer it |
 | `Runtime/SampleGameRuntimeHandler.cs` | State, surroundings, movement, interaction, chat |
 | `Runtime/SampleRuntimeMcpInteractable.cs` | Inspector-attachable interaction sample |
 | `game-runtime.tools.json` | MCP tool schemas and Unity RPC command mappings |
+| `runtime-agent.tools.json` | Tool schemas for the optional AI work queue |
 | `Tests/GameRuntimeMcpTests.cs` | PlayMode round-trip coverage |
 
 `SampleRuntimeMcpInteractable` remains a separate file because an Inspector-attachable Unity `MonoBehaviour` needs a matching script file name.
@@ -134,6 +136,60 @@ runtime_status
 -> verify authoritative game state
 ```
 
+## Work handed to an AI
+
+An optional component that lets the game hand work to an AI and get the answer back. The game only queues the work. The outside (an AI, or a program that calls one for it) asks "is there anything to do?", takes the work, and puts the answer in. Asking an AI game master to narrate a scene is one example. The game decides what the work says, what the answer looks like, and the prompt; this component only carries them.
+
+```text
+game code ─ TryEnqueue ─▶ queue ◀─ runtime_agent_pending ─ outside
+game code ◀─ onReply ──── queue ◀─ runtime_agent_submit · runtime_agent_fail ─ outside
+```
+
+Setup:
+
+1. Add `GameRuntimeAgentQueue` to the bridge object. Without it the three commands are not registered and the bridge behaves as before. If a command name is already taken, the existing owner stays and this whole set is skipped.
+2. Add the three tools in `runtime-agent.tools.json` to the manifest the host reads. The host reads one manifest file, so merge the `tools` arrays into one file.
+
+From game code:
+
+```csharp
+GameRuntimeAgentQueue queue = GameRuntimeAgentQueue.Instance;
+if (queue != null &&
+    queue.TryEnqueue("gm.scene", promptText, OnAgentReply, out string requestId, out string error))
+{
+    // Keep requestId to withdraw the work later with Cancel(requestId).
+}
+
+void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
+{
+    if (reply.Success)
+    {
+        // Read reply.Result in the format the game chose.
+    }
+    else
+    {
+        // Use reply.Code and reply.Message to pick what the game does instead.
+    }
+}
+```
+
+- `kind` is a 1–64 character name for the sort of work. `content` is the string the AI reads. To exchange JSON, put JSON text in the string.
+- Each piece of work comes back to `onReply` exactly once: an answer, a reported failure, or a close (`agent_queue_closed`, when the component is disabled). Work withdrawn with `Cancel` does not come back.
+- Defaults: 64 waiting pieces of work, 200,000 characters of content each. Change them in the Inspector or through the properties.
+- There is no time limit on waiting. When an answer is late, the game withdraws the work with `Cancel` and decides what to do instead.
+- Call `TryEnqueue` and `Cancel` on the Unity main thread.
+
+| Tool | Example arguments | Behavior |
+|---|---|---|
+| `runtime_agent_pending` | `{}` or `{"limit":1}` | Returns open work, oldest first. 8 by default, 64 at most. Taking work does not remove it |
+| `runtime_agent_submit` | `{"requestId":"…","result":"…"}` | Puts the answer in and closes that work |
+| `runtime_agent_fail` | `{"requestId":"…","code":"provider_failed","message":"…"}` | Reports that the work could not be done and closes it |
+
+- `runtime_agent_pending` answers with `{"requests":[{"requestId":"…","kind":"…","content":"…"}],"remaining":0}`. One answer carries at most 400,000 characters of content, and always the oldest piece. `remaining` counts what did not fit.
+- The same work can be taken more than once. The side that takes it should remember the `requestId` it is working on. Only the first close is accepted; later ones get `request_not_found`.
+- An answer must fit the bridge's request size limit (`MaxRequestBytes`, 65,536 bytes by default).
+- `unknown_command` means the component is missing or its registration was skipped. If the game throws while handling an answer, the caller gets `reply_handler_failed` and the work stays closed.
+
 ## Boundaries
 
 - Numeric loopback only
@@ -157,6 +213,7 @@ Unity PlayMode test:
 
 ```text
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
+GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 ```
 
 ## A/B test

@@ -122,14 +122,17 @@ Details: [`docs/MULTI_RUNTIME_SELECTION.md`](docs/MULTI_RUNTIME_SELECTION.md)
 examples/unity/
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
+│  ├─ GameRuntimeAgentQueue.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  └─ SampleRuntimeMcpInteractable.cs
 ├─ Tests/
 │  └─ GameRuntimeMcpTests.cs
+├─ runtime-agent.tools.json
 └─ game-runtime.tools.json
 ```
 
 - `GameRuntimeMcpBridge`: session, token, listener, main-thread queue, command registry, diagnostics
+- `GameRuntimeAgentQueue`: optional queue of work the game hands to an AI, with the commands to ask for it and answer it. [Usage](examples/unity/README.md#work-handed-to-an-ai)
 - `SampleGameRuntimeHandler`: state, surroundings, movement, interaction, chat
 - `SampleRuntimeMcpInteractable`: Inspector-attachable interaction sample
 - `game-runtime.tools.json`: MCP schemas and Unity RPC command mappings
@@ -248,6 +251,7 @@ A host process that is already running keeps the code it started with. After upd
 | `examples/tools.example.json` | Minimal generic contract |
 | `examples/runtime-diagnostics.tools.json` | Diagnostics-only contract |
 | `examples/unity/game-runtime.tools.json` | Unified Unity diagnostics and gameplay sample |
+| `examples/unity/runtime-agent.tools.json` | Optional tools for work the game hands to an AI |
 
 A manifest used by a single game lives in that game's own project.
 
