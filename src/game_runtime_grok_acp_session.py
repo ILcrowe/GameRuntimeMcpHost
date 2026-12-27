@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
-from game_runtime_agent_session import JsonRpcStdioClient, extract_json_object, ProviderSessionDescriptor, AppendOnlyConversationStream, remaining_request_timeout
+from game_runtime_agent_session import JsonRpcStdioClient, extract_json_object, ProviderSessionDescriptor, AppendOnlyConversationStream, remaining_request_timeout, windows_process_command
 from game_runtime_grok_session import (GrokHeadlessSession, GrokConsentDenied,
     story_runtime_profile, story_runtime_environment, verify_story_runtime_inventory)
 
@@ -63,7 +63,7 @@ class GrokPersistentSession(GrokHeadlessSession):
             raise ValueError("Grok 전용 에이전트 설정이 변경됐습니다. 새 연결 전에 확인하세요.")
         if not self.profile_path.exists():
             self.profile_path.write_text(text, encoding="utf-8")
-        completed = subprocess.run([self.command, "--no-auto-update", "--cwd", str(self.workspace), "inspect", "--json"],
+        completed = subprocess.run(windows_process_command([self.command, "--no-auto-update", "--cwd", str(self.workspace), "inspect", "--json"]),
             cwd=self.workspace, env=self._prepare_runtime_environment(), capture_output=True,
             text=True, encoding="utf-8", timeout=20,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
