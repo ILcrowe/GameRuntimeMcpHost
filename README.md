@@ -14,39 +14,54 @@ MCP client
 
 The host owns transport and published tool argument validation. The game adapter owns authorization, legal-action validation, game rules, and authoritative mutation.
 
-## Two implementations
+## Parts
 
-| Implementation | Location | Purpose |
+| Part | Location | Purpose |
 |---|---|---|
-| Python host | `src/game_runtime_mcp_host.py` | The reference for behavior. Needs Python 3.10+ |
-| Single executable | `rust/` → `game-runtime-mcp-host.exe` | Distribution that runs without Python. Windows x64 |
+| MCP host | `rust/` → `game-runtime-mcp-host.exe` | The host between the AI client and the game. One executable, Windows x64, no Python |
+| External agent session adapters | `src/game_runtime_*_session.py` | The side where the game calls Codex or Grok. Needs Python 3.10+ |
 
-- The Python host run on Python 3.12.0 is the reference. The executable is a port that takes the same command-line options and environment variables, returns the same MCP responses, and sends the same requests to the runtime.
-- If the two answer differently, the executable is wrong. The only exceptions are the "Known differences" listed in [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md).
-- A change to host behavior is made in both implementations. `tests/parity` feeds the same input to both and compares the responses and the requests the runtime received.
+- Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then the MCP host ships as the executable only. The source of the Python host is at the `v0.6.0` tag.
+- The answers of the executable are checked against the frozen answers in `tests/parity`.
 - Getting it, building it, a registration example, and how it is verified: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md)
 - Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory).
-- Not included in the executable: the external agent session adapters (`game_runtime_*_session.py`) and the game-side scripts that use them. Those still need Python.
+- Not included in the executable: the external agent session adapters and the game-side scripts that use them.
 
 ## Requirements
 
-- Python 3.10+ (not needed when you use the single executable)
+- Windows x64 (the MCP host executable)
+- Python 3.10+ (only for the external agent session adapters and the test tooling)
 - MCP-compatible client
 - Game runtime adapter that publishes a session descriptor and handles the RPC contract
 - Host and runtime on the same machine
 
 ## Install
 
+Download `game-runtime-mcp-host.exe` from a GitHub release, or build it:
+
 ```powershell
 git clone https://github.com/ILcrowe/GameRuntimeMcpHost.git
-cd GameRuntimeMcpHost
-python -m pip install -e .
+cd GameRuntimeMcpHost\rust
+cargo build --release
+# rust\target\release\game-runtime-mcp-host.exe
+```
 
-game-runtime-mcp-host --help
+Only when you use the external agent session adapters (Python):
+
+```powershell
+python -m pip install -e .
+```
+
+Check:
+
+```powershell
+.\rust\target\release\game-runtime-mcp-host.exe --help
 python -m unittest discover -s tests -v
 ```
 
 ## Quick start
+
+`game-runtime-mcp-host` in the examples below is the executable (`game-runtime-mcp-host.exe`). Write its full path when it is not on PATH.
 
 ```powershell
 game-runtime-mcp-host `
@@ -190,28 +205,19 @@ Details: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 {
   "mcpServers": {
     "game_runtime": {
-      "command": "python",
+      "command": "C:/path/to/game-runtime-mcp-host.exe",
       "args": [
-        "-X",
-        "utf8",
-        "C:/path/to/GameRuntimeMcpHost/src/game_runtime_mcp_host.py",
         "--session-name",
         "game-runtime-mcp-session.json",
         "--session-product",
         "UnityGameRuntime",
         "--tools-file",
         "C:/path/to/GameRuntimeMcpHost/examples/unity/game-runtime.tools.json"
-      ],
-      "env": {
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUTF8": "1"
-      }
+      ]
     }
   }
 }
 ```
-
-For the single executable, put the path of `game-runtime-mcp-host.exe` in `command` and drop `python`, `-X utf8`, the host script path, and `env`. The other arguments stay the same. Example: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#use)
 
 Open a new client session after changing MCP registration or project-local skills.
 
@@ -270,11 +276,11 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (the reference version for the single executable)
+Python 3.12.0 (the version that generates the standard library tables)
 check that the generated tables match the repository
 cargo test
 cargo build
-parity between the Python host and the single executable
+compare the answers of the executable with the frozen answers
 ```
 
 Local run:
@@ -284,7 +290,7 @@ python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover` skips the parity test (`tests/parity`) unless Python is 3.12.0 and the executable is built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
+`unittest discover` skips the checks that start the executable (`tests/parity` and part of the Unity input sample) when the executable is not built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
 
 ## Scope
 

@@ -2,7 +2,7 @@
 
 [한국어](NATIVE_HOST.ko.md)
 
-The MCP host without Python: the Python host (`src/game_runtime_mcp_host.py`) ported to Rust as one executable.
+The MCP host without Python: one executable written in Rust. Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then this executable is the only MCP host.
 
 ```text
 MCP client
@@ -46,7 +46,7 @@ cargo build --release
 
 ## Use
 
-The command-line options and environment variables are the same as the Python host's (see "Quick start" and "Environment variables" in the [README](../README.md)). Put the path of the executable where `python -X utf8 …\game_runtime_mcp_host.py` was. `PYTHONIOENCODING` and `PYTHONUTF8` are not needed.
+The command-line options and environment variables are listed under "Quick start" and "Environment variables" in the [README](../README.md).
 
 ```json
 {
@@ -78,7 +78,7 @@ The tool manifest (`--tools-file`) is not inside the executable. Point it at a f
 
 ## Image results
 
-When the game returns a PNG, the executable appends it as MCP image content (`type: image`), so the AI sees the screen as a picture instead of text. The Python host does not have this.
+When the game returns a PNG, the executable appends it as MCP image content (`type: image`), so the AI sees the screen as a picture instead of text.
 
 The image can arrive in two ways.
 
@@ -101,13 +101,11 @@ The image can arrive in two ways.
 - The file must have an absolute path ending in `.png`, start with the PNG signature and be at most 3 MiB (4 MiB as base64). An image inside the answer has the same limit
 - When the image cannot be attached, the command result stays successful and `Image not attached: <reason>.` is appended as text
 - Failed answers (`ok` is false) and answers without the marker go out byte for byte as before
-- The executable does not start when `resultImagePath` is an empty string or not a string. The Python host does not read this field
+- The executable does not start when `resultImagePath` is an empty string or not a string
 
-## What "the same behavior" means
+## The reference for behavior
 
-The reference is **the Python host run on Python 3.12.0 the way the README runs it (`python -X utf8`, `PYTHONUTF8=1`)**.
-
-For the same input, these must be the same:
+The reference is the set of frozen answers in `tests/parity/expected_records.txt`. For the same input, these must match it:
 
 ```text
 the bytes written to stdout (MCP responses, error text, the \r\n line ends)
@@ -116,62 +114,60 @@ the exit code
 which session descriptor is chosen, and when the host searches again and resends
 ```
 
-A difference is a defect in the executable. The only exceptions are the "Known differences" below.
+The frozen answers are what the 0.6.0 executable returned. Through 0.6.0 the reference was the Python host run on Python 3.12.0, and the executable was built to give the same answers. That is why error sentences and request headers still have the shape that Python's `urllib`, `http.client` and `json` produced. The source of the Python host is at the `v0.6.0` tag.
 
-The Python host run on another Python version (3.10, 3.13, and so on) can differ by as much as that version's standard library differs from 3.12.0. Examples: when and with which sentence an IPv6 address that embeds an IPv4 address is refused (no version connects to it), details of URL parsing, and the Unicode version.
+## Differences from the Python host (through 0.6.0)
 
-## Known differences
-
-| Input | Python host (3.12.0) | Single executable |
+| Input | Python host (through 0.6.0, on Python 3.12.0) | Single executable |
 |---|---|---|
 | JSON nested deeper than 1,000 levels (messages, runtime responses) | Reads up to 1,497 levels counting the whole message | Reads up to 1,000 levels. Past that it answers `-32603` with the same sentence as Python. The sentence names whether the value at that depth was an array or an object, so one word can differ when the two alternate |
 | The `User-Agent` the runtime receives | `Python-urllib/3.12` | `game-runtime-mcp-host/<version>` |
 | `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
 | A PNG in the runtime answer (`result.mimeType` is `image/png` with `base64`, or the manifest's `resultImagePath`) | Returns the answer as one text. Does not read `resultImagePath` | Appends it as an image. See "Image results" above |
 
-The connection boundary is the same in both: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
+The connection boundary: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
 
-`https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process comparison yet. The single executable uses Windows SChannel and the Python host uses OpenSSL. Both are written to give the same fixed error sentences, but they have not been compared against a real TLS server. The Python host's `https` path is covered by `tests/host/test_host_tls.py`, which runs a local TLS server. For the single executable, unit tests cover the checks before connecting, the ClientHello it sends (TLS 1.2, ECDHE with AES-GCM only, no server name) and the result of a failed handshake. `https` in the single executable needs Windows 10 version 1809 or later.
+`https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process check yet. The executable uses Windows SChannel. Unit tests cover the checks before connecting, the first hello (TLS 1.2 only, ECDHE + AES-GCM suites only, no server name) and the results of a failed connection, but the executable has not been run against a real TLS server. `https` needs Windows 10 1809 or later.
 
-The depth-limit inputs and the PNG-inside-the-answer input are listed in machine-readable form in `tests/parity/known_differences.py`. The parity test also checks that these inputs really are answered differently and that the executable answers as written above. When a difference goes away the test fails, so remove it from both places together. For `User-Agent` only the value is masked and the rest of the request is compared byte for byte. For `--help` only the exit code is compared, and stderr is not compared.
+`User-Agent` is masked and the rest of the request is compared byte for byte. `--help` is compared by exit code only, and stderr is not compared. The sentence Windows writes after `[WinError N]` depends on the display language, so only the number is compared.
 
 ## Verification
 
-Three layers. All are generated and run on the reference version (Python 3.12.0).
+Three layers.
 
-| Layer | Location | What it holds | Cases |
+| Layer | Location | What it holds | Count |
 |---|---|---|---|
-| Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random input: name matching (fnmatch), paths, the user folder, the endpoint check, URL parsing, redirect URLs, case conversion | 7,119 |
-| Call table | `rust/testdata/python312_calls.jsonl` | The call path of the Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome). Includes inputs that lower the response limit to check its edge | 2,124 |
-| Process parity | `tests/parity` | Both implementations started for real, given the same input in the same folder against the same fake runtime, with stdout and the requests the runtime received compared. For the connection-boundary inputs it also checks that both answer as `SECURITY.md` says | 1,359 (3 of them known differences) |
+| Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random inputs: name matching (fnmatch), paths, the user folder, endpoint checks, address parsing, redirect addresses, case conversion | 7,119 |
+| Call table | `rust/testdata/python312_calls.jsonl` | The call path of the 0.6.0 Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome). Frozen at 0.6.0. The tool that made it left the repository with the Python host | 2,124 |
+| Process check | `tests/parity` | Starts the executable in front of a fake runtime, feeds it inputs, and compares stdout and the requests the runtime received with the frozen answers (`expected_records.txt`). For the connection boundary inputs it also checks that the answers are the ones written in `SECURITY.md` | 1,358 |
 
 ```powershell
 # Rust unit tests (they include both tables)
 cd rust
 cargo test --release
 
-# Process parity. Build the executable first
+# Process check. Build the executable first
 cargo build --release
 cd ..\tests
-py -3.12 -X utf8 -m unittest parity.test_parity -v
+python -X utf8 -m unittest parity.test_parity -v
 ```
 
-- The parity test is skipped when Python is not 3.12.0 or the executable is missing. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead of skipping.
+- The tooling of the process check is Python (the fake runtime and the input groups). The check is skipped when the executable is not built. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead.
 - `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location.
-- `GAME_RUNTIME_MCP_PARITY_SELFCHECK=1` compares the Python host with itself, which checks the parity tooling.
-- During development, `py -3.12 -X utf8 -m parity --candidate native [--only group] [--case input]` (run in `tests`) shows the differences and both records directly.
+- The fake runtime listens on ports 38611 to 38615 of `127.0.0.1`. The ports are fixed because the port number is part of the answers. The check cannot start while another program holds one of them.
+- During development, `python -X utf8 -m parity [--only group] [--case input]` (in `tests`) shows the differences and the records directly.
+- A record longer than 20,000 characters is stored in the frozen answers as its length and SHA-256 only.
 
-Regenerating the tables:
+Regenerating the standard library tables:
 
 ```powershell
 py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
 py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
-py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
 ```
 
-`--scale N` multiplies the random input by N. The repository keeps the tables at the default size.
+These tables record values from the CPython 3.12 standard library, so they are made with Python 3.12. `--scale N` multiplies the number of random inputs. The repository keeps the tables made at the default size.
 
-GitHub Actions runs, on Python 3.12.0: a check that the tables match the ones in the repository, the Rust unit tests, the build, and the process parity. Pushing a tag that starts with `v` attaches the executable that passed the same checks, and its SHA-256, to a **draft** release. A person publishes it.
+GitHub Actions runs, on Python 3.12.0: the check that the standard library tables match the repository, the Rust unit tests, the build and the process check. Pushing a tag that starts with `v` attaches an executable that passed the same checks, with its SHA-256, to a **draft** release. A person publishes it.
 
 ## Source layout
 
@@ -187,19 +183,17 @@ GitHub Actions runs, on Python 3.12.0: a check that the tables match the ones in
 
 ## Changing host behavior
 
-1. Change the Python host.
-2. Port the same behavior to `rust/src`.
-3. Add input that shows the new behavior to a group in `tests/parity`.
+1. Change `rust/src`.
+2. Add inputs that show the new behavior to a group in `tests/parity`.
+3. In `tests`, freeze the answers again with `python -X utf8 -m parity --freeze` and check with `git diff` that only the intended lines changed.
 4. If the use of the standard library changed, regenerate the tables.
-5. Run the three verification layers above.
-
-Behavior that is different on purpose goes into `tests/parity/known_differences.py` and the table in this document, with the reason.
+5. Run the three layers above.
 
 ## Measurements
 
-Windows 11, a fake runtime on the same machine (a Python socket server), an explicit session file, Python 3.12.0. Medians.
+Windows 11, a fake runtime on the same machine (a Python socket server), an explicit session file. Medians. The Python host column is the implementation that was in the repository through 0.6.0, run on Python 3.12.0.
 
-| Item | Python host | Single executable |
+| Item | Python host (through 0.6.0) | Single executable |
 |---|---|---|
 | Process start to the `initialize` response (25 runs) | 90 ms | 4 ms |
 | One `tools/call` (300 calls) | 13 ms | 0.5 ms |
@@ -219,5 +213,5 @@ The time the runtime takes to handle a command is not included. A real game adds
 - Running on Windows 10 or on ARM64 Windows
 - Paths longer than 260 characters, symbolic links (junctions are covered by the parity test), descriptors on network drives
 - What SmartScreen does when the file is run from Explorer
-- Running on a machine with the Windows system proxy turned on (the proxy environment variable is covered by the parity test, and a unit test checks that the Python host never looks up the system proxy settings)
+- Running on a machine with the Windows system proxy turned on (the executable connects its own sockets and reads no proxy setting; the proxy environment variables are covered by the process check)
 - How Korean text shows when stdin and stdout are a console instead of pipes

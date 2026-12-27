@@ -1,7 +1,7 @@
 [project]
 name = "game-runtime-mcp-host"
 version = "0.6.0"
-description = "Dependency-free MCP runtime host with CLI-backed external-agent session adapters"
+description = "CLI-backed external-agent session adapters for Game Runtime MCP Host (the host itself ships as a single executable)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -23,16 +23,12 @@ Repository = "https://github.com/ILcrowe/GameRuntimeMcpHost"
 Issues = "https://github.com/ILcrowe/GameRuntimeMcpHost/issues"
 Changelog = "https://github.com/ILcrowe/GameRuntimeMcpHost/blob/main/CHANGELOG.md"
 
-[project.scripts]
-game-runtime-mcp-host = "game_runtime_mcp_host:main"
-
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = [
-  "game_runtime_mcp_host",
   "game_runtime_agent_session",
   "game_runtime_codex_session",
   "game_runtime_grok_session",

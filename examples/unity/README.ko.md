@@ -4,7 +4,7 @@
 
 실행 중인 Unity Player와 `GameRuntimeMcpHost`를 연결하고, 범용 진단과 게임 플레이 명령을 하나의 Bridge에서 제공하는 샘플. 패키지로 참조하거나 복사해 사용.
 
-원본 설계의 핵심 구조 유지: LLM Client → Python Host → 로컬 HTTP RPC → Unity 메인 스레드 → 게임 로직.
+원본 설계의 핵심 구조 유지: LLM Client → MCP Host → 로컬 HTTP RPC → Unity 메인 스레드 → 게임 로직.
 
 ## 전체 구조
 
@@ -124,11 +124,7 @@ Boot Scene
 4. 제어 대상에 `SampleGameRuntimeHandler` 추가
 5. `Controlled Entity` 연결
 6. 상호작용 대상에 Collider와 `SampleRuntimeMcpInteractable` 추가
-7. Host 설치
-
-```powershell
-python -m pip install -e .
-```
+7. Host 준비: GitHub Release의 `game-runtime-mcp-host.exe`를 받거나 `rust` 폴더에서 `cargo build --release`로 빌드 ([`docs/NATIVE_HOST.ko.md`](../../docs/NATIVE_HOST.ko.md))
 
 ## Host 실행
 
@@ -153,7 +149,7 @@ Unity Play Mode 또는 Desktop Player 시작 시 `Application.persistentDataPath
 4. 저장소 루트에서 호스트를 실행합니다. 여러 게임이 실행 중이면 `--session-file`에 대상 세션 파일의 절대 경로를 지정하세요.
 
 ```powershell
-python src/game_runtime_mcp_host.py --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file examples/unity/runtime-input.tools.json
+game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file examples/unity/runtime-input.tools.json
 ```
 
 ### 기존 진단 도구와 함께 사용
@@ -166,7 +162,7 @@ $extra = Get-Content examples/unity/runtime-input.tools.json -Raw | ConvertFrom-
 $base.tools = @($base.tools) + @($extra.tools)
 $combined = New-TemporaryFile
 $base | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $combined.FullName -Encoding utf8NoBOM
-python src/game_runtime_mcp_host.py --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file $combined.FullName
+game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game-runtime-mcp-session.json --tools-file $combined.FullName
 ```
 
 ### 호출 순서와 결과
@@ -196,9 +192,7 @@ python src/game_runtime_mcp_host.py --session-product UnityGameRuntime --session
 
 ```powershell
 codex mcp add unity_game_runtime `
-  --env PYTHONIOENCODING=utf-8 `
-  --env PYTHONUTF8=1 `
-  -- python -X utf8 C:\path\to\GameRuntimeMcpHost\src\game_runtime_mcp_host.py `
+  -- C:\path\to\game-runtime-mcp-host.exe `
   --session-name game-runtime-mcp-session.json `
   --session-product UnityGameRuntime `
   --tools-file C:\path\to\GameRuntimeMcpHost\examples\unity\game-runtime.tools.json

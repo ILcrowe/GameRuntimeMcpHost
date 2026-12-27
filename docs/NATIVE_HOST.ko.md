@@ -2,7 +2,7 @@
 
 [English](NATIVE_HOST.md)
 
-Python 없이 쓰는 MCP Host. Python Host(`src/game_runtime_mcp_host.py`)를 Rust로 옮긴 실행 파일 하나.
+Python 없이 쓰는 MCP Host. Rust로 만든 실행 파일 하나. 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)가 함께 있었고, 그 뒤로는 이 실행 파일이 유일한 MCP Host다.
 
 ```text
 MCP Client
@@ -46,7 +46,7 @@ cargo build --release
 
 ## 사용
 
-명령행 옵션과 환경 변수는 Python Host와 같다([README](../README.ko.md)의 "빠른 시작"·"환경 변수"). `python -X utf8 …\game_runtime_mcp_host.py` 자리에 실행 파일 경로를 넣는다. `PYTHONIOENCODING`·`PYTHONUTF8`은 필요 없다.
+명령행 옵션과 환경 변수는 [README](../README.ko.md)의 "빠른 시작"·"환경 변수"에 있다.
 
 ```json
 {
@@ -78,7 +78,7 @@ Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임�
 
 ## 그림 결과
 
-게임이 PNG를 돌려주면 실행 파일은 그것을 MCP 그림(`type: image`)으로 덧붙인다. AI가 화면을 글자가 아니라 그림으로 본다. Python Host에는 없는 기능이다.
+게임이 PNG를 돌려주면 실행 파일은 그것을 MCP 그림(`type: image`)으로 덧붙인다. AI가 화면을 글자가 아니라 그림으로 본다.
 
 그림이 오는 길은 둘이다.
 
@@ -101,13 +101,11 @@ Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임�
 - 읽는 파일은 절대 경로이고 `.png`로 끝나며 PNG 서명으로 시작하고 3 MiB(base64 4 MiB) 이하여야 한다. 답 안에 든 그림도 같은 상한을 쓴다
 - 붙이지 못하면 명령 결과는 성공 그대로 두고 `Image not attached: <이유>.`를 글로 덧붙인다
 - 실패한 답(`ok`가 거짓)과 표시가 없는 답은 지금까지와 같은 바이트로 나간다
-- `resultImagePath`가 빈 글자이거나 글자가 아니면 실행 파일은 시작하지 않는다. Python Host는 이 칸을 읽지 않는다
+- `resultImagePath`가 빈 글자이거나 글자가 아니면 실행 파일은 시작하지 않는다
 
-## 같은 동작의 기준
+## 동작의 기준
 
-기준은 **Python 3.12.0에서 README의 방식(`python -X utf8`, `PYTHONUTF8=1`)으로 돌린 Python Host**다.
-
-같은 입력에서 아래가 같아야 한다.
+기준은 `tests/parity/expected_records.txt`에 굳혀 둔 답이다. 같은 입력에서 아래가 그 답과 같아야 한다.
 
 ```text
 stdout에 쓰는 바이트 (MCP 응답, 오류 문장, 줄 끝 \r\n 포함)
@@ -116,62 +114,60 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 어느 Session Descriptor를 고르는가, 언제 다시 탐색하고 재전송하는가
 ```
 
-다르면 실행 파일의 결함이다. 예외는 아래 "알고 두는 차이"뿐이다.
+굳혀 둔 답은 0.6.0의 실행 파일이 낸 답이다. 0.6.0까지는 Python 3.12.0에서 돌린 Python Host가 기준이었고, 실행 파일은 그 답과 같게 만든 것이다. 그래서 오류 문장과 요청 헤더가 Python의 `urllib`·`http.client`·`json`이 내던 모양 그대로다. Python Host의 소스는 `v0.6.0` 태그에 있다.
 
-Python의 다른 판(3.10, 3.13 등)에서 돌린 Python Host와는 그 판의 표준 라이브러리가 3.12.0과 다른 만큼 다를 수 있다. 예: IPv4를 품은 IPv6 주소를 거절하는 시점과 문장(어느 판에서도 그 주소로 연결하지는 않는다), 주소 해석의 세부, 유니코드 판.
+## Python Host(0.6.0까지)와 다른 점
 
-## 알고 두는 차이
-
-| 입력 | Python Host (3.12.0) | 단일 실행 파일 |
+| 입력 | Python Host (0.6.0까지, Python 3.12.0) | 단일 실행 파일 |
 |---|---|---|
 | 1,000단계보다 깊게 겹친 JSON (메시지, Runtime 응답) | 메시지 전체 기준 1,497단계까지 읽는다 | 1,000단계까지 읽는다. 넘으면 Python과 같은 문장의 `-32603`. 그 깊이의 값이 배열이냐 객체냐가 문장에 들어가므로 번갈아 겹친 입력에서는 낱말 하나가 다를 수 있다 |
 | Runtime이 받는 `User-Agent` | `Python-urllib/3.12` | `game-runtime-mcp-host/<버전>` |
 | `--help` 출력과 stderr 문구 | argparse 도움말, 오류는 traceback | 프로그램 이름이 `game-runtime-mcp-host`인 도움말(환경 변수 안내 포함), 오류는 한 줄. 종료 코드는 같다 |
 | Runtime 답에 든 PNG (`result.mimeType`이 `image/png`이고 `base64`가 있음, 또는 Manifest의 `resultImagePath`) | 답을 글 하나로 돌려준다. `resultImagePath`는 읽지 않는다 | 그림으로 덧붙인다. 위 "그림 결과" |
 
-연결 경계는 두 구현이 같다: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 대조하는 입력과 기대 답은 `tests/parity/cases_boundary.py`.
+연결 경계: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 입력과 기대 답은 `tests/parity/cases_boundary.py`.
 
-`https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 대조에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을, Python Host는 OpenSSL을 쓴다. 두 구현이 같은 고정 문장을 내도록 만들었지만 실제 TLS 서버에 붙여 견주지는 않았다. Python Host의 `https`는 로컬 TLS 서버를 띄운 `tests/host/test_host_tls.py`가 확인하고, 실행 파일은 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인한다. 실행 파일의 `https`는 Windows 10 1809 이상이 필요하다.
+`https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 검사에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을 쓴다. 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인하지만 실제 TLS 서버에 붙여 보지는 않았다. `https`는 Windows 10 1809 이상이 필요하다.
 
-깊이 한도 입력과 답 안에 든 PNG 입력은 `tests/parity/known_differences.py`에 기계가 읽는 꼴로 적혀 있다. 대조 테스트는 그 입력들이 실제로 다르게 답하는지와 실행 파일의 답이 위와 같은지도 확인한다. 차이가 없어지면 테스트가 실패하므로 두 곳에서 함께 지운다. `User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 비교한다. `--help`는 종료 코드만 비교하고, stderr는 비교하지 않는다.
+`User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 견준다. `--help`는 종료 코드만 견주고 stderr는 견주지 않는다. Windows가 지어 주는 오류 문장(`[WinError N]` 뒤)은 표시 언어에 따라 달라 번호까지만 견준다.
 
 ## 검증
 
-세 겹으로 확인한다. 모두 기준 판(Python 3.12.0)에서 만들고 돌린다.
+세 겹으로 확인한다.
 
 | 겹 | 위치 | 내용 | 건수 |
 |---|---|---|---|
 | 표준 라이브러리 정답 표 | `rust/testdata/python312_vectors.txt` | Python 표준 라이브러리에 무작위 입력을 넣어 나온 값. 이름 맞추기(fnmatch), 경로, 사용자 폴더, endpoint 검사, 주소 해석, Redirect 주소, 대소문자 바꾸기 | 7,119 |
-| 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | Python Host의 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과). 응답 상한을 낮춰 그 경계를 확인하는 입력 포함 | 2,124 |
-| 프로세스 대조 | `tests/parity` | 두 구현을 실제로 띄워 같은 폴더·같은 가짜 Runtime에 같은 입력을 넣고 stdout과 Runtime이 받은 요청을 비교. 연결 경계 입력은 두 구현의 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,359 (알고 두는 차이 3 포함) |
+| 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | 0.6.0의 Python Host 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과). 0.6.0에서 굳힌 표이고, 다시 만드는 도구는 Python Host와 함께 저장소에서 뺐다 | 2,124 |
+| 프로세스 검사 | `tests/parity` | 실행 파일을 실제로 띄워 가짜 Runtime 앞에서 입력을 넣고, stdout과 Runtime이 받은 요청을 굳혀 둔 답(`expected_records.txt`)과 견준다. 연결 경계 입력은 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,358 |
 
 ```powershell
 # Rust 단위 테스트 (정답 표 두 개 대조 포함)
 cd rust
 cargo test --release
 
-# 프로세스 대조. 실행 파일을 먼저 빌드한다
+# 프로세스 검사. 실행 파일을 먼저 빌드한다
 cargo build --release
 cd ..\tests
-py -3.12 -X utf8 -m unittest parity.test_parity -v
+python -X utf8 -m unittest parity.test_parity -v
 ```
 
-- 대조 테스트는 Python 3.12.0이 아니거나 실행 파일이 없으면 건너뛴다. `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
+- 프로세스 검사의 도구는 Python이다(가짜 Runtime과 입력 묶음). 실행 파일이 없으면 건너뛰고, `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
 - 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정
-- `GAME_RUNTIME_MCP_PARITY_SELFCHECK=1`은 Python Host끼리 대조해 대조 도구 자체를 확인
-- 개발 중에는 `py -3.12 -X utf8 -m parity --candidate native [--only 묶음] [--case 입력]`으로 다름과 두 구현의 기록을 바로 본다 (`tests` 폴더에서)
+- 가짜 Runtime은 `127.0.0.1`의 38611~38615 포트를 쓴다. 포트 번호가 답에 들어가므로 정해 둔 값이다. 다른 프로그램이 쓰고 있으면 검사를 시작하지 못한다
+- 개발 중에는 `python -X utf8 -m parity [--only 묶음] [--case 입력]`으로 다름과 기록을 바로 본다 (`tests` 폴더에서)
+- 20,000자를 넘는 기록은 굳혀 둔 답 파일에 길이와 SHA-256만 적혀 있다
 
-정답 표 다시 만들기:
+표준 라이브러리 정답 표 다시 만들기:
 
 ```powershell
 py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
 py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
-py -3.12 -X utf8 rust\tools\make_call_vectors.py    # rust\testdata\python312_calls.jsonl
 ```
 
-`--scale N`을 주면 무작위 입력이 N배가 된다. 저장소에는 기본 크기로 만든 표를 둔다.
+CPython 3.12 표준 라이브러리의 값을 적는 표라 Python 3.12로 만든다. `--scale N`을 주면 무작위 입력이 N배가 된다. 저장소에는 기본 크기로 만든 표를 둔다.
 
-GitHub Actions는 Python 3.12.0에서 정답 표가 저장소의 것과 같은지, Rust 단위 테스트, 빌드, 프로세스 대조를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
+GitHub Actions는 Python 3.12.0에서 표준 라이브러리 정답 표가 저장소의 것과 같은지, Rust 단위 테스트, 빌드, 프로세스 검사를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
 
 ## 소스 구성
 
@@ -187,19 +183,17 @@ GitHub Actions는 Python 3.12.0에서 정답 표가 저장소의 것과 같은�
 
 ## Host 동작을 바꿀 때
 
-1. Python Host를 고친다
-2. 같은 동작을 `rust/src`에 옮긴다
-3. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
+1. `rust/src`를 고친다
+2. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
+3. `tests` 폴더에서 `python -X utf8 -m parity --freeze`로 답을 다시 굳히고, 바뀐 줄이 의도한 것뿐인지 `git diff`로 확인한다
 4. 표준 라이브러리 쓰임이 바뀌었으면 정답 표를 다시 만든다
 5. 위 검증 세 겹을 돌린다
 
-일부러 다르게 두는 동작은 `tests/parity/known_differences.py`와 이 문서의 표에 이유와 함께 적는다.
-
 ## 측정
 
-Windows 11, 같은 PC의 가짜 Runtime(Python 소켓 서버), Session 파일 지정, Python 3.12.0 기준. 가운데 값.
+Windows 11, 같은 PC의 가짜 Runtime(Python 소켓 서버), Session 파일 지정. 가운데 값. Python Host 열은 0.6.0까지 저장소에 있던 구현을 Python 3.12.0으로 돌린 값이다.
 
-| 항목 | Python Host | 단일 실행 파일 |
+| 항목 | Python Host (0.6.0까지) | 단일 실행 파일 |
 |---|---|---|
 | 프로세스 시작부터 `initialize` 응답까지 (25회) | 90 ms | 4 ms |
 | `tools/call` 한 번 (300회) | 13 ms | 0.5 ms |
@@ -219,5 +213,5 @@ Runtime이 명령을 처리하는 시간은 들어 있지 않다. 실제 게임�
 - Windows 10, ARM64 Windows에서의 실행
 - 260자를 넘는 경로, 심볼릭 링크(정션은 대조함), 네트워크 드라이브에 있는 Descriptor
 - 탐색기에서 직접 실행할 때의 SmartScreen 동작
-- Windows 시스템 프록시가 켜진 기기에서의 실행 (프록시 환경 변수는 대조하고, Python Host가 시스템 프록시 설정을 조회하지 않는 것은 단위 테스트로 확인함)
+- Windows 시스템 프록시가 켜진 기기에서의 실행 (실행 파일은 소켓에 직접 연결하고 프록시 설정을 읽지 않는다. 프록시 환경 변수가 있을 때의 동작은 프로세스 검사로 확인함)
 - stdin·stdout이 파이프가 아니라 콘솔일 때의 한글 표시

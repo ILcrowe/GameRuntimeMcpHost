@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(patterns(".hidden"), [".hidden", ".hidden-*"]);
     }
 
-    /// `tools/make_call_vectors.py`가 Python Host의 `RuntimeClient`를 가짜 소켓으로 돌려 적은 표.
+    /// 0.6.0의 Python Host `RuntimeClient`를 가짜 소켓으로 돌려 적은 표. 0.6.0에서 굳혔고 만드는 도구는 저장소에 없다.
     const CALLS: &str = include_str!("../../testdata/python312_calls.jsonl");
 
     #[test]

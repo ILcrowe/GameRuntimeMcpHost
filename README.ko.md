@@ -14,43 +14,54 @@ MCP Client
 
 Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권한, 게임 규칙, 권위 상태 변경은 게임 소유 Adapter의 책임.
 
-## 구현 두 가지
+## 구성
 
-| 구현 | 위치 | 용도 |
+| 부품 | 위치 | 용도 |
 |---|---|---|
-| Python Host | `src/game_runtime_mcp_host.py` | 동작의 기준. Python 3.10+ 필요 |
-| 단일 실행 파일 | `rust/` → `game-runtime-mcp-host.exe` | Python 없이 쓰는 배포본. Windows x64 |
+| MCP Host | `rust/` → `game-runtime-mcp-host.exe` | AI Client와 게임 사이의 Host. 실행 파일 하나, Windows x64, Python 불필요 |
+| 외부 Agent Session Adapter | `src/game_runtime_*_session.py` | 게임이 Codex·Grok을 부르는 쪽. Python 3.10+ 필요 |
 
-- 기준은 Python 3.12.0에서 돌린 Python Host. 실행 파일은 같은 명령행 옵션·환경 변수로 같은 MCP 응답을 내고 Runtime에 같은 요청을 보내는 옮김
-- 두 구현의 답이 다르면 실행 파일 쪽 결함. 예외는 [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)의 "알고 두는 차이" 목록뿐
-- Host 동작을 바꿀 때는 두 구현을 함께 수정. `tests/parity`가 같은 입력을 두 구현에 넣어 응답과 Runtime이 받은 요청을 대조
+- 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)가 함께 있었다. 그 뒤로 MCP Host는 실행 파일만 제공한다. Python Host의 소스는 `v0.6.0` 태그에 있다
+- 실행 파일의 답은 `tests/parity`가 굳혀 둔 답과 견줘 확인한다
 - 받기·빌드·등록 예·검증 방법: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)
 - 실행 파일에 들어가는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)
-- 실행 파일에 들어가지 않는 것: 외부 Agent Session Adapter(`game_runtime_*_session.py`)와 그것을 쓰는 게임 쪽 스크립트. 이쪽은 계속 Python 필요
+- 실행 파일에 들어가지 않는 것: 외부 Agent Session Adapter와 그것을 쓰는 게임 쪽 스크립트
 
 ## 요구사항
 
-- Python 3.10+ (단일 실행 파일을 쓰면 불필요)
+- Windows x64 (MCP Host 실행 파일)
+- Python 3.10+ (외부 Agent Session Adapter와 테스트 도구를 쓸 때만)
 - MCP 호환 Client
 - Session Descriptor 생성과 RPC 계약 처리가 가능한 게임 Runtime Adapter
 - Host와 Runtime의 동일 PC 실행
 
 ## 설치
 
+MCP Host는 GitHub Release의 `game-runtime-mcp-host.exe`를 받거나 직접 빌드한다.
+
 ```powershell
 git clone https://github.com/ILcrowe/GameRuntimeMcpHost.git
-cd GameRuntimeMcpHost
+cd GameRuntimeMcpHost\rust
+cargo build --release
+# rust\target\release\game-runtime-mcp-host.exe
+```
+
+외부 Agent Session Adapter(Python)를 쓸 때만:
+
+```powershell
 python -m pip install -e .
 ```
 
 검증:
 
 ```powershell
-game-runtime-mcp-host --help
+.\rust\target\release\game-runtime-mcp-host.exe --help
 python -m unittest discover -s tests -v
 ```
 
 ## 빠른 시작
+
+아래 예의 `game-runtime-mcp-host`는 실행 파일(`game-runtime-mcp-host.exe`)이다. PATH에 없으면 전체 경로로 적는다.
 
 명시적 Session 파일:
 
@@ -253,22 +264,15 @@ Native Session 연속성
 {
   "mcpServers": {
     "game_runtime": {
-      "command": "python",
+      "command": "C:/path/to/game-runtime-mcp-host.exe",
       "args": [
-        "-X",
-        "utf8",
-        "C:/path/to/GameRuntimeMcpHost/src/game_runtime_mcp_host.py",
         "--session-name",
         "game-runtime-mcp-session.json",
         "--session-product",
         "UnityGameRuntime",
         "--tools-file",
         "C:/path/to/GameRuntimeMcpHost/examples/unity/game-runtime.tools.json"
-      ],
-      "env": {
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUTF8": "1"
-      }
+      ]
     }
   }
 }
@@ -278,15 +282,11 @@ Codex 등록:
 
 ```powershell
 codex mcp add game_runtime `
-  --env PYTHONIOENCODING=utf-8 `
-  --env PYTHONUTF8=1 `
-  -- python -X utf8 C:\path\to\GameRuntimeMcpHost\src\game_runtime_mcp_host.py `
+  -- C:\path\to\game-runtime-mcp-host.exe `
   --session-name game-runtime-mcp-session.json `
   --session-product UnityGameRuntime `
   --tools-file C:\path\to\GameRuntimeMcpHost\examples\unity\game-runtime.tools.json
 ```
-
-단일 실행 파일은 `command`에 `game-runtime-mcp-host.exe` 경로를 넣고 `python`·`-X utf8`·Host 스크립트 경로와 `env`를 뺀다. 나머지 인자는 같다. 예: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#사용)
 
 등록·Skill 변경 뒤 새 Client Session.
 
@@ -359,11 +359,11 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (단일 실행 파일의 기준 판)
+Python 3.12.0 (표준 라이브러리 정답 표를 만드는 판)
 정답 표가 저장소의 것과 같은지 확인
 cargo test
 cargo build
-Python Host와 단일 실행 파일 대조
+실행 파일의 답을 굳혀 둔 답과 비교
 ```
 
 로컬:
@@ -373,7 +373,7 @@ python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover`는 Python 3.12.0이 아니거나 실행 파일을 빌드하지 않았으면 대조(`tests/parity`)를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
+`unittest discover`는 실행 파일을 빌드하지 않았으면 실행 파일을 띄우는 검사(`tests/parity`, Unity 입력 샘플의 일부)를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
 
 ## 문제 해결
 

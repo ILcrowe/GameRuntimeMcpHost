@@ -1,4 +1,4 @@
-"""입력 묶음을 구현별로 실행해 기록을 모은다."""
+"""입력 묶음을 단일 실행 파일에 넣어 기록을 모으고, 굳혀 둔 답을 읽고 쓴다."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import cases_boundary, cases_native, cases_protocol, cases_runtime
 from .fake_runtime import DeadPort, FakeRuntime
-from .harness import Runner
+from .harness import Runner, frozen
 
 GROUPS = (
     cases_protocol.GROUPS
@@ -18,11 +18,17 @@ GROUPS = (
     + cases_runtime.SLOW_GROUPS
 )
 
+EXPECTED = Path(__file__).with_name("expected_records.txt")
 
-def collect(implementations: list[str], groups=None, only: str | None = None) -> dict[str, dict]:
-    """구현마다 같은 폴더·같은 가짜 Runtime 포트에서 차례로 실행한 기록을 돌려준다.
+# 가짜 Runtime이 듣는 포트. 포트 번호가 답(오류 문장, Host 머리말)에 들어가므로 정해 둔다.
+# 다른 프로그램이 이 포트를 쓰고 있으면 검사를 시작하지 못한다.
+PORTS = {"A": 38611, "B": 38612, "C": 38613, "V6": 38614, "dead": 38615}
 
-    폴더와 포트가 같아야 경로·포트가 들어간 오류 문장까지 그대로 비교할 수 있다.
+
+def collect(groups=None, only: str | None = None) -> tuple[dict[str, dict], dict[str, str]]:
+    """입력 묶음을 실행해 (기록, 굳혀 둔 답과 견줄 글자 기록)을 돌려준다.
+
+    폴더 이름과 포트가 늘 같아야 경로·포트가 들어간 오류 문장까지 그대로 견줄 수 있다.
     """
 
     chosen = [
@@ -31,25 +37,43 @@ def collect(implementations: list[str], groups=None, only: str | None = None) ->
         if only is None or only in group.__name__
     ]
     work = Path(tempfile.mkdtemp(prefix="grmh-parity-")).resolve()
-    runtimes = {name: FakeRuntime(name) for name in "ABC"}
+    runtimes: dict[str, FakeRuntime] = {}
+    extras: dict = {}
     try:
-        runtimes["V6"] = FakeRuntime("V6", "::1")
-    except OSError:
-        pass
-    extras = {"dead": DeadPort()}
-    records: dict[str, dict] = {}
-    try:
-        for implementation in implementations:
-            runner = Runner(implementation, work, runtimes, extras)
-            try:
-                for group in chosen:
-                    group(runner)
-            finally:
-                runner.close_hosts()
-            records[implementation] = runner.records
+        for name in "ABC":
+            runtimes[name] = FakeRuntime(name, port=PORTS[name])
+        try:
+            runtimes["V6"] = FakeRuntime("V6", "::1", port=PORTS["V6"])
+        except OSError:
+            pass
+        extras["dead"] = DeadPort(PORTS["dead"])
+        runner = Runner("native", work, runtimes, extras)
+        try:
+            for group in chosen:
+                group(runner)
+        finally:
+            runner.close_hosts()
+        return runner.records, frozen(runner.records, work)
     finally:
         for runtime in runtimes.values():
             runtime.close()
-        extras["dead"].close()
+        if "dead" in extras:
+            extras["dead"].close()
         shutil.rmtree(work, ignore_errors=True)
-    return records
+
+
+def read_expected() -> dict[str, str]:
+    """굳혀 둔 답. 한 줄에 `입력 이름<TAB>기록`."""
+
+    expected: dict[str, str] = {}
+    with EXPECTED.open(encoding="utf-8") as stream:
+        for line in stream:
+            case, _, text = line.rstrip("\n").partition("\t")
+            expected[case] = text
+    return expected
+
+
+def write_expected(records: dict[str, str]) -> None:
+    with EXPECTED.open("w", encoding="utf-8", newline="\n") as stream:
+        for case, text in records.items():
+            stream.write(f"{case}\t{text}\n")

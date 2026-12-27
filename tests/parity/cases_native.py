@@ -1,7 +1,6 @@
-"""입력 묶음 4: 두 구현이 일부러 다르게 답하는 입력.
+"""입력 묶음 4: 단일 실행 파일이 0.6.0까지의 Python Host와 일부러 다르게 답하던 입력.
 
-여기 있는 입력은 답이 달라야 맞다. 이유와 단일 실행 파일이 내야 하는 답은
-`known_differences.KNOWN`에 입력 이름별로 적혀 있다.
+깊게 겹친 JSON과 답 안에 든 PNG다. 이유는 `docs/NATIVE_HOST.ko.md`에 적혀 있다.
 """
 
 from __future__ import annotations

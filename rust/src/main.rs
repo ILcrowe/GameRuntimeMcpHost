@@ -1,4 +1,7 @@
-//! Game Runtime MCP Host. Python Host(`src/game_runtime_mcp_host.py`)와 같은 동작을 하는 단일 실행 파일.
+//! Game Runtime MCP Host. 단일 실행 파일.
+//!
+//! 0.6.0까지 저장소에 있던 Python Host(`src/game_runtime_mcp_host.py`, `v0.6.0` 태그)와 같은 답을 내게 만들었다.
+//! 소스 곳곳의 "Python Host와 같다"는 주석은 그 구현을 가리킨다.
 //!
 //! stdin으로 MCP 메시지를 한 줄씩 받아 stdout으로 한 줄씩 답한다. 진단은 stderr로만 낸다.
 

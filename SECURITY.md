@@ -49,4 +49,3 @@ What the host does when the boundary is tested. In every case the call ends as a
 | A TLS handshake, a send or a read passes the time limit | `<urlopen error timed out>` while the TLS connection is being made or the request is being sent, `timed out` while the response is being read. The call is not sent again. |
 | An `https` endpoint names another machine, a proxy is configured, the runtime answers with a redirect or sends more than 64 MiB | The same results as for `http` above. |
 | A program running as the same user reads the session descriptor, or rewrites its endpoint to `http` | Not prevented. The host trusts the session descriptor. |
-| The Python host runs on a Python built without the `ssl` module and the endpoint is `https` | `Runtime endpoint uses https but this Python has no ssl module.` No connection. |

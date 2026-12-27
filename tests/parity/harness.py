@@ -1,35 +1,34 @@
-"""두 구현을 같은 조건으로 띄우고 결과를 기록·대조하는 도구.
+"""단일 실행 파일을 띄우고 결과를 기록해 굳혀 둔 답과 견주는 도구.
 
 기록 단위는 "입력 하나에 대해 Host가 stdout에 쓴 줄 전부(바이트 그대로)"와
-"그동안 가짜 Runtime이 받은 요청 전부"다. 두 구현의 기록이 같아야 한다.
+"그동안 가짜 Runtime이 받은 요청 전부"다. 기록은 `expected_records.txt`에 굳혀 둔 답과 같아야 한다.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
 from .fake_runtime import FakeRuntime, comparable_request
 
 REPO = Path(__file__).resolve().parents[2]
-PYTHON_HOST = REPO / "src" / "game_runtime_mcp_host.py"
 EXE_ENV = "GAME_RUNTIME_MCP_HOST_EXE"
 REQUIRED_ENV = "GAME_RUNTIME_MCP_PARITY_REQUIRED"
-SELFCHECK_ENV = "GAME_RUNTIME_MCP_PARITY_SELFCHECK"
 DEFAULT_EXE = REPO / "rust" / "target" / "release" / "game-runtime-mcp-host.exe"
 
-# 수정 시각을 고정해 두 구현이 같은 파일 상태를 보게 한다.
+# 수정 시각을 고정해 실행할 때마다 같은 파일 상태를 보게 한다.
 BASE_MTIME_NS = 1_700_000_000_000_000_000
 
 
 def native_executable() -> Path | None:
-    """대조할 실행 파일 경로. 없으면 None."""
+    """검사할 실행 파일 경로. 없으면 None."""
 
     configured = os.environ.get(EXE_ENV)
     candidate = Path(configured) if configured else DEFAULT_EXE
@@ -37,16 +36,10 @@ def native_executable() -> Path | None:
 
 
 def command(implementation: str) -> list[str]:
-    """구현 이름을 실행 명령으로 바꾼다.
+    """구현 이름을 실행 명령으로 바꾼다. 구현은 단일 실행 파일(`native`) 하나다."""
 
-    `python`은 지금 인터프리터, `python:<경로>`는 그 인터프리터로 Python Host를 띄운다.
-    그 밖의 이름은 단일 실행 파일이다.
-    """
-
-    if implementation == "python":
-        return [sys.executable, "-X", "utf8", str(PYTHON_HOST)]
-    if implementation.startswith("python:"):
-        return [implementation[len("python:"):], "-X", "utf8", str(PYTHON_HOST)]
+    if implementation != "native":
+        raise ValueError(f"unknown implementation: {implementation}")
     executable = native_executable()
     if executable is None:
         raise FileNotFoundError("native executable is not built")
@@ -56,7 +49,7 @@ def command(implementation: str) -> list[str]:
 def base_env(**extra: str | None) -> dict[str, str]:
     """Host 설정용 환경 변수와 프록시 환경 변수를 지운 환경.
 
-    두 구현 모두 프록시 설정을 쓰지 않는다. 그래도 실행하는 기기와 무관하게 같은 조건에서 돌도록 지우고,
+    Host는 프록시 설정을 쓰지 않는다. 그래도 실행하는 기기와 무관하게 같은 조건에서 돌도록 지우고,
     프록시 환경 변수가 있을 때의 동작은 그것만 보는 입력에서 따로 확인한다.
     값이 None인 이름은 환경에서 뺀다.
     """
@@ -68,10 +61,6 @@ def base_env(**extra: str | None) -> dict[str, str]:
         and key.upper()
         not in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"}
     }
-    env.update(
-        PYTHONUTF8="1",
-        PYTHONDONTWRITEBYTECODE="1",
-    )
     for key, value in extra.items():
         if value is None:
             env.pop(key, None)
@@ -229,7 +218,7 @@ def run_to_exit(
 
 
 class Runner:
-    """한 구현에 대해 입력 묶음을 실행하며 기록을 모은다."""
+    """입력 묶음을 실행하며 기록을 모은다."""
 
     def __init__(
         self,
@@ -249,7 +238,7 @@ class Runner:
     # 준비 ---------------------------------------------------------------------------------
 
     def fresh_dir(self, name: str) -> Path:
-        """구현마다 같은 경로를 비워서 다시 만든다. 경로가 같아야 오류 문장까지 비교된다."""
+        """같은 이름의 폴더를 비워서 다시 만든다. 경로가 같아야 오류 문장까지 비교된다."""
 
         path = self.work / name
         if path.exists():
@@ -317,19 +306,47 @@ def stdout_of(record: dict) -> bytes:
     return written if isinstance(written, bytes) else b"".join(written)
 
 
+# Windows가 지어 주는 오류 문장은 표시 언어에 따라 다르다. 번호까지만 견준다.
+_OS_MESSAGE = re.compile(r"""(\[WinError \d+\] )[^>"':]*""")
+# 이보다 긴 기록은 굳혀 둔 답 파일에 길이와 SHA-256만 적는다(가장 긴 두 입력이 수 MB다).
+_LONG_RECORD = 20000
+
+
+def frozen(records: dict, work: Path) -> dict[str, str]:
+    """기록을 입력마다 한 줄 글자로 바꾼다.
+
+    실행할 때마다 달라지는 작업 폴더 경로는 `<WORK>`로 적는다. 구분자 `\\`가 몇 겹으로 적혔든,
+    `/`로 적혔든 같은 경로로 본다. 포트는 `collect`가 정해진 번호를 쓰므로 그대로 둔다.
+    """
+
+    if not str(work).isascii():
+        raise ValueError("the work folder path must be ASCII to compare with the frozen answers; set TEMP to an ASCII path")
+    pattern = re.compile(
+        r"[\\/]+".join(re.escape(part.rstrip("\\/")) for part in work.parts), re.IGNORECASE
+    )
+    result: dict[str, str] = {}
+    for case, value in records.items():
+        text = _OS_MESSAGE.sub(r"\1<OS message>", pattern.sub("<WORK>", repr(value)))
+        if len(text) > _LONG_RECORD:
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            text = f"<{len(text)} characters, sha256 {digest}>"
+        result[case] = text
+    return result
+
+
 def differences(reference: dict, candidate: dict, limit: int = 400) -> list[str]:
-    """두 기록에서 다른 항목을 사람이 읽을 수 있는 줄로 돌려준다."""
+    """굳혀 둔 답(reference)과 이번 기록(candidate)에서 다른 항목을 사람이 읽을 수 있는 줄로 돌려준다."""
 
     found: list[str] = []
     for case in reference:
         if case not in candidate:
-            found.append(f"{case}: candidate has no record")
+            found.append(f"{case}: this run has no record")
             continue
         if reference[case] != candidate[case]:
             found.append(
-                f"{case}\n    python: {str(reference[case])[:limit]}\n    native: {str(candidate[case])[:limit]}"
+                f"{case}\n    expected: {str(reference[case])[:limit]}\n    actual  : {str(candidate[case])[:limit]}"
             )
     for case in candidate:
         if case not in reference:
-            found.append(f"{case}: reference has no record")
+            found.append(f"{case}: the frozen answers have no record")
     return found

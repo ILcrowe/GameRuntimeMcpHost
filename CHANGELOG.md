@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## 미출시
+
+- Python Host(`src/game_runtime_mcp_host.py`)를 저장소에서 뺌. MCP Host는 단일 실행 파일(`game-runtime-mcp-host.exe`)만 제공. Python Host가 든 마지막 판은 0.6.0(`v0.6.0` 태그). `pip install`이 만들던 `game-runtime-mcp-host` 명령도 없어짐. 외부 Agent Session Adapter(`game_runtime_*_session.py`)는 그대로 Python
+- `tests/parity`: 두 구현을 대조하던 검사를, 실행 파일의 답을 굳혀 둔 답(`expected_records.txt`, 0.6.0 실행 파일의 답 1,358건)과 견주는 검사로 바꿈. Python 판 조건(3.12.0) 없이 돌고, 가짜 Runtime은 정해 둔 포트(38611~38615)를 사용. 답을 다시 굳히는 명령은 `python -m parity --freeze`
+- Python Host의 단위 테스트(`tests/host`)와 호출 정답 표를 만드는 도구(`rust/tools/make_call_vectors.py`)를 뺌. 호출 정답 표(`rust/testdata/python312_calls.jsonl`)는 0.6.0에서 굳힌 것을 그대로 사용
+- Unity 입력 샘플 테스트(`tests/unity_sample/test_runtime_input.py`)가 실행 파일을 띄워 확인하게 바꿈
+
 ## 0.6.0 — 2026-12-27
 
 - Provider Session: Provider CLI가 `.cmd`·`.bat` 파일일 때 `cmd.exe`에 넘기는 명령줄을 직접 조립. 인자 안의 `"`, `&`, `|`, `%NAME%`가 명령이나 환경 변수로 읽히지 않고 적힌 그대로 전달. 줄바꿈이나 NUL이 든 인자는 `ValueError`로 거절(전에는 첫 줄바꿈에서 알림 없이 잘림). 경로에 공백이 있는 `.cmd`도 실행. `.exe`를 직접 실행하는 경우와 표준 입력으로 보내는 프롬프트는 그대로

@@ -127,7 +127,7 @@ class FakeRuntime:
     `refuse_request`를 두면 연결을 맺은 뒤 요청을 읽지 않고 그 값대로 한다.
     """
 
-    def __init__(self, name: str, address: str = "127.0.0.1", tls: Tls | None = None):
+    def __init__(self, name: str, address: str = "127.0.0.1", tls: Tls | None = None, port: int = 0):
         self.name = name
         self.address = address
         self.requests: list[dict] = []
@@ -144,7 +144,7 @@ class FakeRuntime:
         self._held: list[socket.socket] = []
         self._server: socket.socket | None = None
         self.port = 0
-        self._listen(0)
+        self._listen(port)
 
     # 듣기 ---------------------------------------------------------------------------------
 
@@ -407,9 +407,9 @@ def client_hello(record: bytes) -> dict:
 class DeadPort:
     """잡아 두기만 하고 듣지 않는 포트. 여기로 오는 연결은 거부된다."""
 
-    def __init__(self):
+    def __init__(self, port: int = 0):
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._socket.bind(("127.0.0.1", 0))
+        self._socket.bind(("127.0.0.1", port))
         self.port = self._socket.getsockname()[1]
 
     def close(self) -> None:

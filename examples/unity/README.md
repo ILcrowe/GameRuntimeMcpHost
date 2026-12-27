@@ -36,12 +36,10 @@ MCP client
 3. Add `SampleGameRuntimeHandler` to the controlled entity.
 4. Assign `Controlled Entity`.
 5. Add a Collider and `SampleRuntimeMcpInteractable` to a nearby test object.
-6. Install and start the host.
+6. Get the host (`game-runtime-mcp-host.exe` from a GitHub release, or `cargo build --release` in `rust`; see [`docs/NATIVE_HOST.md`](../../docs/NATIVE_HOST.md)) and start it.
 
 ```powershell
-python -m pip install -e .
-
-game-runtime-mcp-host `
+game-runtime-mcp-host.exe `
   --session-name game-runtime-mcp-session.json `
   --session-product UnityGameRuntime `
   --tools-file C:\path\to\GameRuntimeMcpHost\examples\unity\game-runtime.tools.json
