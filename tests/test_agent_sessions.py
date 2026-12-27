@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,7 +14,12 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from game_runtime_agent_session import JsonRpcStdioClient, ProviderSessionDescriptor
+from game_runtime_agent_session import (
+    JsonRpcStdioClient,
+    ProviderSessionDescriptor,
+    batch_command_line,
+    windows_process_command,
+)
 from game_runtime_grok_session import (
     GrokConsentDenied,
     GrokHeadlessSession,
@@ -355,6 +362,92 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                     ).read_id("grok"),
                     "primary",
                 )
+            finally:
+                session.close()
+
+
+class BatchCommandLineTests(unittest.TestCase):
+    """A .cmd/.bat provider command runs through cmd.exe, which parses the line itself."""
+
+    ARGUMENTS = (
+        "hello world",
+        'hello" & echo INJECTED & rem "',
+        "os=%OS% and 100%",
+        "!OS! wow!",
+        "a ^ b | c < d > e & f",
+        '{"type":"object","properties":{"a":{"type":"string","description":"x & y > z"}}}',
+        'path C:\\dir\\ "quoted\\" end\\',
+        '\uc548\ub155 "\uc138\uacc4" 100% & \ub05d',
+        "",
+        "(a) [b] {c} ;,= 'single' `tick` ~",
+        "a\tb",
+    )
+
+    def test_other_commands_stay_a_list(self):
+        command = ["grok.exe", "-p", "line1\nline2 & echo X"]
+        self.assertEqual(windows_process_command(command), command)
+
+    def test_line_break_and_nul_are_rejected(self):
+        for value in ("line1\nline2", "line1\rline2", "a\x00b"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    batch_command_line(["C:\\tools\\grok.cmd", "-p", value])
+
+    def test_script_path_that_cannot_be_quoted_is_rejected(self):
+        for script in ('C:\\to"ols\\grok.cmd', "C:\\tools\\"):
+            with self.subTest(script=script):
+                with self.assertRaises(ValueError):
+                    batch_command_line([script, "-p", "x"])
+
+    def test_percent_and_quote_are_written_so_cmd_leaves_them_alone(self):
+        line = batch_command_line(["C:\\tools\\grok.cmd", "--flag", 'a"b', "50%"])
+        self.assertTrue(line.endswith(' /e:ON /v:OFF /d /c ""C:\\tools\\grok.cmd" --flag "a""b" "50%%cd:~,%""'), line)
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe is Windows only")
+    def test_batch_file_receives_every_argument_unchanged(self):
+        with tempfile.TemporaryDirectory(prefix="batch command ") as temp:
+            folder = Path(temp)
+            (folder / "argv.py").write_text(
+                "import json,sys\nsys.stdout.write(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+            )
+            shim = folder / "shim.cmd"
+            # Same shape as an npm command wrapper: the batch file forwards %* to the program.
+            shim.write_text(f'@"{sys.executable}" "%~dp0argv.py" %*\r\n', encoding="utf-8")
+            for argument in self.ARGUMENTS:
+                with self.subTest(argument=argument):
+                    expected = ["--flag", "-p", argument]
+                    completed = subprocess.run(
+                        windows_process_command([str(shim), *expected]),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=30,
+                        check=False,
+                    )
+                    # Anything cmd.exe ran on its own would add text around the JSON.
+                    self.assertEqual(completed.stdout, json.dumps(expected), completed.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe is Windows only")
+    def test_grok_headless_builds_one_line_for_a_cmd_command(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shim = root / "grok.cmd"
+            shim.write_text("@exit /b 0\r\n", encoding="utf-8")
+            session = GrokHeadlessSession(
+                root / "state",
+                command=str(shim),
+                source_grok_home=root,
+                consent=GrokSessionConsent("approved", (root / "state").resolve()),
+                process_runner=_QueueRunner([]),
+                logger=lambda _message: None,
+            )
+            try:
+                command = session._build_command('say "hi" & calc', {"type": "object"})
+                self.assertIsInstance(command, str)
+                self.assertIn('-p "say ""hi"" & calc"', command)
+                with self.assertRaises(ValueError):
+                    session._build_command("line1\nline2", {"type": "object"})
             finally:
                 session.close()
 

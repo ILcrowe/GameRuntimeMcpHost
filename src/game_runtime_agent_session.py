@@ -38,14 +38,77 @@ class RpcError(RuntimeError):
             super().__init__(f"{method} failed: {error}")
 
 
-def windows_process_command(command: list[str]) -> list[str]:
-    """Wrap cmd/bat executables so subprocess invocation works on Windows."""
+_BATCH_UNQUOTED = frozenset("#$*+-./:?@\\_")
+_BATCH_REJECTED = ("\x00", "\r", "\n")
+
+
+def _append_batch_argument(parts: list[str], argument: str) -> None:
+    """Append one argument so cmd.exe hands it to a .cmd/.bat file unchanged."""
+    if any(mark in argument for mark in _BATCH_REJECTED):
+        raise ValueError(
+            "This argument has a line break or NUL and cannot be passed to a .cmd/.bat "
+            "command safely. Run the provider's .exe directly instead of the .cmd wrapper."
+        )
+    # Quote everything that is not known to be inert. cmd.exe reads the line before the
+    # program does, so `&`, `|`, `<`, `>`, `^` and spaces must stay inside quotes.
+    quote = not argument or argument.endswith("\\") or any(
+        (ord(char) < 128 and not (char.isalnum() or char in _BATCH_UNQUOTED))
+        or 0x7F <= ord(char) <= 0x9F
+        for char in argument
+    )
+    if quote:
+        parts.append('"')
+    backslashes = 0
+    for char in argument:
+        if char == "\\":
+            backslashes += 1
+        else:
+            if char == '"':
+                # `""` is a literal quote to both cmd.exe and the C runtime. cmd.exe does
+                # not understand `\"`, which is what closed the quotes before.
+                parts.append("\\" * backslashes)
+                parts.append('"')
+            elif char == "%":
+                # `%cd:~,%` expands to nothing, so cmd.exe never sees a `%NAME%` pair
+                # and the percent sign arrives as written.
+                parts.append("%%cd:~,")
+            backslashes = 0
+        parts.append(char)
+    if quote:
+        parts.append("\\" * backslashes)
+        parts.append('"')
+
+
+def batch_command_line(command: list[str]) -> str:
+    """Build the full cmd.exe command line that runs a .cmd/.bat file with arguments."""
+    script = command[0]
+    if '"' in script or script.endswith("\\") or any(mark in script for mark in _BATCH_REJECTED):
+        raise ValueError("The .cmd/.bat path has a character that cannot be passed to cmd.exe safely.")
+    shell = os.environ.get("COMSPEC") or "cmd.exe"
+    if '"' in shell:
+        shell = "cmd.exe"
+    # /e:ON keeps the `%cd:~,%` substring syntax available, /v:OFF keeps `!NAME!` literal.
+    # The whole command sits in one outer pair of quotes, which `/c` strips.
+    parts = [f'"{shell}" /e:ON /v:OFF /d /c "', '"', script, '"']
+    for argument in command[1:]:
+        parts.append(" ")
+        _append_batch_argument(parts, argument)
+    parts.append('"')
+    return "".join(parts)
+
+
+def windows_process_command(command: list[str]) -> list[str] | str:
+    """Return what to hand to subprocess: the list as is, or a cmd.exe line for cmd/bat.
+
+    A .cmd/.bat file runs through cmd.exe, which parses the line by its own rules. The
+    line is therefore built here as one string instead of letting subprocess quote a list.
+    """
     if not command:
         raise ValueError("command is empty")
     executable = command[0]
     suffix = Path(executable).suffix.lower()
     if os.name == "nt" and suffix in {".cmd", ".bat"}:
-        return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *command]
+        return batch_command_line(command)
     return command
 
 

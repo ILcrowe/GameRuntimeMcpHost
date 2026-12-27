@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Provider Session: Provider CLI가 `.cmd`·`.bat` 파일일 때 `cmd.exe`에 넘기는 명령줄을 직접 조립. 인자 안의 `"`, `&`, `|`, `%NAME%`가 명령이나 환경 변수로 읽히지 않고 적힌 그대로 전달. 줄바꿈이나 NUL이 든 인자는 `ValueError`로 거절(전에는 첫 줄바꿈에서 알림 없이 잘림). 경로에 공백이 있는 `.cmd`도 실행. `.exe`를 직접 실행하는 경우와 표준 입력으로 보내는 프롬프트는 그대로
 - 단일 실행 파일: Runtime 답에 든 PNG를 MCP 그림으로 덧붙임. 답 안의 `mimeType`·`base64`, 또는 Manifest의 `resultImagePath`가 가리킨 파일 경로(파일 기록을 최대 3초 대기, 3 MiB 상한). 견본 Manifest의 `runtime_capture_screenshot`에 `resultImagePath` 지정. Python Host에는 없는 기능
 - Unity Bridge: 여러 요청을 동시에 받는 설정 `MaxConcurrentRequests` 추가(기본 1, 지금까지와 같은 동작). 토큰 헤더 이름(`TokenHeaderName`), 포트 탐색 개수·요청 제한 값을 코드에서 정하는 속성, 요청 실행 시점을 게임이 정하는 `ProcessRequestsInUpdate`·`ProcessPendingRequests()`, 요청 시점 관측용 `IRequestObserver` 추가. 코드에서 만든 Bridge를 정리하는 `Shutdown()` 추가
 - Unity Bridge: 이미 직렬화한 JSON을 그대로 돌려주는 `RuntimeCommandResult.OkJson` 추가. 게임이 `runtime.status`를 등록하면 기본 답 대신 게임의 답을 사용

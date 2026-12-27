@@ -27,6 +27,8 @@ GameRuntimeMcpHost Provider Session
 
 StoryLLMMaster 같은 소비자는 시나리오·NPC·대화 규칙을 이 저장소에 넣지 않습니다. 이 저장소에는 재사용 가능한 Provider 연결 코드만 둡니다.
 
+Provider CLI가 `.cmd`·`.bat` 파일이면 `cmd.exe`를 거쳐 실행합니다. 이때 인자는 `cmd.exe`가 명령으로 읽지 않고 그대로 넘기도록 감싸서 전달합니다. 줄바꿈이나 NUL이 든 인자는 안전하게 넘길 수 없어 `ValueError`로 거절합니다. 프롬프트는 Codex와 Grok 모두 표준 입력으로 보내므로 이 제한에 걸리지 않습니다.
+
 ### Codex
 
 `CodexPersistentSession`은 `codex app-server --listen stdio://` 프로세스 하나와 primary thread 하나를 유지합니다. 진단·행동 해석 같은 utility 요청은 별도 thread를 사용합니다.
@@ -91,5 +93,6 @@ The game remains responsible for prompt construction, JSON Schemas, turn validat
 - `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification. Pass `consent=GrokSessionConsent("approved", state_root)` once the user has agreed; the scope must cover the state root. Launching is currently supported on Windows only.
 - Provider-native IDs are stored in `provider_sessions.json`.
 - Grok uses the existing cached authentication in `GROK_HOME` without inspecting or copying `auth.json`; `USERPROFILE` is redirected to a private workspace home and foreign skill/MCP/memory inheritance is disabled.
+- When the provider CLI is a `.cmd` or `.bat` file it runs through `cmd.exe`. Arguments are written so that `cmd.exe` passes them on unchanged instead of reading them as commands. An argument with a line break or NUL cannot be passed safely and is refused with `ValueError`. Prompts go over standard input for both Codex and Grok, so they are not affected.
 
 The adapters do not contain game-specific prompts, scenario data, or authority rules.
