@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -25,6 +26,41 @@ namespace lLCroweTool.GameRuntimeMcpHost
         /// 등록된 런타임 명령을 Unity 메인 스레드에서 실행하는 대리자입니다.
         /// </summary>
         public delegate RuntimeCommandResult RuntimeCommandHandler(string requestJson);
+
+        /// <summary>
+        /// 답을 나중에 보내는 런타임 명령의 대리자입니다. Unity 메인 스레드에서 불립니다.
+        /// 받은 <see cref="RuntimeReply"/>로 같은 프레임이나 이후 프레임에 답을 한 번 보냅니다.
+        /// </summary>
+        public delegate void RuntimeDeferredCommandHandler(
+            string requestJson,
+            RuntimeReply reply);
+
+        /// <summary>
+        /// 나중에 답하는 명령이 답을 보내는 창구입니다. 요청 한 건에 하나씩 만들어집니다.
+        /// </summary>
+        public sealed class RuntimeReply
+        {
+            private readonly GameRuntimeMcpBridge bridge;
+            internal bool Open = true;
+
+            internal RuntimeReply(GameRuntimeMcpBridge bridge)
+            {
+                this.bridge = bridge;
+            }
+
+            /// <summary>
+            /// 아직 답을 보낼 수 있는지 여부입니다. 답을 보냈거나 기한이 지났거나 브리지가 멈추면 false입니다.
+            /// </summary>
+            public bool IsOpen => Open;
+
+            /// <summary>
+            /// 답을 보냅니다. Unity 메인 스레드에서 한 번만 보낼 수 있고, 보냈으면 true를 돌려줍니다.
+            /// </summary>
+            public bool Send(RuntimeCommandResult result)
+            {
+                return bridge.CompleteDeferred(this, result);
+            }
+        }
 
         /// <summary>
         /// 런타임 명령의 성공 데이터 또는 실패 정보를 보관합니다.
@@ -119,12 +155,40 @@ namespace lLCroweTool.GameRuntimeMcpHost
             public readonly RuntimeCommandHandler Handler;
 
             /// <summary>
+            /// 답을 나중에 보내는 명령의 실행 대리자입니다. Handler와 둘 중 하나만 있습니다.
+            /// </summary>
+            public readonly RuntimeDeferredCommandHandler DeferredHandler;
+
+            /// <summary>
             /// 명령 바인딩을 만듭니다.
             /// </summary>
             public CommandBinding(string command, RuntimeCommandHandler handler)
             {
                 Command = command;
                 Handler = handler;
+                DeferredHandler = null;
+            }
+
+            /// <summary>
+            /// 답을 나중에 보내는 명령 바인딩을 만듭니다.
+            /// </summary>
+            public CommandBinding(
+                string command,
+                RuntimeDeferredCommandHandler deferredHandler)
+            {
+                Command = command;
+                Handler = null;
+                DeferredHandler = deferredHandler;
+            }
+
+            internal CommandBinding(
+                string command,
+                RuntimeCommandHandler handler,
+                RuntimeDeferredCommandHandler deferredHandler)
+            {
+                Command = command;
+                Handler = handler;
+                DeferredHandler = deferredHandler;
             }
         }
 
@@ -240,13 +304,15 @@ namespace lLCroweTool.GameRuntimeMcpHost
         }
 
         /// <summary>
-        /// 화면 캡처 요청 결과입니다.
+        /// 화면 캡처 결과입니다. 그림은 파일로 저장하지 않고 base64 PNG로 답에 싣습니다.
         /// </summary>
         [Serializable]
         public sealed class ScreenshotResult
         {
-            public bool queued;
-            public string path;
+            public string mimeType;
+            public string base64;
+            public int width;
+            public int height;
             public int frameCount;
         }
 
@@ -289,6 +355,16 @@ namespace lLCroweTool.GameRuntimeMcpHost
         {
             public UnityEngine.Object Owner;
             public RuntimeCommandHandler Handler;
+            public RuntimeDeferredCommandHandler DeferredHandler;
+        }
+
+        // 답을 나중에 보내기로 한 요청 한 건.
+        private sealed class DeferredEntry
+        {
+            public RuntimeReply Reply;
+            public PendingRequest Pending;
+            public string Command;
+            public float Deadline;
         }
 
         private sealed class LogRecord
@@ -368,6 +444,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 StatusCode = statusCode;
                 Body = body;
             }
+
+            // 답을 나중에 보내기로 한 요청의 표시. HTTP 답으로 나가지 않는다.
+            public static readonly HttpReply Deferred = new HttpReply(0, null);
+
+            public bool IsDeferred => StatusCode == 0;
         }
 
         private const int ProtocolVersion = 1;
@@ -375,6 +456,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private const int MaximumLogCapacity = 4096;
         private const int MaximumLogReadCount = 200;
         private const int DefaultLogReadCount = 50;
+
+        /// <summary>
+        /// 화면 캡처 PNG의 기본 크기 상한입니다. 호스트가 그림 하나로 받는 크기(base64 4 MiB)와 같습니다.
+        /// </summary>
+        public const int DefaultScreenshotBytes = 3 * 1024 * 1024;
 
         private const string DefaultSessionFileName = "game-runtime-mcp-session.json";
         private const string DefaultRpcPath = "/rpc";
@@ -413,7 +499,6 @@ namespace lLCroweTool.GameRuntimeMcpHost
         [SerializeField, Min(16)] private int logCapacity = 512;
         [SerializeField, Min(128)] private int maxLogMessageCharacters = 2048;
         [SerializeField, Min(128)] private int maxStackTraceCharacters = 4096;
-        [SerializeField] private string diagnosticsFolderName = "GameRuntimeMcpDiagnostics";
         [SerializeField] private string sourceRevision = string.Empty;
 
         private readonly ConcurrentQueue<PendingRequest> requestQueue =
@@ -424,6 +509,10 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         private readonly Dictionary<string, RegisteredCommand> commandMap =
             new Dictionary<string, RegisteredCommand>(StringComparer.Ordinal);
+
+        // 답을 나중에 보내기로 한 요청들. 메인 스레드에서만 만진다.
+        private readonly List<DeferredEntry> deferredList =
+            new List<DeferredEntry>();
 
         private readonly object logGate = new object();
         private readonly Queue<LogRecord> logQueue = new Queue<LogRecord>();
@@ -634,6 +723,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
             {
                 ProcessPendingRequests();
             }
+
+            CloseExpiredDeferred();
         }
 
         /// <summary>
@@ -662,7 +753,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 HttpReply reply;
                 try
                 {
-                    reply = Dispatch(pending.RequestJson);
+                    reply = Dispatch(pending.RequestJson, pending);
                 }
                 catch (Exception exception)
                 {
@@ -670,6 +761,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         200,
                         "dispatch_failed",
                         exception.Message);
+                }
+
+                if (reply.IsDeferred)
+                {
+                    // 답은 명령이 나중에 보낸다. 요청 자리도 그때 돌려준다.
+                    processedCount++;
+                    continue;
                 }
 
                 ObserveDispatch(pending.Ticket, true);
@@ -717,6 +815,18 @@ namespace lLCroweTool.GameRuntimeMcpHost
         }
 
         /// <summary>
+        /// 답을 나중에 보내는 명령을 바인딩합니다.
+        /// 프레임 끝을 기다려야 하는 화면 캡처처럼 요청을 받은 자리에서 답을 만들 수 없는 명령에 씁니다.
+        /// 요청 제한 시간보다 1초 이른 기한까지 답이 없으면 브리지가 deferred_timeout으로 닫습니다.
+        /// </summary>
+        public static CommandBinding BindDeferred(
+            string command,
+            RuntimeDeferredCommandHandler handler)
+        {
+            return new CommandBinding(command, handler);
+        }
+
+        /// <summary>
         /// 한 소유자의 명령 묶음을 검증한 뒤 원자적으로 등록합니다.
         /// </summary>
         public bool RegisterAll(
@@ -758,7 +868,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     return false;
                 }
 
-                if (binding.Handler == null)
+                if (binding.Handler == null &&
+                    binding.DeferredHandler == null)
                 {
                     error = $"명령 '{command}'의 실행 대리자가 없습니다.";
                     return false;
@@ -781,14 +892,18 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         command,
                         out RegisteredCommand existing) &&
                     (existing.Owner != owner ||
-                     existing.Handler != binding.Handler))
+                     existing.Handler != binding.Handler ||
+                     existing.DeferredHandler != binding.DeferredHandler))
                 {
                     error = $"명령 '{command}'은 이미 다른 소유자가 등록했습니다.";
                     return false;
                 }
 
                 normalizedList[index] =
-                    new CommandBinding(command, binding.Handler);
+                    new CommandBinding(
+                        command,
+                        binding.Handler,
+                        binding.DeferredHandler);
             }
 
             for (int index = 0; index < normalizedList.Length; index++)
@@ -805,7 +920,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     new RegisteredCommand
                     {
                         Owner = owner,
-                        Handler = binding.Handler
+                        Handler = binding.Handler,
+                        DeferredHandler = binding.DeferredHandler
                     });
             }
 
@@ -839,6 +955,28 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             return removeList.Count;
+        }
+
+        /// <summary>
+        /// 지금 화면을 PNG로 잡아 돌려줍니다. 파일을 만들지 않습니다.
+        /// 프레임이 다 그려진 뒤에 읽으므로 결과는 이번 프레임 끝에 옵니다. 읽지 못했으면 png가 null입니다.
+        /// PNG가 maxBytes를 넘으면 넘지 않을 때까지 가로세로를 반씩 줄이고, 돌려주는 너비·높이는 줄인 뒤의 값입니다.
+        /// 화면을 그리지 않는 실행(배치 모드 등)에서는 결과가 오지 않을 수 있습니다.
+        /// 시작하지 못했으면 false를 돌려주고 done은 불리지 않습니다.
+        /// </summary>
+        public bool CaptureScreenPng(
+            Action<byte[], int, int> done,
+            int maxBytes = DefaultScreenshotBytes)
+        {
+            if (done == null ||
+                !isActiveAndEnabled ||
+                Thread.CurrentThread.ManagedThreadId != mainThreadId)
+            {
+                return false;
+            }
+
+            StartCoroutine(CaptureScreenRoutine(done, maxBytes));
+            return true;
         }
 
         /// <summary>
@@ -935,6 +1073,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 {
                     run.Stopping = true;
                     AbandonQueuedRequests();
+                    AbandonDeferredRequests();
 
                     workArray = new HttpWork[run.WorkSet.Count];
                     run.WorkSet.CopyTo(workArray);
@@ -963,6 +1102,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             else
             {
                 AbandonQueuedRequests();
+                AbandonDeferredRequests();
             }
 
             try
@@ -1382,6 +1522,142 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
         }
 
+        // 나중에 답하는 명령을 부른다. 답은 CompleteDeferred가 보낸다.
+        private HttpReply BeginDeferred(
+            RuntimeDeferredCommandHandler handler,
+            string command,
+            string requestJson,
+            PendingRequest pending)
+        {
+            var reply = new RuntimeReply(this);
+            var entry = new DeferredEntry
+            {
+                Reply = reply,
+                Pending = pending,
+                Command = command,
+                // HTTP 쪽 제한 시간보다 먼저 닫아야 호출한 쪽이 이유를 받는다.
+                Deadline =
+                    Time.realtimeSinceStartup +
+                    Mathf.Max(0.5f, requestTimeoutSeconds - 1f)
+            };
+
+            deferredList.Add(entry);
+
+            try
+            {
+                handler(requestJson, reply);
+            }
+            catch (Exception exception)
+            {
+                if (reply.Open)
+                {
+                    // 답하기 전에 던졌으면 평소 명령 실패와 같이 닫는다.
+                    deferredList.Remove(entry);
+                    reply.Open = false;
+                    throw;
+                }
+
+                warningQueue.Enqueue(
+                    $"명령 '{command}'이 답을 보낸 뒤 예외를 던졌습니다: {exception.Message}");
+            }
+
+            return HttpReply.Deferred;
+        }
+
+        private bool CompleteDeferred(
+            RuntimeReply reply,
+            RuntimeCommandResult result)
+        {
+            if (reply == null || !reply.Open)
+            {
+                return false;
+            }
+
+            if (Thread.CurrentThread.ManagedThreadId != mainThreadId)
+            {
+                warningQueue.Enqueue(
+                    "나중에 답하는 명령의 답은 Unity 메인 스레드에서 보내야 합니다.");
+                return false;
+            }
+
+            DeferredEntry entry = null;
+            for (int index = 0; index < deferredList.Count; index++)
+            {
+                if (deferredList[index].Reply == reply)
+                {
+                    entry = deferredList[index];
+                    deferredList.RemoveAt(index);
+                    break;
+                }
+            }
+
+            reply.Open = false;
+
+            if (entry == null)
+            {
+                return false;
+            }
+
+            HttpReply httpReply = ResultReply(
+                result ??
+                RuntimeCommandResult.Fail(
+                    "null_result",
+                    $"명령 '{entry.Command}'이 결과를 반환하지 않았습니다."));
+
+            ObserveDispatch(entry.Pending.Ticket, true);
+            entry.Pending.Complete(httpReply);
+            FinishDispatch(entry.Pending);
+            return true;
+        }
+
+        private void CloseExpiredDeferred()
+        {
+            if (deferredList.Count == 0)
+            {
+                return;
+            }
+
+            float now = Time.realtimeSinceStartup;
+            for (int index = deferredList.Count - 1; index >= 0; index--)
+            {
+                DeferredEntry entry = deferredList[index];
+                if (now < entry.Deadline)
+                {
+                    continue;
+                }
+
+                CompleteDeferred(
+                    entry.Reply,
+                    RuntimeCommandResult.Fail(
+                        "deferred_timeout",
+                        $"명령 '{entry.Command}'이 기한 안에 답하지 않았습니다."));
+            }
+        }
+
+        // 정지할 때 부른다. Run이 있으면 Run.Gate 안에서 부른다.
+        private void AbandonDeferredRequests()
+        {
+            for (int index = 0; index < deferredList.Count; index++)
+            {
+                DeferredEntry entry = deferredList[index];
+                entry.Reply.Open = false;
+
+                entry.Pending.Complete(
+                    ErrorReply(
+                        503,
+                        "runtime_stopping",
+                        "Unity 런타임이 종료 중입니다."));
+
+                if (entry.Pending.Work != null)
+                {
+                    entry.Pending.Work.DispatchFinished = true;
+                    ReturnSlot(entry.Pending.Work);
+                }
+            }
+
+            deferredList.Clear();
+        }
+
         private void FinishDispatch(PendingRequest pending)
         {
             HttpWork work = pending.Work;
@@ -1743,7 +2019,9 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
         }
 
-        private HttpReply Dispatch(string requestJson)
+        private HttpReply Dispatch(
+            string requestJson,
+            PendingRequest pending)
         {
             RequestHeader request;
 
@@ -1813,9 +2091,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
                     case RuntimeCaptureScreenshotCommand:
                         return enableDiagnostics
-                            ? ResultReply(
-                                RuntimeCommandResult.Ok(
-                                    CaptureScreenshot()))
+                            ? BeginDeferred(
+                                CaptureScreenshotDeferred,
+                                request.command,
+                                requestJson,
+                                pending)
                             : DiagnosticsDisabledReply();
                 }
 
@@ -1827,6 +2107,15 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         200,
                         "unknown_command",
                         $"등록되지 않은 명령입니다: {request.command}");
+                }
+
+                if (registered.DeferredHandler != null)
+                {
+                    return BeginDeferred(
+                        registered.DeferredHandler,
+                        request.command,
+                        requestJson,
+                        pending);
                 }
 
                 RuntimeCommandResult result =
@@ -2031,38 +2320,187 @@ namespace lLCroweTool.GameRuntimeMcpHost
             };
         }
 
-        private ScreenshotResult CaptureScreenshot()
+        private void CaptureScreenshotDeferred(
+            string requestJson,
+            RuntimeReply reply)
         {
-            string safeFolderName =
-                Path.GetFileName(diagnosticsFolderName);
+            bool queued = CaptureScreenPng(
+                (png, width, height) =>
+                {
+                    if (png == null)
+                    {
+                        reply.Send(
+                            RuntimeCommandResult.Fail(
+                                "screenshot_failed",
+                                "화면을 읽지 못했습니다."));
+                        return;
+                    }
 
-            if (string.IsNullOrWhiteSpace(safeFolderName))
+                    reply.Send(
+                        RuntimeCommandResult.Ok(
+                            new ScreenshotResult
+                            {
+                                mimeType = "image/png",
+                                base64 = Convert.ToBase64String(png),
+                                width = width,
+                                height = height,
+                                frameCount = Time.frameCount
+                            }));
+                });
+
+            if (!queued)
             {
-                safeFolderName =
-                    "GameRuntimeMcpDiagnostics";
+                reply.Send(
+                    RuntimeCommandResult.Fail(
+                        "screenshot_failed",
+                        "화면 캡처를 시작하지 못했습니다."));
+            }
+        }
+
+        private IEnumerator CaptureScreenRoutine(
+            Action<byte[], int, int> done,
+            int maxBytes)
+        {
+            // 프레임이 다 그려진 뒤에 읽어야 화면에 보이는 그림이 잡힌다.
+            yield return new WaitForEndOfFrame();
+
+            byte[] png = null;
+            int width = 0;
+            int height = 0;
+            Texture2D texture = null;
+
+            try
+            {
+                texture = new Texture2D(
+                    Screen.width,
+                    Screen.height,
+                    TextureFormat.RGB24,
+                    false);
+
+                texture.ReadPixels(
+                    new Rect(0, 0, texture.width, texture.height),
+                    0,
+                    0,
+                    false);
+
+                png = EncodeWithinLimit(
+                    texture,
+                    maxBytes,
+                    out width,
+                    out height);
+            }
+            catch (Exception exception)
+            {
+                png = null;
+                warningQueue.Enqueue(
+                    $"화면을 읽지 못했습니다: {exception.Message}");
+            }
+            finally
+            {
+                if (texture != null)
+                {
+                    Destroy(texture);
+                }
             }
 
-            string directory =
-                Path.Combine(
-                    Application.persistentDataPath,
-                    safeFolderName);
+            done(png, width, height);
+        }
 
-            Directory.CreateDirectory(directory);
+        // PNG로 바꾼다. maxBytes를 넘으면 가로세로를 반씩 줄여 다시 바꾸고, 끝내 넘으면 null을 돌려준다.
+        private static byte[] EncodeWithinLimit(
+            Texture2D texture,
+            int maxBytes,
+            out int width,
+            out int height)
+        {
+            width = texture.width;
+            height = texture.height;
 
-            string fileName =
-                $"runtime_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.png";
-
-            string outputPath =
-                Path.Combine(directory, fileName);
-
-            ScreenCapture.CaptureScreenshot(outputPath);
-
-            return new ScreenshotResult
+            byte[] png = texture.EncodeToPNG();
+            if (png == null || png.Length <= maxBytes)
             {
-                queued = true,
-                path = outputPath,
-                frameCount = Time.frameCount
-            };
+                return png;
+            }
+
+            Color32[] pixelArray = texture.GetPixels32();
+            Texture2D smaller = null;
+
+            try
+            {
+                while (png != null &&
+                       png.Length > maxBytes &&
+                       width > 1 &&
+                       height > 1)
+                {
+                    pixelArray = HalveImage(
+                        pixelArray,
+                        width,
+                        height);
+
+                    width /= 2;
+                    height /= 2;
+
+                    if (smaller != null)
+                    {
+                        Destroy(smaller);
+                    }
+
+                    smaller = new Texture2D(
+                        width,
+                        height,
+                        TextureFormat.RGB24,
+                        false);
+
+                    smaller.SetPixels32(pixelArray);
+                    png = smaller.EncodeToPNG();
+                }
+            }
+            finally
+            {
+                if (smaller != null)
+                {
+                    Destroy(smaller);
+                }
+            }
+
+            return png != null && png.Length <= maxBytes
+                ? png
+                : null;
+        }
+
+        // 2x2 픽셀을 평균해 가로세로를 반으로 줄인다. 홀수 줄의 마지막 픽셀은 버린다.
+        private static Color32[] HalveImage(
+            Color32[] source,
+            int width,
+            int height)
+        {
+            int halfWidth = width / 2;
+            int halfHeight = height / 2;
+            var result = new Color32[halfWidth * halfHeight];
+
+            for (int y = 0; y < halfHeight; y++)
+            {
+                int top = y * 2 * width;
+                int bottom = top + width;
+                int target = y * halfWidth;
+
+                for (int x = 0; x < halfWidth; x++)
+                {
+                    int left = x * 2;
+                    Color32 a = source[top + left];
+                    Color32 b = source[top + left + 1];
+                    Color32 c = source[bottom + left];
+                    Color32 d = source[bottom + left + 1];
+
+                    result[target + x] = new Color32(
+                        (byte)((a.r + b.r + c.r + d.r + 2) >> 2),
+                        (byte)((a.g + b.g + c.g + d.g + 2) >> 2),
+                        (byte)((a.b + b.b + c.b + d.b + 2) >> 2),
+                        255);
+                }
+            }
+
+            return result;
         }
 
         private static DiagnosticsPayload ReadDiagnosticsPayload(

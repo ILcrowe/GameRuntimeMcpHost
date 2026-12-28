@@ -50,9 +50,8 @@
     },
     {
       "name": "runtime_capture_screenshot",
-      "description": "Capture one runtime screenshot to an adapter-controlled diagnostics location.",
+      "description": "Capture one runtime screenshot and return it as a PNG image. No file is written.",
       "command": "runtime.capture_screenshot",
-      "resultImagePath": "path",
       "inputSchema": {
         "type": "object",
         "properties": {},

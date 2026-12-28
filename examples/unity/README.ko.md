@@ -105,7 +105,7 @@ Boot Scene
 | `runtime_build_info` | `runtime.build_info` | 제품·버전·Build GUID·Platform·Backend |
 | `runtime_logs_read` | `runtime.logs.read` | Sequence Cursor 기반 제한형 로그 |
 | `runtime_metrics_snapshot` | `runtime.metrics.snapshot` | 현재 프레임·메모리 스냅샷 |
-| `runtime_capture_screenshot` | `runtime.capture_screenshot` | 관리 경로의 화면 캡처 예약 |
+| `runtime_capture_screenshot` | `runtime.capture_screenshot` | 파일 없이 답에 실어 보내는 화면 캡처 |
 
 ### 게임 플레이
 
@@ -326,6 +326,33 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
 
 이미 JSON으로 만든 결과는 `RuntimeCommandResult.OkJson(json)`으로 그대로 전달. `runtime.status`는 게임이 같은 이름으로 등록하면 게임의 답으로 대체되고, 나머지 진단 명령 넷은 등록 불가.
 
+나중에 답하는 명령: 요청을 받은 자리에서 답을 만들 수 없는 명령은 `BindDeferred`로 등록. Handler는 `RuntimeReply`를 받아 같은 프레임이나 이후 프레임에 `Send`로 한 번 답함.
+
+```csharp
+GameRuntimeMcpBridge.BindDeferred(
+    "game.capture",
+    (requestJson, reply) =>
+        bridge.CaptureScreenPng((png, width, height) =>
+            reply.Send(png == null
+                ? GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
+                    "capture_failed",
+                    "화면을 읽지 못했습니다.")
+                : GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                    new CaptureResult
+                    {
+                        mimeType = "image/png",
+                        base64 = Convert.ToBase64String(png),
+                        width = width,
+                        height = height
+                    }))));
+```
+
+- `Send`는 Unity Main Thread에서 한 번만 유효. 두 번째 호출과 닫힌 뒤의 호출은 `false`
+- 요청 제한 시간(`RequestTimeoutSeconds`)보다 1초 이른 기한까지 답이 없으면 Bridge가 `deferred_timeout`으로 닫음
+- 답하기 전에 Bridge가 멈추면 `RuntimeReply.IsOpen`이 `false`
+- 답을 기다리는 동안 그 요청은 동시 요청 자리(`MaxConcurrentRequests`) 하나를 차지
+- `CaptureScreenPng`는 파일을 만들지 않고 프레임 끝에 화면을 PNG로 전달. 3 MiB를 넘으면 가로세로를 반씩 축소. 화면을 그리지 않는 실행(배치 모드)에서는 결과가 오지 않음
+
 게임이 코드에서 정하는 설정(StartBridge 전):
 
 | 속성 | 기본값 | 용도 |
@@ -390,7 +417,7 @@ runtime_logs_read(sinceSequence = 0)
 - `Thread.Abort` 미사용
 - Runtime C# Eval 미제공
 - 원격 Bind·게임 파일 탐색 미제공
-- 호출자 임의 Screenshot 경로 미허용
+- Screenshot 파일 미생성
 - 게임 합법 행동과 권위 상태 변경은 게임 Handler 소유
 
 ## 테스트
@@ -419,7 +446,8 @@ Token 인증
 + Build Identity
 + 증분 Log
 + Metrics
-+ Screenshot Queue
++ Screenshot
++ 나중에 답하는 명령
 + Game State
 + Surroundings
 + Move

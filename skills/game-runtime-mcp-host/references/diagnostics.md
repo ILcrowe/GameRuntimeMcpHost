@@ -81,9 +81,9 @@ Token·비밀값 노출
 -> 표현 결과 확인
 ```
 
-`queued == true`는 파일 기록 완료가 아닌 캡처 예약 완료.
+파일 미생성. 같은 응답에 PNG가 그림으로 함께 도착(단일 실행 파일). 글에는 `mimeType`·`width`·`height`·`frameCount`만 남음. 그림이 없고 `Image not attached: ...` 글이 붙으면 그 이유 확인.
 
-단일 실행 파일 + Manifest의 `"resultImagePath": "path"` 조합에서는 같은 응답에 PNG가 그림으로 함께 도착. 그림이 없고 `Image not attached: ...` 글이 붙으면 그 이유 확인.
+`deferred_timeout`이면 화면을 그리지 않는 실행(배치 모드)인지 확인. `screenshot_failed`는 화면 읽기 실패.
 
 ## 우선순위
 

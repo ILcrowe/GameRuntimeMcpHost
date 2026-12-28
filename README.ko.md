@@ -166,7 +166,7 @@ examples/unity/
 | `runtime_build_info` | Build·Version·Platform·Backend 식별 |
 | `runtime_logs_read` | 제한형 증분 Log |
 | `runtime_metrics_snapshot` | 단일 성능 Snapshot |
-| `runtime_capture_screenshot` | Adapter 관리 경로의 화면 Capture |
+| `runtime_capture_screenshot` | 파일 없이 답에 실어 보내는 화면 Capture |
 
 게임별 명령 대체 금지. Runtime 임의 C# 실행 미포함.
 

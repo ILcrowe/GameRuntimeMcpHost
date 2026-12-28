@@ -105,6 +105,33 @@ return GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
 
 Return already-serialized JSON with `RuntimeCommandResult.OkJson(json)`. A game may register `runtime.status` to replace the built-in answer; the other four diagnostics commands cannot be registered.
 
+Commands that answer later: register a command with `BindDeferred` when the answer cannot be built where the request arrives. The handler receives a `RuntimeReply` and calls `Send` once, in the same frame or a later one.
+
+```csharp
+GameRuntimeMcpBridge.BindDeferred(
+    "game.capture",
+    (requestJson, reply) =>
+        bridge.CaptureScreenPng((png, width, height) =>
+            reply.Send(png == null
+                ? GameRuntimeMcpBridge.RuntimeCommandResult.Fail(
+                    "capture_failed",
+                    "The screen could not be read.")
+                : GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                    new CaptureResult
+                    {
+                        mimeType = "image/png",
+                        base64 = Convert.ToBase64String(png),
+                        width = width,
+                        height = height
+                    }))));
+```
+
+- `Send` works once, on the Unity main thread. A second call, or a call after the reply is closed, returns `false`
+- The bridge closes the request with `deferred_timeout` when no answer arrives by one second before the request timeout (`RequestTimeoutSeconds`)
+- `RuntimeReply.IsOpen` is `false` once the bridge has stopped
+- A request that is waiting for its answer holds one concurrent-request slot (`MaxConcurrentRequests`)
+- `CaptureScreenPng` writes no file and delivers the screen as a PNG at the end of the frame. A PNG larger than 3 MiB is halved in width and height until it fits. In a run that does not draw the screen (batch mode) the result never arrives
+
 Settings a game sets from code (before `StartBridge`):
 
 | Property | Default | Purpose |
@@ -200,7 +227,7 @@ void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
 - No `Thread.Abort`
 - No arbitrary runtime C# execution
 - No remote binding or game-file browsing
-- Adapter-controlled screenshot directory
+- Screenshots written to no file
 - Game-owned legal-action validation and authoritative mutation
 
 ## Tests

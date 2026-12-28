@@ -3,6 +3,7 @@
 //! 그림이 오는 길은 둘이다.
 //! - 답 안에 들어 있다: `result.mimeType`이 `image/png`이고 `result.base64`가 있다.
 //! - 파일로 저장했다: Manifest의 `resultImagePath`가 가리킨 `result`의 칸에 PNG 파일 경로가 있다.
+//!   드라이브 문자로 시작하는 경로만 읽는다.
 //!   게임은 보통 프레임 끝에 파일을 쓰므로 파일이 다 쓰일 때까지 잠깐 기다린다.
 
 use std::path::Path;
@@ -87,6 +88,9 @@ fn read_png(path: &PyStr, wait: Duration) -> Result<String, String> {
     if !path.is_absolute() {
         return Err("image path is not absolute".to_string());
     }
+    if !starts_with_drive(path) {
+        return Err("image path must start with a drive letter".to_string());
+    }
     if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png")) {
         return Err("image path does not end with .png".to_string());
     }
@@ -113,6 +117,21 @@ fn read_png(path: &PyStr, wait: Duration) -> Result<String, String> {
         }
         std::thread::sleep(POLL);
     }
+}
+
+/// 드라이브 문자로 시작하는 경로인지 본다. 네트워크 공유(`\\server\share`)와 장치(`\\.\`) 경로는 읽지 않는다.
+#[cfg(windows)]
+fn starts_with_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn starts_with_drive(_path: &Path) -> bool {
+    true
 }
 
 /// 표준 base64(채움 글자 `=` 포함)로 바꾼다.
@@ -193,6 +212,11 @@ mod tests {
         let none = Duration::ZERO;
         let read = |path: &str| read_png(&PyStr::from(path), none).unwrap_err();
         assert_eq!(read("shot.png"), "image path is not absolute");
+        // 네트워크 공유와 장치 경로는 파일이 있는지 보기도 전에 거절한다.
+        #[cfg(windows)]
+        for remote in [r"\\server\share\shot.png", r"\\?\UNC\server\share\shot.png", r"\\.\pipe\shot.png"] {
+            assert_eq!(read(remote), "image path must start with a drive letter", "{remote}");
+        }
         let folder = std::env::temp_dir();
         let text = folder.join(format!("game-runtime-mcp-host-image-{}.txt", std::process::id()));
         assert_eq!(read(text.to_str().unwrap()), "image path does not end with .png");

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using NUnit.Framework;
 using UnityEngine;
@@ -263,20 +264,56 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
 
             string screenshotJson = null;
 
+            // 화면을 그리지 않는 실행에서는 프레임 끝이 오지 않아 기한으로 닫힌다. 그 기한을 짧게 잡는다.
+            int previousTimeoutSeconds = bridge.RequestTimeoutSeconds;
+            bridge.RequestTimeoutSeconds = 3;
+
             yield return PostRpc(
                 descriptor,
                 Rpc("runtime.capture_screenshot"),
                 value => screenshotJson = value);
 
+            bridge.RequestTimeoutSeconds = previousTimeoutSeconds;
+
             ScreenshotResponse screenshot =
                 JsonUtility.FromJson<ScreenshotResponse>(
                     screenshotJson);
 
-            Assert.That(screenshot.ok, Is.True);
-            Assert.That(screenshot.result.queued, Is.True);
-            Assert.That(
-                screenshot.result.path,
-                Does.EndWith(".png"));
+            StringAssert.DoesNotContain("\"path\"", screenshotJson);
+
+            if (screenshot.ok)
+            {
+                Assert.That(
+                    screenshot.result.mimeType,
+                    Is.EqualTo("image/png"));
+
+                byte[] png =
+                    Convert.FromBase64String(screenshot.result.base64);
+
+                Assert.That(png.Length, Is.GreaterThan(8));
+                Assert.That(png.Length, Is.LessThanOrEqualTo(
+                    GameRuntimeMcpBridge.DefaultScreenshotBytes));
+                Assert.That(png[0], Is.EqualTo(0x89));
+                Assert.That(png[1], Is.EqualTo((byte)'P'));
+                Assert.That(png[2], Is.EqualTo((byte)'N'));
+                Assert.That(png[3], Is.EqualTo((byte)'G'));
+                Assert.That(screenshot.result.width, Is.GreaterThan(0));
+                Assert.That(screenshot.result.height, Is.GreaterThan(0));
+
+                Debug.Log(
+                    "[GameRuntimeMcpTests] capture: image " +
+                    $"{screenshot.result.width}x{screenshot.result.height} " +
+                    $"{png.Length} bytes");
+            }
+            else
+            {
+                Assert.That(
+                    screenshot.error.code,
+                    Is.EqualTo("deferred_timeout"));
+
+                Debug.Log(
+                    "[GameRuntimeMcpTests] capture: deferred_timeout");
+            }
 
             string stateJson = null;
 
@@ -602,6 +639,215 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 UnityEngine.Object.Destroy(services);
             }
             yield return null;
+        }
+
+        [Serializable]
+        private sealed class DeferredValue
+        {
+            public string value;
+            public int waitedFrames;
+        }
+
+        /// <summary>
+        /// 나중에 답하는 명령의 등록, 늦은 답, 즉시 답, 기한, 예외, 정지 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator DeferredCommandsReplyLaterOrClose()
+        {
+            var services = new GameObject("DeferredRuntimeServices");
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"deferred-runtime-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19985;
+                bridge.RequestTimeoutSeconds = 2;
+                yield return null;
+
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+
+                GameRuntimeMcpBridge.RuntimeReply laterReply = null;
+                GameRuntimeMcpBridge.RuntimeReply neverReply = null;
+                bool secondSend = true;
+
+                IEnumerator SendLater(GameRuntimeMcpBridge.RuntimeReply reply)
+                {
+                    int startFrame = Time.frameCount;
+                    yield return null;
+                    yield return null;
+                    yield return null;
+                    Assert.That(reply.IsOpen, Is.True);
+                    Assert.That(reply.Send(GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                        new DeferredValue
+                        {
+                            value = "later",
+                            waitedFrames = Time.frameCount - startFrame
+                        })), Is.True);
+                    secondSend = reply.Send(
+                        GameRuntimeMcpBridge.RuntimeCommandResult.Ok("twice"));
+                }
+
+                Assert.That(bridge.RegisterAll(services, out string error,
+                    GameRuntimeMcpBridge.BindDeferred("test.deferred.null", null)), Is.False);
+                StringAssert.Contains("test.deferred.null", error);
+
+                Assert.That(bridge.RegisterAll(services, out error,
+                    GameRuntimeMcpBridge.BindDeferred("test.deferred.later", (_, reply) =>
+                    {
+                        laterReply = reply;
+                        bridge.StartCoroutine(SendLater(reply));
+                    }),
+                    GameRuntimeMcpBridge.BindDeferred("test.deferred.now", (_, reply) =>
+                        reply.Send(GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                            new DeferredValue { value = "now" }))),
+                    GameRuntimeMcpBridge.BindDeferred("test.deferred.never", (_, reply) =>
+                        neverReply = reply),
+                    GameRuntimeMcpBridge.BindDeferred("test.deferred.throws", (_, reply) =>
+                        throw new InvalidOperationException("deferred-boom"))), Is.True, error);
+
+                string json = null;
+                yield return PostRpc(descriptor, Rpc("test.deferred.later"), value => json = value);
+                StringAssert.Contains("\"ok\":true", json);
+                StringAssert.Contains("\"value\":\"later\"", json);
+                StringAssert.Contains("\"waitedFrames\":3", json);
+                Assert.That(laterReply.IsOpen, Is.False);
+                Assert.That(secondSend, Is.False);
+
+                yield return PostRpc(descriptor, Rpc("test.deferred.now"), value => json = value);
+                StringAssert.Contains("\"value\":\"now\"", json);
+
+                yield return PostRpc(descriptor, Rpc("test.deferred.throws"), value => json = value);
+                StringAssert.Contains("handler_failed", json);
+                StringAssert.Contains("deferred-boom", json);
+
+                // 답하지 않으면 요청 제한 시간(2초)보다 1초 이른 기한에 브리지가 닫는다.
+                float startedAt = Time.realtimeSinceStartup;
+                yield return PostRpc(descriptor, Rpc("test.deferred.never"), value => json = value);
+                float waited = Time.realtimeSinceStartup - startedAt;
+                StringAssert.Contains("deferred_timeout", json);
+                Assert.That(waited, Is.GreaterThan(0.8f).And.LessThan(1.9f));
+                Assert.That(neverReply.IsOpen, Is.False);
+                Assert.That(neverReply.Send(
+                    GameRuntimeMcpBridge.RuntimeCommandResult.Ok("late")), Is.False);
+
+                // 기한으로 닫힌 요청이 자리를 돌려주었으므로 다음 요청이 그대로 지나간다.
+                yield return PostRpc(descriptor, Rpc("test.deferred.later"), value => json = value);
+                StringAssert.Contains("\"value\":\"later\"", json);
+
+                // 답을 기다리는 중에 브리지가 멈추면 창구가 닫힌다.
+                neverReply = null;
+                string endpoint = descriptor.endpoint.TrimEnd('/') + descriptor.rpcPath;
+                using (var request = new UnityWebRequest(endpoint, UnityWebRequest.kHttpVerbPOST))
+                {
+                    request.uploadHandler = new UploadHandlerRaw(
+                        Encoding.UTF8.GetBytes(Rpc("test.deferred.never")));
+                    request.downloadHandler = new DownloadHandlerBuffer();
+                    request.SetRequestHeader("Content-Type", "application/json");
+                    request.SetRequestHeader(descriptor.tokenHeader, descriptor.token);
+                    UnityWebRequestAsyncOperation operation = request.SendWebRequest();
+
+                    // 배치 모드는 프레임이 매우 빨리 돌므로 프레임 수가 아니라 시간으로 기다린다.
+                    float waitUntil = Time.realtimeSinceStartup + 5f;
+                    while (neverReply == null && Time.realtimeSinceStartup < waitUntil)
+                    {
+                        yield return null;
+                    }
+
+                    Assert.That(neverReply, Is.Not.Null);
+                    Assert.That(neverReply.IsOpen, Is.True);
+                    bridge.StopBridge();
+                    Assert.That(neverReply.IsOpen, Is.False);
+                    Assert.That(neverReply.Send(
+                        GameRuntimeMcpBridge.RuntimeCommandResult.Ok("stopped")), Is.False);
+
+                    waitUntil = Time.realtimeSinceStartup + 5f;
+                    while (!operation.isDone && Time.realtimeSinceStartup < waitUntil)
+                    {
+                        yield return null;
+                    }
+
+                    Assert.That(operation.isDone, Is.True);
+                }
+
+                Assert.That(bridge.StartBridge(), Is.True);
+                descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                yield return PostRpc(descriptor, Rpc("test.deferred.now"), value => json = value);
+                StringAssert.Contains("\"value\":\"now\"", json);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(services);
+            }
+            yield return null;
+        }
+
+        /// <summary>
+        /// 화면 캡처 PNG가 크기 상한을 넘으면 가로세로를 반씩 줄이는지 검증
+        /// </summary>
+        [Test]
+        public void ScreenshotShrinksUntilItFitsTheLimit()
+        {
+            const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Static;
+            MethodInfo halve = typeof(GameRuntimeMcpBridge).GetMethod("HalveImage", Hidden);
+            MethodInfo encode = typeof(GameRuntimeMcpBridge).GetMethod("EncodeWithinLimit", Hidden);
+            Assert.That(halve, Is.Not.Null);
+            Assert.That(encode, Is.Not.Null);
+
+            var four = new[]
+            {
+                new Color32(0, 0, 0, 255),
+                new Color32(255, 255, 255, 255),
+                new Color32(10, 20, 30, 255),
+                new Color32(1, 2, 3, 255)
+            };
+            var averaged = (Color32[])halve.Invoke(null, new object[] { four, 2, 2 });
+            Assert.That(averaged.Length, Is.EqualTo(1));
+            Assert.That(averaged[0], Is.EqualTo(new Color32(67, 69, 72, 255)));
+
+            const int Side = 256;
+            var random = new System.Random(20261228);
+            var noise = new Color32[Side * Side];
+            for (int index = 0; index < noise.Length; index++)
+            {
+                noise[index] = new Color32(
+                    (byte)random.Next(256),
+                    (byte)random.Next(256),
+                    (byte)random.Next(256),
+                    255);
+            }
+
+            var texture = new Texture2D(Side, Side, TextureFormat.RGB24, false);
+            var loaded = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                texture.SetPixels32(noise);
+
+                object[] argumentArray = { texture, int.MaxValue, 0, 0 };
+                var full = (byte[])encode.Invoke(null, argumentArray);
+                Assert.That(full.Length, Is.GreaterThan(100000));
+                Assert.That(argumentArray[2], Is.EqualTo(Side));
+                Assert.That(argumentArray[3], Is.EqualTo(Side));
+
+                int limit = full.Length / 3;
+                argumentArray = new object[] { texture, limit, 0, 0 };
+                var small = (byte[])encode.Invoke(null, argumentArray);
+                Assert.That(small, Is.Not.Null);
+                Assert.That(small.Length, Is.LessThanOrEqualTo(limit));
+                Assert.That(argumentArray[2], Is.EqualTo(Side / 2));
+                Assert.That(argumentArray[3], Is.EqualTo(Side / 2));
+                Assert.That(loaded.LoadImage(small), Is.True);
+                Assert.That(loaded.width, Is.EqualTo(Side / 2));
+                Assert.That(loaded.height, Is.EqualTo(Side / 2));
+
+                argumentArray = new object[] { texture, 10, 0, 0 };
+                Assert.That(encode.Invoke(null, argumentArray), Is.Null);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(texture);
+                UnityEngine.Object.Destroy(loaded);
+            }
         }
 
         private static string Rpc(

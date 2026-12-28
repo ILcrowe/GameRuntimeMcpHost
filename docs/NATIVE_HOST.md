@@ -87,18 +87,20 @@ The image can arrive in two ways.
 | Inside the answer | `result.mimeType` is `image/png` and `result.base64` is present | Removes `base64` from the text and appends the image. No manifest setting needed |
 | Saved to a file | One field of `result` holds the path of a PNG file | Reads and appends the file only when that tool has `"resultImagePath": "<field name>"` in the manifest. The text is left as is |
 
+The built-in diagnostics command `runtime.capture_screenshot` uses the first way and writes no file. The second way is for game commands that save a file.
+
 ```json
 {
-  "name": "runtime_capture_screenshot",
-  "description": "Capture one runtime screenshot.",
-  "command": "runtime.capture_screenshot",
+  "name": "game_save_screenshot",
+  "description": "Save one screenshot file.",
+  "command": "game.save_screenshot",
   "resultImagePath": "path",
   "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
 }
 ```
 
 - Unity's `ScreenCapture.CaptureScreenshot` writes the file at the end of the frame, so the executable waits up to 3 seconds for the file to be complete
-- The file must have an absolute path ending in `.png`, start with the PNG signature and be at most 3 MiB (4 MiB as base64). An image inside the answer has the same limit
+- The file must have an absolute path that starts with a drive letter and ends in `.png`, start with the PNG signature and be at most 3 MiB (4 MiB as base64). Network shares (`\\server\share`) and device paths (`\\.\`) are not read. An image inside the answer has the same limit
 - When the image cannot be attached, the command result stays successful and `Image not attached: <reason>.` is appended as text
 - Failed answers (`ok` is false) and answers without the marker go out byte for byte as before
 - The executable does not start when `resultImagePath` is an empty string or not a string

@@ -79,7 +79,9 @@ class UnitySampleContractTests(unittest.TestCase):
             'private const string RuntimeCaptureScreenshotCommand = "runtime.capture_screenshot";',
             "Application.logMessageReceivedThreaded",
             "Profiler.GetTotalAllocatedMemoryLong",
-            "ScreenCapture.CaptureScreenshot",
+            "public static CommandBinding BindDeferred(",
+            "public bool CaptureScreenPng(",
+            "deferred_timeout",
             "main_thread_timeout_not_started",
             "main_thread_timeout_unknown",
         ):
@@ -87,6 +89,9 @@ class UnitySampleContractTests(unittest.TestCase):
                 self.assertIn(text, source)
 
         self.assertNotIn("Thread.Abort", source)
+        # 화면 캡처는 파일을 만들지 않는다.
+        self.assertNotIn("ScreenCapture.CaptureScreenshot", source)
+        self.assertNotIn("persistentDataPath, safeFolderName", source)
         self.assertNotIn("UnityRuntimeDiagnosticsProvider", source)
         self.assertNotIn("[SerializeField] private string sessionToken", source)
 

@@ -26,7 +26,7 @@ The unified Unity sample implements these diagnostics inside `GameRuntimeMcpBrid
 - No session token output
 - Bounded log ring buffer
 - Bounded metrics snapshot
-- Adapter-controlled screenshot path
+- Screenshots are returned in the answer; no file is written
 
 ## Build identity
 
@@ -71,11 +71,19 @@ One low-cost current-frame snapshot for performance questions and before/after c
 
 ## Screenshot
 
-Generated under an adapter-controlled directory below `Application.persistentDataPath`.
+No file is written. The bridge reads the screen after the frame has been drawn and returns the PNG in the answer.
 
-`queued = true` means capture scheduling, not guaranteed file-write completion.
+| Field | Content |
+|---|---|
+| `mimeType` | `image/png` |
+| `base64` | The PNG |
+| `width`, `height` | Size of the returned image |
+| `frameCount` | Frame the screen was read in |
 
-With the single executable, set `"resultImagePath": "path"` on this tool in the manifest to receive the saved PNG as an image too. The executable waits up to 3 seconds for the file to be complete. See "Image results" in [NATIVE_HOST.md](NATIVE_HOST.md).
+- A PNG larger than 3 MiB is halved in width and height until it fits. `width` and `height` are the values after that
+- A run that does not draw the screen (batch mode, for example) never reaches the end of a frame and answers `deferred_timeout`
+- `screenshot_failed` means the screen could not be read
+- The single executable appends this PNG as an image with no manifest setting. See "Image results" in [NATIVE_HOST.md](NATIVE_HOST.md)
 
 ## Priority
 

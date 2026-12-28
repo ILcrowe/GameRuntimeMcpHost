@@ -72,9 +72,8 @@
     },
     {
       "name": "runtime_capture_screenshot",
-      "description": "Application.persistentDataPath 아래 관리 경로에 화면 캡처 예약",
+      "description": "화면을 한 번 찍어 PNG 그림으로 돌려줌. 파일을 만들지 않음",
       "command": "runtime.capture_screenshot",
-      "resultImagePath": "path",
       "inputSchema": {
         "type": "object",
         "properties": {},

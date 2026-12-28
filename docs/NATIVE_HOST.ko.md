@@ -87,18 +87,20 @@ Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임�
 | 답 안에 들어 있다 | `result.mimeType`이 `image/png`이고 `result.base64`가 있다 | 글에서 `base64`를 빼고 그림으로 붙인다. Manifest 설정이 필요 없다 |
 | 파일로 저장했다 | `result`의 한 칸에 PNG 파일 경로가 있다 | Manifest의 그 Tool에 `"resultImagePath": "<칸 이름>"`이 있을 때만 파일을 읽어 붙인다. 글은 그대로 둔다 |
 
+기본 진단 명령 `runtime.capture_screenshot`은 첫째 길을 쓴다. 파일을 만들지 않는다. 둘째 길은 파일로 저장하는 게임 명령을 위한 것이다.
+
 ```json
 {
-  "name": "runtime_capture_screenshot",
-  "description": "Capture one runtime screenshot.",
-  "command": "runtime.capture_screenshot",
+  "name": "game_save_screenshot",
+  "description": "Save one screenshot file.",
+  "command": "game.save_screenshot",
   "resultImagePath": "path",
   "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
 }
 ```
 
 - Unity의 `ScreenCapture.CaptureScreenshot`은 프레임 끝에 파일을 쓴다. 그래서 실행 파일은 파일이 끝까지 쓰일 때까지 최대 3초 기다린다
-- 읽는 파일은 절대 경로이고 `.png`로 끝나며 PNG 서명으로 시작하고 3 MiB(base64 4 MiB) 이하여야 한다. 답 안에 든 그림도 같은 상한을 쓴다
+- 읽는 파일은 드라이브 문자로 시작하는 절대 경로이고 `.png`로 끝나며 PNG 서명으로 시작하고 3 MiB(base64 4 MiB) 이하여야 한다. 네트워크 공유(`\\server\share`)와 장치(`\\.\`) 경로는 읽지 않는다. 답 안에 든 그림도 같은 상한을 쓴다
 - 붙이지 못하면 명령 결과는 성공 그대로 두고 `Image not attached: <이유>.`를 글로 덧붙인다
 - 실패한 답(`ok`가 거짓)과 표시가 없는 답은 지금까지와 같은 바이트로 나간다
 - `resultImagePath`가 빈 글자이거나 글자가 아니면 실행 파일은 시작하지 않는다

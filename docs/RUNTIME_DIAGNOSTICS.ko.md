@@ -12,7 +12,7 @@ Unity 통합 샘플은 `GameRuntimeMcpBridge` 안에 이 기능을 포함. 별�
 | `runtime_build_info` | `runtime.build_info` | Build·Version 식별 |
 | `runtime_logs_read` | `runtime.logs.read` | 제한형 증분 Log |
 | `runtime_metrics_snapshot` | `runtime.metrics.snapshot` | 단일 성능 Snapshot |
-| `runtime_capture_screenshot` | `runtime.capture_screenshot` | 관리 경로의 화면 Capture |
+| `runtime_capture_screenshot` | `runtime.capture_screenshot` | 파일 없이 답에 실어 보내는 화면 Capture |
 
 진단 전용 Manifest 예시: [`examples/runtime-diagnostics.tools.json`](../examples/runtime-diagnostics.tools.json)
 
@@ -27,7 +27,7 @@ Unity 통합 샘플은 `GameRuntimeMcpBridge` 안에 이 기능을 포함. 별�
 - Session Token 출력 금지
 - 제한된 Log Ring Buffer
 - 제한된 단일 Metrics Snapshot
-- Adapter 관리 Screenshot 경로
+- Screenshot 파일 미생성, 답에 PNG 포함
 - 호출자 임의 출력 경로 미허용
 
 ## `runtime.build_info`
@@ -122,17 +122,19 @@ System / Graphics Memory
 
 ## `runtime.capture_screenshot`
 
-출력:
+파일 미생성. 프레임이 다 그려진 뒤 화면을 읽어 PNG를 답에 포함.
 
-```text
-Application.persistentDataPath
-└─ GameRuntimeMcpDiagnostics
-   └─ runtime_yyyyMMdd_HHmmss_fff.png
-```
+| 응답 칸 | 내용 |
+|---|---|
+| `mimeType` | `image/png` |
+| `base64` | PNG |
+| `width`, `height` | 보낸 그림의 크기 |
+| `frameCount` | 화면을 읽은 프레임 |
 
-응답의 `queued = true`는 캡처 예약 완료. 파일 기록 완료와 동일 의미 아님.
-
-단일 실행 파일 사용 시 Manifest의 이 Tool에 `"resultImagePath": "path"` 지정으로 저장된 PNG를 그림으로 함께 수신. 파일 기록 완료까지 최대 3초 대기. 상세는 [NATIVE_HOST.ko.md](NATIVE_HOST.ko.md)의 "그림 결과".
+- PNG가 3 MiB를 넘으면 넘지 않을 때까지 가로세로를 반씩 축소. `width`·`height`는 축소 뒤의 값
+- 화면을 그리지 않는 실행(배치 모드 등)에서는 프레임 끝이 오지 않아 `deferred_timeout`
+- 화면을 읽지 못하면 `screenshot_failed`
+- 단일 실행 파일은 Manifest 설정 없이 이 PNG를 그림으로 함께 전달. 상세는 [NATIVE_HOST.ko.md](NATIVE_HOST.ko.md)의 "그림 결과"
 
 ## 권장 우선순위
 

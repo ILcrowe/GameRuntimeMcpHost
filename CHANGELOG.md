@@ -9,7 +9,10 @@ All notable changes to this project are documented in this file.
 - Python Host의 단위 테스트(`tests/host`)와 호출 정답 표를 만드는 도구(`rust/tools/make_call_vectors.py`)를 뺌. 호출 정답 표(`rust/testdata/python312_calls.jsonl`)는 0.6.0에서 굳힌 것을 그대로 사용
 - Unity 입력 샘플 테스트(`tests/unity_sample/test_runtime_input.py`)가 실행 파일을 띄워 확인하게 바꿈
 - Unity Bridge: 게임이 AI에게 맡길 일을 쌓아 두고 바깥에서 물어 가져가 답을 넣게 하는 선택 구성 요소 `GameRuntimeAgentQueue` 추가. 명령은 `runtime.agent.pending`·`runtime.agent.submit`·`runtime.agent.fail`, 견본 Manifest는 `examples/unity/runtime-agent.tools.json`. 구성 요소를 붙이지 않으면 기존 동작 그대로
-- Unity Bridge 패키지(`examples/unity/package.json`)에 패키지가 쓰는 Unity 기본 모듈을 의존성으로 적음(`com.unity.modules.jsonserialize`·`physics`·`screencapture`·`unitywebrequest`). 이 모듈이 꺼진 프로젝트에 패키지를 붙이면 `Collider`를 찾지 못해 컴파일이 실패하던 것을 고침
+- Unity Bridge 패키지(`examples/unity/package.json`)에 패키지가 쓰는 Unity 기본 모듈을 의존성으로 적음(`com.unity.modules.imageconversion`·`jsonserialize`·`physics`·`unitywebrequest`). 이 모듈이 꺼진 프로젝트에 패키지를 붙이면 `Collider`를 찾지 못해 컴파일이 실패하던 것을 고침
+- Unity Bridge: `runtime.capture_screenshot`이 파일을 만들지 않고 PNG를 답에 실어 보냄. 답은 `mimeType`·`base64`·`width`·`height`·`frameCount`이고 전의 `queued`·`path`는 없어짐. PNG가 3 MiB를 넘으면 넘지 않을 때까지 가로세로를 반씩 줄임. 화면을 그리지 않는 실행(배치 모드)에서는 `deferred_timeout`으로 답함. 저장 폴더 설정(`diagnosticsFolderName`)은 없어짐. 견본 Manifest 두 개의 이 Tool에서 `resultImagePath`를 빼고 설명을 고침
+- Unity Bridge: 답을 나중에 보내는 명령 추가. `BindDeferred`로 등록하면 Handler가 `RuntimeReply`를 받아 같은 프레임이나 이후 프레임에 `Send`로 답함. 요청 제한 시간보다 1초 이른 기한까지 답이 없으면 Bridge가 `deferred_timeout`으로 닫음. 화면을 파일 없이 PNG로 잡는 `CaptureScreenPng` 추가
+- 단일 실행 파일: `resultImagePath`로 읽는 파일은 드라이브 문자로 시작하는 경로만 받음. 네트워크 공유(`\\server\share`)와 장치(`\\.\`) 경로는 읽지 않고 `Image not attached: image path must start with a drive letter.`를 덧붙임
 
 ## 0.6.0 — 2026-12-27
 
