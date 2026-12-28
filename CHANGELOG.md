@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 단일 실행 파일: `agent` 실행 방식이 Claude Code를 받음. 설정 파일에 `providers.claude`(`command`, `model` 필수, `reasoningEffort`, `systemPrompt`)를 적으면 그 종류의 일을 켜 둔 Claude(`claude -p --input-format stream-json --output-format stream-json`)에 이어 보냄. Python 구현 없이 Rust로 새로 씀(`rust/src/provider/claude.rs`)
+  - Claude는 프로세스 하나가 대화 하나라 대화 이름마다 따로 켜 둠. 한꺼번에 네 개까지이고, 넘으면 가장 오래 쓰지 않은 것을 끄고 필요할 때 같은 대화를 이어서 다시 켬
+  - 켤 때마다 도구를 끄고 사용자 설정의 MCP 서버·훅·스킬·플러그인·지시 파일을 싣지 않음(`--tools ""`, `--strict-mcp-config`, `--safe-mode`, `--disable-slash-commands`, `--permission-prompts none`). 턴마다 Claude가 알린 목록에서 도구와 MCP 서버가 비어 있는지 보고, 아니면 턴을 멈추고 답을 받지 않음(`generation_failed`)
+  - 본 대화의 ID는 첫 답이 제대로 나온 뒤에 저장하고 실행 파일을 다시 켜면 이어 감(`--resume`). 저장된 대화를 Claude가 찾지 못하면 실패하고 ID는 남김. `stateless`는 저장하지 않는 Claude를 일마다 새로 켬. `seedHistory`·`forkThrough`는 Codex에만 있음
+  - 거둔 일·기한이 지난 일은 Claude에 멈추라고 알리고, 멈췄다는 답이 3초 안에 오면 켜 둔 채 다음 일에 씀
+  - 로그인은 요청하지 않고 Claude의 로그인 파일을 읽지 않음
+  - 가짜 Provider CLI 테스트(`cargo test` 227건)와 Claude Code 2.1.357(`claude-sonnet-5-6`)에 가짜 게임 앞에서 손으로 붙여 확인. 이어지는 턴은 0.7~0.9초, 켜면서 받는 첫 턴은 약 2초, 켜 둔 Claude 하나의 메모리는 약 155MB
+- `EXTERNAL_AGENT_SESSIONS.md`에 "Claude를 쓸 때"와 설정 칸을 더하고 `SECURITY.md`의 "Agent mode boundary"와 장애 표에 Claude 줄을 더함
 - Python 코드를 저장소에서 모두 뺌. 고치는 사람은 Rust 도구만 깔면 됨
   - Python 세션 어댑터(`src/game_runtime_*_session.py`)와 그 테스트를 지움. 같은 일은 실행 파일의 `agent` 실행 방식이 함. 옛 소스는 `v0.6.0` 태그에 있음
   - Python 검사 도구(`tests/parity`), `pyproject.toml`, `tests/test_packaging_contract.py`를 지움

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use super::failure::{self, GENERATION_FAILED};
 use super::game::{Game, GameError, Request};
 use super::lifetime::GameWatch;
-use super::settings::{self, Plan, Settings, CODEX, GROK, PRIMARY};
+use super::settings::{self, Plan, Settings, CLAUDE, CODEX, GROK, PRIMARY};
+use crate::provider::claude::{ClaudeOptions, ClaudeSession};
 use crate::provider::codex::{CodexOptions, CodexSession, RequestCheck, TextObserver};
 use crate::provider::grok::{GrokOptions, GrokSession};
 use crate::provider::process::find_program;
@@ -160,6 +161,12 @@ struct CodexWorker {
     session: CodexSession,
 }
 
+/// 켜 둔 Claude와 그것이 쓰는 범위 폴더.
+struct ClaudeWorker {
+    scope_folder: PathBuf,
+    session: ClaudeSession,
+}
+
 pub struct Pump {
     settings: Settings,
     state_root: PathBuf,
@@ -168,6 +175,7 @@ pub struct Pump {
     codex: Option<CodexWorker>,
     /// 켜 둔 Grok. 범위가 바뀌어도 끄지 않고 대화만 바꾼다.
     grok: Option<GrokSession>,
+    claude: Option<ClaudeWorker>,
     /// 처리는 끝났는데 게임에 닿지 못해 알리지 못한 결과. 그 일이 다시 보이면 다시 만들지 않고 이것을 보낸다.
     unreported: HashMap<String, Outcome>,
     /// 게임이 결과를 받지 않는 일. 대기 목록에서 사라질 때까지 건너뛴다.
@@ -176,7 +184,7 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(settings: Settings, state_root: PathBuf, game: Rc<Game>, watch: Rc<GameWatch>) -> Pump {
-        Pump { settings, state_root, game, watch, codex: None, grok: None, unreported: HashMap::new(), skipped: HashSet::new() }
+        Pump { settings, state_root, game, watch, codex: None, grok: None, claude: None, unreported: HashMap::new(), skipped: HashSet::new() }
     }
 
     /// 게임이 끝날 때까지 돈다. 끝난 까닭을 돌려준다.
@@ -215,6 +223,13 @@ impl Pump {
         self.close_codex();
         if let Some(mut session) = self.grok.take() {
             session.close();
+        }
+        self.close_claude();
+    }
+
+    fn close_claude(&mut self) {
+        if let Some(mut worker) = self.claude.take() {
+            worker.session.close();
         }
     }
 
@@ -281,6 +296,7 @@ impl Pump {
         match plan.provider.as_str() {
             CODEX => self.answer_with_codex(request, &plan, &folder, seconds, seconds < allowed),
             GROK => self.answer_with_grok(request, &plan, &folder, seconds, seconds < allowed),
+            CLAUDE => self.answer_with_claude(request, &plan, &folder, seconds, seconds < allowed),
             other => failed(OPTIONS_INVALID, format!("provider {other} is not available")),
         }
     }
@@ -355,6 +371,74 @@ impl Pump {
                 let passed = failure.is_timeout() && remaining_request_timeout(request.deadline_unix_ms, seconds).is_err();
                 failure_outcome(stop.get(), &failure, deadline_limited || passed)
             }
+        }
+    }
+
+    fn answer_with_claude(&mut self, request: &Request, plan: &Plan, folder: &Path, seconds: f64, deadline_limited: bool) -> Outcome {
+        let stop = Rc::new(Cell::new(Stop::None));
+        let check = open_check(self.game.clone(), self.watch.clone(), request.id.clone(), stop.clone());
+        let observer = progress_sender(self.game.clone(), request.id.clone());
+        let session = match self.claude_for(folder) {
+            Ok(session) => session,
+            Err(failure) => {
+                let (code, message) = failure::classify(&failure);
+                return failed(code, message);
+            }
+        };
+        session.set_timeout_seconds(seconds);
+        session.request_wait_check = Some(check);
+        session.on_primary_text = Some(observer);
+        let (model, effort, schema) = (plan.model.as_str(), plan.reasoning_effort.as_str(), &plan.output_schema);
+        let generated = if plan.conversation == PRIMARY {
+            session.generate(&request.content, schema, model, effort)
+        } else {
+            session.generate_utility(&plan.conversation, &request.content, schema, model, effort)
+        };
+        session.request_wait_check = None;
+        session.on_primary_text = None;
+
+        match generated {
+            Ok(answer) => {
+                let mut meta = answer_meta(CLAUDE, plan, session.session_id());
+                meta.set("model", Val::str(session.last_requested_model()));
+                meta.set("confirmedModel", Val::str(session.last_confirmed_model()));
+                done(answer, meta)
+            }
+            Err(failure) => failure_outcome(stop.get(), &failure, deadline_limited),
+        }
+    }
+
+    /// 이 범위 폴더를 쓰는 Claude 세션. 범위가 바뀌면 앞의 것을 닫고 새로 만든다.
+    /// Claude는 여기서 띄우지 않는다. 첫 턴을 보낼 때 뜬다.
+    fn claude_for(&mut self, folder: &Path) -> Result<&mut ClaudeSession, Failure> {
+        if self.claude.as_ref().is_some_and(|worker| worker.scope_folder != folder) {
+            self.close_claude();
+        }
+        if self.claude.is_none() {
+            let configured = self.settings.claude.as_ref().ok_or_else(|| Failure::Runtime("Claude is not configured.".to_string()))?;
+            let command = match &configured.command {
+                Some(command) => Some(
+                    find_program(command, std::env::var_os("PATH").as_deref(), std::env::var("PATHEXT").ok().as_deref())
+                        .ok_or_else(|| Failure::Os("The configured Claude Code CLI command was not found.".to_string()))?,
+                ),
+                None => None,
+            };
+            let mut options = ClaudeOptions {
+                command,
+                model: configured.model.clone(),
+                reasoning_effort: configured.reasoning_effort.clone(),
+                stateless_utility_channels: self.settings.stateless_conversations.clone(),
+                ..ClaudeOptions::default()
+            };
+            if let Some(system_prompt) = &configured.system_prompt {
+                options.system_prompt = system_prompt.clone();
+            }
+            let session = ClaudeSession::new(folder, options)?;
+            self.claude = Some(ClaudeWorker { scope_folder: folder.to_path_buf(), session });
+        }
+        match self.claude.as_mut() {
+            Some(worker) => Ok(&mut worker.session),
+            None => Err(Failure::Runtime("Claude is not configured.".to_string())),
         }
     }
 

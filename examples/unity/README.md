@@ -251,11 +251,11 @@ queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
 
 ## Keeping the executable running
 
-Sending queued work to the AI program (Codex or Grok) and putting the answer back is the job of the host executable's `agent` mode. `GameRuntimeAgentHost` starts that executable without a window when play begins and ends it when play ends, so a game does not write its own launch code. Windows only.
+Sending queued work to the AI program (Codex, Grok or Claude) and putting the answer back is the job of the host executable's `agent` mode. `GameRuntimeAgentHost` starts that executable without a window when play begins and ends it when play ends, so a game does not write its own launch code. Windows only.
 
 ```text
-game code ─ TryEnqueue ─▶ queue ◀─ asks for work ─ host exe (agent) ─▶ Codex or Grok
-game code ◀─ onReply ──── queue ◀─ puts answers ── host exe (agent) ◀─ Codex or Grok
+game code ─ TryEnqueue ─▶ queue ◀─ asks for work ─ host exe (agent) ─▶ Codex, Grok, Claude
+game code ◀─ onReply ──── queue ◀─ puts answers ── host exe (agent) ◀─ Codex, Grok, Claude
 ```
 
 Setup:
@@ -334,6 +334,7 @@ Settings file:
 - The executable takes one JSON object out of the AI's answer and returns it in `reply.Result` as JSON text. Without a JSON object the work fails with `generation_failed`, so ask for JSON in the prompt.
 - `reply.Meta` carries `provider`, `conversation`, `sessionId`, `turnId` (primary conversation only), `model` and `confirmedModel`.
 - To use Grok, list `grok` under `providers` in the settings file. What differs with Grok is in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#using-grok).
+- To use Claude Code, list `claude` with its `model` under `providers`. What differs with Claude is in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#using-claude).
 - `AgentRequest.Scope` names a sub-folder of the state folder that separates conversations and logs (for example `scenario/slot_1`). `AgentRequest.Options` can change `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory` and `forkThrough` for that request only.
 
 Every settings field, option, failure code and the storage layout are in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md). What the executable starts and refuses is in "Agent mode boundary" of [`SECURITY.md`](../../SECURITY.md).

@@ -13,6 +13,7 @@ use crate::pycompat::pystr::PyStr;
 pub const PRIMARY: &str = "primary";
 pub const CODEX: &str = "codex";
 pub const GROK: &str = "grok";
+pub const CLAUDE: &str = "claude";
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 105;
 const TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
@@ -198,6 +199,31 @@ impl GrokSettings {
     }
 }
 
+pub struct ClaudeSettings {
+    /// Claude Code 실행 파일. 없으면 PATH에서 찾는다.
+    pub command: Option<String>,
+    pub model: String,
+    /// 비워 두면 추론량을 넘기지 않는다. Claude Code가 정한 기본으로 돈다.
+    pub reasoning_effort: String,
+    /// 비워 두면 모듈의 기본 지시를 쓴다.
+    pub system_prompt: Option<String>,
+}
+
+impl ClaudeSettings {
+    fn read(value: &Val) -> Result<Self, String> {
+        let mut fields = Fields::new("providers.claude", value)?;
+        let settings = ClaudeSettings {
+            command: fields.text("command")?.filter(|command| !command.is_empty()),
+            // Codex와 같은 까닭으로 모델을 적게 한다. 비워 두면 그때그때 고른 모델로 돌아 게임 결과가 달라진다.
+            model: fields.checked_text("model", is_model_text, MODEL_RULE)?.ok_or("providers.claude.model is required")?,
+            reasoning_effort: fields.optional_model_text("reasoningEffort")?,
+            system_prompt: fields.text("systemPrompt")?.filter(|text| !text.trim().is_empty()),
+        };
+        fields.finish()?;
+        Ok(settings)
+    }
+}
+
 /// 게임이 보내는 일의 종류 하나.
 pub struct Kind {
     pub provider: String,
@@ -212,6 +238,7 @@ pub struct Kind {
 pub struct Settings {
     pub codex: Option<CodexSettings>,
     pub grok: Option<GrokSettings>,
+    pub claude: Option<ClaudeSettings>,
     kinds: HashMap<String, Kind>,
     /// 요청마다 새로 열고 버리는 대화의 이름.
     pub stateless_conversations: Vec<String>,
@@ -245,8 +272,12 @@ impl Settings {
         if let Some(value) = providers.value(GROK) {
             grok = Some(GrokSettings::read(value)?);
         }
+        let mut claude = None;
+        if let Some(value) = providers.value(CLAUDE) {
+            claude = Some(ClaudeSettings::read(value)?);
+        }
         providers.finish()?;
-        let configured: Vec<&str> = codex.iter().map(|_| CODEX).chain(grok.iter().map(|_| GROK)).collect();
+        let configured: Vec<&str> = codex.iter().map(|_| CODEX).chain(grok.iter().map(|_| GROK)).chain(claude.iter().map(|_| CLAUDE)).collect();
         let default_provider = match fields.text("defaultProvider")? {
             Some(name) if configured.contains(&name.as_str()) => name,
             Some(name) => return Err(format!("defaultProvider names a provider that is not listed: {name}")),
@@ -272,7 +303,7 @@ impl Settings {
             if stateless && conversation == PRIMARY {
                 return Err(format!("{place}.stateless cannot be used with the primary conversation"));
             }
-            // Grok의 보조 대화는 Grok이 켜져 있는 동안 이어진다. 요청마다 열고 버리는 길은 Codex에만 있다.
+            // Grok의 보조 대화는 Grok이 켜져 있는 동안 이어진다. 요청마다 열고 버리는 길은 Codex와 Claude에만 있다.
             if stateless && provider == GROK {
                 return Err(format!("{place}.stateless is not available for the grok provider"));
             }
@@ -310,7 +341,7 @@ impl Settings {
         stateless_conversations.sort();
         stateless_conversations.dedup();
         fields.finish()?;
-        Ok(Settings { codex, grok, kinds, stateless_conversations })
+        Ok(Settings { codex, grok, claude, kinds, stateless_conversations })
     }
 
     pub fn kind(&self, name: &str) -> Option<&Kind> {
@@ -321,6 +352,7 @@ impl Settings {
         match provider {
             CODEX => self.codex.as_ref().map(|codex| (codex.model.as_str(), codex.reasoning_effort.as_str(), codex.role_history)),
             GROK => self.grok.as_ref().map(|grok| (grok.model.as_str(), grok.reasoning_effort.as_str(), false)),
+            CLAUDE => self.claude.as_ref().map(|claude| (claude.model.as_str(), claude.reasoning_effort.as_str(), false)),
             _ => None,
         }
     }
@@ -390,13 +422,12 @@ impl Settings {
         if seed_history.is_some() && fork_through.is_some() {
             return Err("options.seedHistory and options.forkThrough cannot be used together".to_string());
         }
-        if provider == GROK {
-            if seed_history.is_some() || fork_through.is_some() {
-                return Err("options.seedHistory and options.forkThrough are not available for the grok provider".to_string());
-            }
-            if self.stateless_conversations.contains(&conversation) {
-                return Err(format!("conversation {conversation} is stateless, which is not available for the grok provider"));
-            }
+        // 기록을 넣어 새 대화를 만들거나 저장된 대화를 떠 오는 것은 Codex에만 있다.
+        if provider != CODEX && (seed_history.is_some() || fork_through.is_some()) {
+            return Err(format!("options.seedHistory and options.forkThrough are not available for the {provider} provider"));
+        }
+        if provider == GROK && self.stateless_conversations.contains(&conversation) {
+            return Err(format!("conversation {conversation} is stateless, which is not available for the grok provider"));
         }
         if (seed_history.is_some() || fork_through.is_some()) && conversation != PRIMARY {
             return Err("options.seedHistory and options.forkThrough work on the primary conversation only".to_string());
@@ -492,6 +523,13 @@ mod tests {
                 r#"{"providers":{"codex":{"model":"m"},"grok":{}},"defaultProvider":"codex","kinds":{"a":{"provider":"grok","conversation":"x","stateless":true}}}"#,
                 "not available for the grok provider",
             ),
+            (r#"{"providers":{"claude":{}},"kinds":{"a":{}}}"#, "providers.claude.model is required"),
+            (r#"{"providers":{"claude":{"model":"a b"}},"kinds":{"a":{}}}"#, "providers.claude.model may use"),
+            (r#"{"providers":{"claude":{"model":"m","reasoningEffort":"hi gh"}},"kinds":{"a":{}}}"#, "providers.claude.reasoningEffort may use"),
+            (r#"{"providers":{"claude":{"model":"m","tools":"default"}},"kinds":{"a":{}}}"#, "unknown name: tools"),
+            (r#"{"providers":{"claude":{"model":"m","systemPrompt":7}},"kinds":{"a":{}}}"#, "providers.claude.systemPrompt must be text"),
+            (r#"{"providers":{"codex":{"model":"m"},"claude":{"model":"m"}},"kinds":{"a":{}}}"#, "defaultProvider is required"),
+            (r#"{"providers":{"codex":{"model":"m"}},"kinds":{"a":{"provider":"claude"}}}"#, "not listed: claude"),
             (r#"{"providers":{"codex":{"model":"m"},"other":{}},"kinds":{"a":{}}}"#, "unknown name: other"),
             (r#"{"providers":{"codex":{"model":"m"}},"defaultProvider":"grok","kinds":{"a":{}}}"#, "not listed: grok"),
             (r#"{"providers":{"codex":{"model":"m"}}}"#, "at least one kind"),
@@ -618,6 +656,51 @@ mod tests {
         ];
         for (text, expected) in cases {
             let problem = both.plan(talk, &options(text)).err().unwrap_or_else(|| panic!("options were accepted: {text}"));
+            assert!(problem.contains(expected), "{text}\n  said: {problem}\n  expected: {expected}");
+        }
+    }
+
+    #[test]
+    fn claude_can_be_listed_alone_or_beside_the_others() {
+        let alone = load(
+            r#"{"providers":{"claude":{"model":"claude-sonnet-5-6"}},
+                "kinds":{"turn":{},"note":{"conversation":"notes","reasoningEffort":"low"},"summary":{"conversation":"summary","stateless":true}}}"#,
+        )
+        .unwrap();
+        let claude = alone.claude.as_ref().unwrap();
+        assert!(claude.command.is_none() && claude.reasoning_effort.is_empty() && claude.system_prompt.is_none());
+        assert_eq!(alone.kind("turn").unwrap().provider, "claude");
+        // 추론량을 적지 않으면 빈 글이다. Claude Code가 정한 기본으로 돈다.
+        let plain = alone.plan(alone.kind("turn").unwrap(), &options("")).unwrap();
+        assert_eq!((plain.provider.as_str(), plain.model.as_str(), plain.reasoning_effort.as_str()), ("claude", "claude-sonnet-5-6", ""));
+        let note = alone.plan(alone.kind("note").unwrap(), &options(r#"{"model":"claude-haiku-5-5"}"#)).unwrap();
+        assert_eq!((note.conversation.as_str(), note.model.as_str(), note.reasoning_effort.as_str()), ("notes", "claude-haiku-5-5", "low"));
+        // 한 번 쓰고 버리는 대화는 Claude에도 있다.
+        assert_eq!(alone.stateless_conversations, ["summary"]);
+        assert_eq!(alone.plan(alone.kind("summary").unwrap(), &options("")).unwrap().conversation, "summary");
+
+        let all = load(
+            r#"{"providers":{"codex":{"model":"m","roleHistory":true},"grok":{},
+                "claude":{"command":"claude","model":"claude-sonnet-5-6","reasoningEffort":"high","systemPrompt":"Answer for this game."}},
+                "defaultProvider":"codex",
+                "kinds":{"turn":{},"talk":{"provider":"claude"}}}"#,
+        )
+        .unwrap();
+        let claude = all.claude.as_ref().unwrap();
+        assert_eq!((claude.command.as_deref(), claude.system_prompt.as_deref()), (Some("claude"), Some("Answer for this game.")));
+        let talk = all.kind("talk").unwrap();
+        assert_eq!(all.plan(talk, &options("")).unwrap().reasoning_effort, "high");
+        // 요청이 AI 프로그램을 바꿔 고를 수 있다.
+        let moved = all.plan(all.kind("turn").unwrap(), &options(r#"{"provider":"claude"}"#)).unwrap();
+        assert_eq!((moved.provider.as_str(), moved.model.as_str()), ("claude", "claude-sonnet-5-6"));
+
+        // Codex에만 있는 것은 Claude에서 거절한다.
+        let cases = [
+            (r#"{"seedHistory":[{"role":"user","content":"hi"}]}"#, "not available for the claude provider"),
+            (r#"{"forkThrough":{"threadId":"a","turnId":"b"}}"#, "not available for the claude provider"),
+        ];
+        for (text, expected) in cases {
+            let problem = all.plan(talk, &options(text)).err().unwrap_or_else(|| panic!("options were accepted: {text}"));
             assert!(problem.contains(expected), "{text}\n  said: {problem}\n  expected: {expected}");
         }
     }

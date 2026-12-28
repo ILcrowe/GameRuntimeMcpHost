@@ -282,11 +282,11 @@ queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
 
 ## exe를 켜 두기
 
-맡긴 일을 AI 프로그램(Codex 또는 Grok)에 보내고 답을 받아 대기 목록에 넣는 것은 호스트 exe의 `agent` 실행 방식입니다. `GameRuntimeAgentHost`는 플레이가 시작될 때 그 exe를 창 없이 켜고, 끝날 때 끕니다. 게임마다 exe를 켜는 코드를 따로 짜지 않습니다. Windows에서만 동작합니다.
+맡긴 일을 AI 프로그램(Codex, Grok, Claude)에 보내고 답을 받아 대기 목록에 넣는 것은 호스트 exe의 `agent` 실행 방식입니다. `GameRuntimeAgentHost`는 플레이가 시작될 때 그 exe를 창 없이 켜고, 끝날 때 끕니다. 게임마다 exe를 켜는 코드를 따로 짜지 않습니다. Windows에서만 동작합니다.
 
 ```text
-게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ 물어 가기 ─ 호스트 exe(agent) ─▶ Codex 또는 Grok
-게임 코드 ◀─ onReply ──── 대기 목록 ◀─ 답 넣기 ─── 호스트 exe(agent) ◀─ Codex 또는 Grok
+게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ 물어 가기 ─ 호스트 exe(agent) ─▶ Codex·Grok·Claude
+게임 코드 ◀─ onReply ──── 대기 목록 ◀─ 답 넣기 ─── 호스트 exe(agent) ◀─ Codex·Grok·Claude
 ```
 
 ### exe를 붙이는 방법
@@ -376,6 +376,7 @@ host.StateChanged += changed =>
 - exe는 AI의 답에서 JSON 객체 하나를 꺼내 `reply.Result`에 JSON 글로 돌려줍니다. JSON 객체가 없으면 `generation_failed`입니다. 프롬프트에 JSON으로 답하라고 적어 둡니다.
 - `reply.Meta`에는 `provider`, `conversation`, `sessionId`, `turnId`(본 대화일 때), `model`, `confirmedModel`이 들어 있습니다.
 - Grok을 쓰려면 설정 파일의 `providers`에 `grok`을 적습니다. Grok에서 달라지는 점은 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)에 있습니다.
+- Claude Code를 쓰려면 `providers`에 `claude`와 그 `model`을 적습니다. Claude에서 달라지는 점은 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#claude를-쓸-때)에 있습니다.
 - `AgentRequest.Scope`는 상태 폴더 안에서 대화와 기록을 나누는 하위 폴더 이름입니다(예: `scenario/slot_1`). `AgentRequest.Options`로는 `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory`, `forkThrough`를 그 일에만 바꿀 수 있습니다.
 
 설정 파일의 모든 칸, 옵션, 실패 코드, 저장 구조는 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md)에 있고, exe가 띄우는 것과 거절하는 것은 [`SECURITY.md`](../../SECURITY.md)의 "Agent mode boundary"에 있습니다.

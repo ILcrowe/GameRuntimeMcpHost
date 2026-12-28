@@ -568,6 +568,91 @@ impl Stage {
     }
 }
 
+// ---------------------------------------------------------------- 가짜 Claude
+
+const CLAUDE_PROMPT: &str = "Answer for the test game.\nKeep it short.";
+/// 도구와 MCP 서버가 꺼져 있다는 시작 알림의 조각.
+const CLAUDE_OFF: &str = "\"tools\":[],\"mcp_servers\":[]";
+const CLAUDE_EXPECT_INTERRUPT: &str = "expect \"type\":\"control_request\" && \"subtype\":\"interrupt\"\n";
+const CLAUDE_ABORTED: &str = "send {\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"terminal_reason\":\"aborted_streaming\"}\n";
+
+/// 턴 하나를 받는다. `matching`은 받은 줄에 들어 있어야 하는 조각이다.
+fn claude_user(matching: &str) -> String {
+    let condition = if matching.is_empty() { String::new() } else { format!(" && {matching}") };
+    format!("expect \"type\":\"user\"{condition}\n")
+}
+
+/// 턴의 시작 알림. `listed`는 도구와 MCP 서버를 적은 조각이다.
+fn claude_init(id: &str, listed: &str) -> String {
+    format!("send {{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"{id}\",\"model\":\"asked\",{listed}}}\n")
+}
+
+fn claude_delta(text: &str) -> String {
+    format!("send {{\"type\":\"stream_event\",\"event\":{{\"type\":\"content_block_delta\",\"delta\":{{\"type\":\"text_delta\",\"text\":{}}}}}}}\n", quote(text))
+}
+
+/// 답 글과 턴이 끝났다는 알림.
+fn claude_said(text: &str) -> String {
+    let text = quote(text);
+    format!(
+        "send {{\"type\":\"assistant\",\"message\":{{\"model\":\"claude-confirmed\",\"content\":[{{\"type\":\"text\",\"text\":{text}}}]}}}}\n\
+         send {{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{text},\"stop_reason\":\"end_turn\"}}\n"
+    )
+}
+
+/// 턴 하나: 받고, 시작을 알리고, `response N`으로 답한다.
+fn claude_turn(id: &str, matching: &str, number: u32) -> String {
+    claude_user(matching) + &claude_init(id, CLAUDE_OFF) + &claude_said(&answer_text(number))
+}
+
+/// 한 번 켜서 턴들을 받고 꺼질 때까지 기다리는 대본.
+fn claude_launch(turns: &str) -> String {
+    format!("log-args\n{turns}{END}")
+}
+
+/// 가짜 Claude(`claude.cmd`)를 쓰는 무대. Claude는 대화마다 따로 켜지므로 대본은 켜지는 순서대로 `next-launch`로 나눈다.
+fn claude_stage(label: &str, script: &str) -> Stage {
+    let folder = Folder::new(label);
+    let script_file = folder.write("script.txt", script);
+    let wrapper = format!("@\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\n", script_file.display(), folder.file("received.log").display());
+    let command = folder.write("claude.cmd", &wrapper);
+    let settings = format!(
+        "{{\"providers\":{{\"claude\":{{\"command\":{},\"model\":\"test-claude\",\"systemPrompt\":{}}}}},\
+         \"kinds\":{{\"turn\":{{\"timeoutSeconds\":10}},\"note\":{{\"conversation\":\"notes\",\"timeoutSeconds\":10}},\
+         \"summary\":{{\"conversation\":\"summary\",\"stateless\":true,\"timeoutSeconds\":10}}}}}}",
+        quote(&command.display().to_string()),
+        quote(CLAUDE_PROMPT)
+    );
+    Stage::with_settings(folder, &settings)
+}
+
+impl Stage {
+    /// 가짜 Claude가 켜질 때마다 받은 명령줄 인자.
+    fn claude_launches(&self) -> Vec<Vec<String>> {
+        self.log_lines("received.log", "args ")
+            .iter()
+            .map(|line| {
+                let Json::List(arguments) = parse(line.trim_start_matches("args ")) else { panic!("arguments: {line}") };
+                arguments.iter().map(|argument| argument.text().to_string()).collect()
+            })
+            .collect()
+    }
+
+    /// 가짜 Claude가 받은 프롬프트들.
+    fn claude_prompts(&self) -> Vec<String> {
+        self.log_lines("received.log", "{\"type\":\"user\"").iter().map(|line| parse(line).get("message").get("content").text().to_string()).collect()
+    }
+}
+
+/// 인자 목록에 `name value`가 이어서 들어 있는지.
+fn has_pair(arguments: &[String], name: &str, value: &str) -> bool {
+    arguments.windows(2).any(|pair| pair[0] == name && pair[1] == value)
+}
+
+fn has(arguments: &[String], name: &str) -> bool {
+    arguments.iter().any(|argument| argument == name)
+}
+
 // ---------------------------------------------------------------- 테스트
 
 #[test]
@@ -646,6 +731,163 @@ fn grok_whose_settings_are_not_isolated_is_not_started() {
     // 점검은 돌았고, 켜 두는 실행은 없었다.
     assert_eq!(stage.log_lines("inspect.log", "args ").len(), 1);
     assert!(stage.received().is_empty(), "{}", stage.received());
+    end(&stage, agent);
+}
+
+#[test]
+fn claude_carries_requests_in_one_process_per_conversation() {
+    let script = claude_launch(&(claude_user("") + &claude_init("s1", CLAUDE_OFF) + &claude_delta("{\"ans") + &claude_said(&answer_text(1)) + &claude_turn("s1", "two", 2)))
+        + "next-launch\n"
+        + &claude_launch(&claude_turn("n1", "three", 3))
+        + "next-launch\n"
+        + &claude_launch(&claude_turn("t1", "four", 4));
+    let stage = claude_stage("claude", &script);
+    let content = "문을 연다. \"누구세요?\" & 100%\n둘째 줄";
+    let scoped = |queued: Queued| Queued { scope: "scenario_1/slot_2".to_string(), ..queued };
+    stage.game.enqueue(scoped(request("req-1", "turn", content)));
+    stage.game.enqueue(scoped(request("req-2", "turn", "two")));
+    stage.game.enqueue(scoped(request("req-3", "note", "three")));
+    stage.game.enqueue(scoped(request("req-4", "summary", "four")));
+    let agent = stage.start_agent();
+    stage.game.wait("four answers", |board| board.submitted.len() + board.failed.len() == 4);
+
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}\n{}", board.failed, stage.received());
+        let answers: Vec<(&str, &str)> = board.submitted.iter().map(|(id, result, _)| (id.as_str(), result.as_str())).collect();
+        let expected = [answer_text(1), answer_text(2), answer_text(3), answer_text(4)];
+        assert_eq!(answers, [("req-1", expected[0].as_str()), ("req-2", expected[1].as_str()), ("req-3", expected[2].as_str()), ("req-4", expected[3].as_str())]);
+        let meta = parse(&board.submitted[0].2);
+        assert_eq!(meta.get("provider").text(), "claude");
+        assert_eq!(meta.get("conversation").text(), "primary");
+        assert_eq!(meta.get("sessionId").text(), "s1");
+        assert_eq!(meta.get("model").text(), "test-claude");
+        assert_eq!(meta.get("confirmedModel").text(), "claude-confirmed");
+        assert_eq!(parse(&board.submitted[2].2).get("conversation").text(), "notes");
+        assert_eq!(parse(&board.submitted[3].2).get("conversation").text(), "summary");
+        // 쓰는 중인 글은 본 대화만 게임에 넣는다.
+        assert_eq!(board.progress, [("req-1".to_string(), "{\"ans".to_string())]);
+        assert_eq!(board.wrong_tokens, 0);
+    }
+
+    // 요청 내용은 고치지 않고 보낸다. 끝에는 JSON으로 답하라는 한 줄만 붙인다.
+    let prompts = stage.claude_prompts();
+    assert_eq!(prompts.len(), 4);
+    assert_eq!(prompts[0], format!("{content}\nReturn only a JSON object."));
+
+    // 본 대화의 두 턴은 한 번 켠 Claude가 받고, 다른 대화는 따로 켠다. 켤 때마다 도구·MCP·훅·스킬을 끄는 인자를 준다.
+    let launches = stage.claude_launches();
+    assert_eq!(launches.len(), 3, "{launches:?}");
+    for launch in &launches {
+        assert!(has_pair(launch, "--tools", ""), "{launch:?}");
+        assert!(has_pair(launch, "--permission-prompts", "none"), "{launch:?}");
+        assert!(has_pair(launch, "--model", "test-claude"), "{launch:?}");
+        for name in ["-p", "--strict-mcp-config", "--safe-mode", "--disable-slash-commands", "--system-prompt-file"] {
+            assert!(has(launch, name), "{name}: {launch:?}");
+        }
+        assert!(!has(launch, "--resume"), "{launch:?}");
+    }
+    assert!(has(&launches[0], "--include-partial-messages") && !has(&launches[1], "--include-partial-messages"));
+    assert!(!has(&launches[0], "--no-session-persistence") && !has(&launches[1], "--no-session-persistence"));
+    // 한 번 쓰고 버리는 대화는 Claude가 저장하지 않게 켠다.
+    assert!(has(&launches[2], "--no-session-persistence"));
+
+    // 범위마다 따로 쓰는 폴더에 작업 폴더·지시문 파일·대화 기록이 생긴다. 지시문은 줄바꿈까지 그대로 적힌다.
+    let scope = stage.state_root.join("scopes").join("scenario_1").join("slot_2");
+    assert!(scope.join("claude-workspace").is_dir());
+    assert_eq!(std::fs::read_to_string(scope.join("claude-system-prompt.txt")).expect("system prompt file"), CLAUDE_PROMPT);
+    assert!(std::fs::read_to_string(scope.join("memory-stream").join("conversation.jsonl")).expect("conversation log").contains("response 1"));
+    let stored = std::fs::read_to_string(scope.join("provider_sessions.json")).expect("stored conversations");
+    assert!(stored.contains("\"s1\"") && !stored.contains("\"t1\""), "{stored}");
+
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=ok ms="), "{}", finished.stderr);
+    assert!(!finished.stderr.contains("문을") && !finished.stderr.contains("response 1"), "{}", finished.stderr);
+}
+
+#[test]
+fn claude_conversation_is_resumed_after_the_host_is_started_again() {
+    let script = claude_launch(&claude_turn("s1", "one", 1)) + "next-launch\n" + &claude_launch(&claude_turn("s1", "two", 2));
+    let stage = claude_stage("claude resume", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the first answer", |board| board.submitted.len() == 1);
+    agent.kill();
+
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    let agent = stage.start_agent();
+    stage.game.wait("the second answer", |board| board.submitted.len() + board.failed.len() == 2);
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}", board.failed);
+        assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "s1");
+    }
+    let launches = stage.claude_launches();
+    assert_eq!(launches.len(), 2);
+    assert!(!has(&launches[0], "--resume") && has_pair(&launches[1], "--resume", "s1"), "{launches:?}");
+    end(&stage, agent);
+}
+
+#[test]
+fn claude_turn_is_interrupted_when_the_request_is_withdrawn() {
+    let script = claude_launch(&(claude_user("one") + &claude_init("s1", CLAUDE_OFF) + CLAUDE_EXPECT_INTERRUPT + CLAUDE_ABORTED + &claude_turn("s1", "two", 2)));
+    let stage = claude_stage("claude withdrawn", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    wait_until("the turn to start", || stage.received().contains("\"type\":\"user\""));
+    let withdrawn = Instant::now();
+    stage.game.withdraw("req-1");
+    wait_until("the turn to be interrupted", || stage.received().contains("\"subtype\":\"interrupt\""));
+    assert!(withdrawn.elapsed() < Duration::from_secs(5), "noticed after {:?}", withdrawn.elapsed());
+
+    // 거둔 일에는 답도 실패도 넣지 않고, 다음 일은 켜 둔 Claude가 이어서 받는다.
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the next answer", |board| !board.submitted.is_empty() || !board.failed.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}", board.failed);
+        assert_eq!(board.submitted.len(), 1);
+        assert_eq!(board.submitted[0].0, "req-2");
+    }
+    assert_eq!(stage.claude_launches().len(), 1);
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=closed ms="), "{}", finished.stderr);
+}
+
+#[test]
+fn claude_that_is_not_signed_in_is_reported() {
+    let refused = "send {\"type\":\"assistant\",\"error\":\"authentication_failed\",\"message\":{\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"Not logged in. Please run /login\"}]}}\n\
+                   send {\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in. Please run /login\",\"stop_reason\":\"stop_sequence\"}\n";
+    let stage = claude_stage("claude signed out", &claude_launch(&(claude_user("") + &claude_init("s1", CLAUDE_OFF) + refused)));
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty() || !board.submitted.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.submitted.is_empty());
+        assert_eq!(board.failed[0].1, "provider_authentication_required");
+    }
+    // 답이 나온 적 없는 대화는 이어 갈 대화로 적지 않는다.
+    let stored = std::fs::read_to_string(stage.state_root.join("unscoped").join("provider_sessions.json")).unwrap_or_default();
+    assert!(!stored.contains("\"s1\""), "{stored}");
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("code=provider_authentication_required"), "{}", finished.stderr);
+}
+
+#[test]
+fn claude_that_lists_a_tool_is_not_answered() {
+    // 가짜는 답까지 보내려 하지만, 실행 파일은 시작 알림에서 도구를 보자마자 멈추라고 알린다.
+    let script = claude_launch(&(claude_user("") + &claude_init("s1", "\"tools\":[\"Bash\"],\"mcp_servers\":[]") + CLAUDE_EXPECT_INTERRUPT + CLAUDE_ABORTED));
+    let stage = claude_stage("claude tools", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty() || !board.submitted.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.submitted.is_empty());
+        assert_eq!(board.failed[0].1, "generation_failed");
+        assert!(board.failed[0].2.contains("tools and MCP servers are off"), "{}", board.failed[0].2);
+    }
     end(&stage, agent);
 }
 
@@ -1070,6 +1312,7 @@ fn wrong_settings_stop_the_start() {
         ("{\"providers\":{\"codex\":{\"model\":\"m\",\"sandbox\":\"off\"}},\"kinds\":{\"turn\":{}}}", "unknown name: sandbox"),
         ("{\"providers\":{\"codex\":{}},\"kinds\":{\"turn\":{}}}", "providers.codex.model is required"),
         ("not json", "not valid JSON"),
+        ("{\"providers\":{\"claude\":{}},\"kinds\":{\"turn\":{}}}", "providers.claude.model is required"),
         (
             "{\"providers\":{\"grok\":{}},\"kinds\":{\"summary\":{\"conversation\":\"summary\",\"stateless\":true}}}",
             "not available for the grok provider",

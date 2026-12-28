@@ -43,7 +43,7 @@ pub struct RpcClient {
     command: Vec<String>,
     cwd: Option<PathBuf>,
     env: Vec<(String, String)>,
-    /// 메시지마다 `"jsonrpc":"2.0"`을 넣는가. Codex는 넣지 않고 ACP(Grok)는 넣는다.
+    /// 메시지마다 `"jsonrpc":"2.0"`을 넣는가. Codex는 넣지 않고 ACP(Grok)는 넣는다. Claude는 JSON-RPC로 말하지 않는다.
     include_jsonrpc: bool,
     name: String,
     pipe: Pipe,
@@ -155,6 +155,11 @@ impl RpcClient {
         if let Some(params) = params {
             payload.set("params", params);
         }
+        self.write(payload)
+    }
+
+    /// 만든 메시지를 그대로 한 줄로 쓴다. JSON-RPC가 아닌 줄 단위 JSON으로 말하는 프로그램(Claude)에 쓴다.
+    pub fn send(&mut self, payload: Dict) -> Result<(), Failure> {
         self.write(payload)
     }
 
