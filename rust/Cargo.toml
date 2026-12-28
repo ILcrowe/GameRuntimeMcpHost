@@ -12,6 +12,14 @@ publish = false
 name = "game-runtime-mcp-host"
 path = "src/main.rs"
 
+# 테스트가 띄우는 가짜 AI 프로그램. Release 묶음에는 싣지 않는다.
+[[bin]]
+name = "fake-agent"
+path = "tests/fake_agent/agent.rs"
+test = false
+bench = false
+doc = false
+
 [profile.release]
 opt-level = 3
 lto = true

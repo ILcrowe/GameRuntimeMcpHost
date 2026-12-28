@@ -12,6 +12,9 @@ mod args;
 mod connect;
 mod manifest;
 mod mcp;
+// 세션 바닥. `agent` 실행 방식이 들어오기 전이라 아직 부르는 곳이 없다.
+#[allow(dead_code)]
+mod provider;
 mod pycompat;
 
 use std::io::{Read, Write};

@@ -180,8 +180,11 @@ GitHub Actions는 Python 3.12.0에서 표준 라이브러리 정답 표가 저�
 | `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
 | `manifest/` | Tool Manifest의 입력 검사 |
 | `mcp/` | MCP 메시지 처리. `image.rs`는 답에 든 PNG를 그림으로 붙인다 |
+| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`). 아직 실행 파일의 어느 기능도 부르지 않는다 |
 | `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
 | `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
+
+`rust/tests/fake_agent/agent.rs`는 `provider/`의 테스트가 Provider CLI 대신 띄우는 가짜 프로그램이다. 대본 파일에 적힌 대로 줄을 받고 답한다. cargo가 `fake-agent.exe`로 함께 빌드하지만 Release에는 `game-runtime-mcp-host.exe`만 싣는다. 테스트는 진짜 Codex·Grok을 띄우지 않는다.
 
 ## Host 동작을 바꿀 때
 

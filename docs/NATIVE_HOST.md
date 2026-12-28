@@ -180,8 +180,11 @@ GitHub Actions runs, on Python 3.12.0: the check that the standard library table
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
 | `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
+| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`). No feature of the executable calls it yet |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
+
+`rust/tests/fake_agent/agent.rs` is the fake program that the `provider/` tests start in place of a Provider CLI. It reads lines and answers as its script file says. cargo builds it as `fake-agent.exe` alongside the host, and a release carries only `game-runtime-mcp-host.exe`. The tests never start the real Codex or Grok.
 
 ## Changing host behavior
 
