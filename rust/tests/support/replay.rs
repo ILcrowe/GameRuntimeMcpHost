@@ -1,6 +1,7 @@
 //! 자료 파일(`data/frozen_cases.txt`)의 사례를 실행 파일에 그대로 다시 하고, 기록을 굳힌 답과 같은 글자로 만든다.
 //!
-//! `tests/parity/`의 `harness.py`와 `collect.py`를 옮긴 것이다. 자료 파일은 `tests/parity/dump_cases.py`가 쓴다.
+//! 0.6.0 뒤에 저장소에서 뺀 파이썬 검사 도구에서 실행하고 기록하는 부분을 옮긴 것이다. 자료 파일은 그 도구가 처음 썼고,
+//! 지금은 사례를 더하거나 고칠 때 손으로 고친다.
 //!
 //! # 자료 파일의 모양
 //!
@@ -725,7 +726,7 @@ impl Stage {
 
     /// 답이 오지 않을 때 12초 뒤에 내는 답. 세 가지를 동시에 기다린다.
     ///
-    /// 세 실행 파일을 함께 기다리는 모양이라 자료 파일에 없고 여기에 적혀 있다(`cases_runtime.py`의 `group_slow`).
+    /// 세 실행 파일을 함께 기다리는 모양이라 자료 파일에 없고 여기에 적혀 있다.
     fn slow(&mut self) {
         const ECHO: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"x\":1}}}\n";
         const MANIFEST: &str = "{\"serverName\": \"parity\", \"serverVersion\": \"1.2.3\", \"tools\": [{\"name\": \"echo\", \"description\": \"아무 인자나 받는 도구\", \"command\": \"echo.run\", \"inputSchema\": {\"type\": \"object\"}}]}";

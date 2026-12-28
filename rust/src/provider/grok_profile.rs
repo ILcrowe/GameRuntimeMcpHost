@@ -1,8 +1,8 @@
 //! Grok을 게임 답만 쓰는 일꾼으로 묶어 두는 것: 전용 실행 설정, 전용 환경 변수, 켜기 전 점검,
 //! 그리고 Grok이 실제로 그 제한대로 돌았는지 Grok이 남긴 대화 폴더에서 다시 읽어 보는 확인.
 //!
-//! Python `game_runtime_grok_session.py`의 설정 부분과 `game_runtime_grok_acp_session.py`의
-//! 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)은 옮기지 않았다.
+//! 0.6.0까지 저장소에 있던 Python 세션(`v0.6.0` 태그의 `src/game_runtime_grok_session.py`와
+//! `src/game_runtime_grok_acp_session.py`)에서 설정 부분과 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)은 옮기지 않았다.
 
 use std::collections::HashSet;
 use std::os::windows::ffi::OsStrExt;
@@ -320,7 +320,7 @@ pub(crate) mod tests {
         pyjson::dumps(value, pyjson::LINE).to_string_lossy()
     }
 
-    /// `tests/test_grok_runtime_profile.py`의 `inventory()`: 스킬 하나와 에이전트 하나가 보이고 나머지는 비어 있다.
+    /// 테스트가 쓰는 점검 답의 기본 모양: 스킬 하나와 에이전트 하나가 보이고 나머지는 비어 있다.
     pub(crate) fn inventory() -> Val {
         let mut cells = Vec::new();
         for vendor in COMPAT_VENDORS {
@@ -412,7 +412,6 @@ pub(crate) mod tests {
         }
     }
 
-    // tests/test_grok_runtime_profile.py: test_environment_inventory_does_not_claim_zero_discovered_skills
     #[test]
     fn inventory_does_not_claim_zero_discovered_skills() {
         let result = verify_runtime_inventory(&inventory()).unwrap();
@@ -421,7 +420,6 @@ pub(crate) mod tests {
         assert_eq!(verify_runtime_inventory(&unnamed).unwrap().cli_version, "unknown");
     }
 
-    // tests/test_grok_runtime_profile.py: test_active_mcp_instruction_or_lsp_blocks
     #[test]
     fn active_mcp_instruction_or_lsp_blocks() {
         for (field, counted) in [("mcpServers", "mcp"), ("projectInstructions", "instructions"), ("lspServers", "lsp")] {
@@ -442,7 +440,6 @@ pub(crate) mod tests {
         assert_eq!(message(verify_runtime_inventory(&raw)), "Grok 실행 제한 실패: mcp=1, lsp=1");
     }
 
-    // tests/test_grok_runtime_profile.py: test_user_hooks_and_plugins_do_not_block
     #[test]
     fn user_hooks_and_plugins_do_not_block() {
         let raw = with(&inventory(), |fields| {
@@ -455,7 +452,6 @@ pub(crate) mod tests {
         assert_eq!(message(verify_runtime_inventory(&odd)), "Grok 실행 설정 항목을 확인할 수 없습니다.");
     }
 
-    // tests/test_grok_runtime_profile.py: test_missing_unknown_or_enabled_compatibility_blocks
     #[test]
     fn missing_unknown_or_enabled_compatibility_blocks() {
         let set_enabled = |value: Val| {
@@ -503,7 +499,6 @@ pub(crate) mod tests {
         std::fs::write(folder.join("summary.json"), text_of(&Val::Dict(summary))).unwrap();
     }
 
-    // tests/test_grok_runtime_profile.py: test_native_readback_rejects_tools_skills_or_prompt_injection
     #[test]
     fn native_readback_rejects_tools_skills_or_prompt_injection() {
         let temp = TempFolder::new("native readback");
@@ -569,7 +564,6 @@ pub(crate) mod tests {
         assert_eq!(message(verify(&folder.join("no-such-session"))), UNREADABLE);
     }
 
-    // tests/test_grok_runtime_profile.py: test_fresh_native_session_verifies_profile_before_sampling_and_tools_afterward
     #[test]
     fn fresh_native_session_verifies_profile_before_sampling_and_tools_afterward() {
         let temp = TempFolder::new("native fresh");

@@ -1,11 +1,11 @@
 //! 실행 파일의 답이 굳혀 둔 답과 같은지 본다.
 //!
 //! 실행 파일을 실제 프로세스로 띄워 가짜 게임 앞에서 입력을 넣고, stdout에 쓴 바이트와 가짜 게임이 받은 요청이
-//! `tests/parity/expected_records.txt`와 같은지 본다. 파이썬 검사 `tests/parity/test_parity.py`와 같은 판정이다.
+//! `tests/data/expected_records.txt`와 같은지 본다.
 //!
 //! - 사례는 `tests/data/frozen_cases.txt`에 자료로 있다(모양은 `support/replay.rs` 머리). 12초 기다림 세 건만 코드에 있다.
-//! - 굳혀 둔 답은 0.6.0의 실행 파일이 낸 답이다. 답을 일부러 바꿨으면 `tests/`에서 `python -m parity --freeze`로 다시 굳힌다.
-//! - 가짜 게임이 정해 둔 포트(38611~38615)를 쓴다. 다른 프로그램이나 파이썬 검사가 같은 때 쓰고 있으면 시작하지 못한다.
+//! - 굳혀 둔 답은 0.6.0의 실행 파일이 낸 답이다. 답을 일부러 바꿨으면 맨 아래 `freeze_answers`로 다시 굳힌다.
+//! - 가짜 게임이 정해 둔 포트(38611~38615)를 쓴다. 다른 프로그램이 같은 때 쓰고 있으면 시작하지 못한다.
 //! - 다른 실행 파일을 검사하려면 `GAME_RUNTIME_MCP_HOST_EXE`에 경로를 준다.
 
 #[path = "support/fake_game.rs"]
@@ -40,9 +40,13 @@ fn outcome() -> &'static Outcome {
     }
 }
 
+fn expected_path() -> std::path::PathBuf {
+    replay::repository().join("rust").join("tests").join("data").join("expected_records.txt")
+}
+
 /// 굳혀 둔 답. 한 줄에 `사례 이름<TAB>기록`.
 fn expected() -> Vec<(String, String)> {
-    let path = replay::repository().join("tests").join("parity").join("expected_records.txt");
+    let path = expected_path();
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("cannot read {path:?}: {error}"));
     text.lines().map(|line| line.split_once('\t').map_or((line.to_string(), String::new()), |(case, record)| (case.to_string(), record.to_string()))).collect()
 }
@@ -240,4 +244,18 @@ fn fake_game_records_requests_and_answers_as_told() {
     assert_eq!(ask(&game, request).expect("an answer"), b"again");
     game.reset();
     assert_eq!(game.seen(), 0);
+}
+
+// ---------------------------------------------------------------- 답 다시 굳히기
+
+/// 굳혀 둔 답을 이번 실행의 답으로 다시 쓴다. 실행 파일의 답을 일부러 바꿨을 때만 돌린다.
+///
+/// `cargo test --release --locked --test frozen_records freeze_answers -- --ignored`
+///
+/// 쓴 뒤에는 `git diff`로 바뀐 줄이 의도한 것뿐인지 본다.
+#[test]
+#[ignore = "rewrites the frozen answers; run it only after changing an answer on purpose"]
+fn freeze_answers() {
+    let text: String = outcome().frozen.iter().map(|(case, record)| format!("{case}\t{record}\n")).collect();
+    std::fs::write(expected_path(), text).expect("the frozen answers can be written");
 }

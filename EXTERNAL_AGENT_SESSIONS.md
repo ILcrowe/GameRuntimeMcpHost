@@ -4,12 +4,9 @@
 
 ## 한국어
 
-게임이 맡긴 일을 로그인된 AI 프로그램(Provider CLI)에 보내고 답을 받아 오는 방법을 적은 문서입니다. 길은 두 가지입니다.
+게임이 맡긴 일을 로그인된 AI 프로그램(Provider CLI)에 보내고 답을 받아 오는 방법을 적은 문서입니다. 단일 실행 파일의 `agent` 실행 방식(0.7.0부터)으로 하고, Codex와 Grok Build를 지원합니다. exe 하나로 돌며 Python은 필요 없습니다.
 
-| 길 | 쓰는 곳 | 지원하는 AI 프로그램 |
-|---|---|---|
-| 단일 실행 파일의 `agent` 실행 방식 (0.7.0부터) | Python 없이 exe 하나로 돌릴 때. 새로 붙이는 게임은 이쪽을 씁니다 | Codex, Grok Build |
-| Python 세션 어댑터 (0.3부터) | Python으로 세션을 직접 다루는 게임 | Codex, Grok Build |
+0.6.0까지 저장소에 있던 Python 세션 어댑터는 뺐습니다. 달라진 점은 아래 [Python 세션 어댑터를 쓰던 게임](#python-세션-어댑터를-쓰던-게임)에 적었습니다.
 
 ### 책임 경계
 
@@ -86,6 +83,8 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 | `kinds.<이름>.model`, `kinds.<이름>.reasoningEffort` | 이 종류에만 쓰는 모델과 추론량 | `providers`의 값 |
 
 모르는 칸이나 틀린 값이 있으면 exe는 시작하지 않고 까닭을 stderr에 적은 뒤 종료 코드 1로 끝납니다. 한 대화 이름을 어떤 종류에서는 `stateless`로, 다른 종류에서는 이어 가는 대화로 쓸 수 없습니다.
+
+`command`가 `.cmd`·`.bat` 파일이면 `cmd.exe`를 거쳐 실행합니다. 이때 인자는 `cmd.exe`가 명령으로 읽지 않고 그대로 넘기도록 감싸서 전달하고, 줄바꿈이나 NUL이 든 인자는 안전하게 넘길 수 없어 거절합니다. 프롬프트는 Codex와 Grok 모두 표준 입력으로 보내므로 이 제한에 걸리지 않습니다.
 
 #### 일마다 바꾸는 값
 
@@ -173,84 +172,23 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 
 exe는 스스로 다시 켜지지 않습니다. 끝난 뒤에 다시 켤지는 게임이 정합니다.
 
-### Python 세션 어댑터
+### Python 세션 어댑터를 쓰던 게임
 
-Python으로 세션을 직접 다루는 게임을 위한 클래스입니다. `agent` 실행 방식의 Codex 쪽은 이 클래스를 Rust로 옮긴 것(`rust/src/provider/codex.rs`)이고, Codex에 보내는 요청과 오류 글이 같습니다. 다른 점은 하나입니다. 턴 도중 죽은 Codex가 인사 없이 다시 떠 있으면 Rust 쪽은 그 프로세스를 쓰지 않고 다시 띄워 인사한 뒤 저장된 대화를 잇습니다.
+0.6.0까지는 Python 클래스(`CodexPersistentSession`, `GrokPersistentSession`)로 세션을 직접 다루는 길이 함께 있었습니다. 지금은 저장소에 없고 옛 소스는 `v0.6.0` 태그의 `src/game_runtime_*_session.py`에 있습니다. `agent` 실행 방식은 그 클래스를 Rust로 옮긴 것(`rust/src/provider/`)이고, 달라진 점은 아래와 같습니다.
 
-Grok 쪽은 `GrokPersistentSession`을 옮긴 것(`rust/src/provider/grok.rs`)입니다. 다른 점은 하나입니다. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않았습니다.
-
-```text
-게임별 Prompt / JSON Schema / 권위 검증
-                    ↓
-GameRuntimeMcpHost Provider Session
-├─ CodexPersistentSession
-├─ GrokHeadlessSession
-└─ GrokPersistentSession   # 0.4, Grok ACP
-                    ↓
-로그인된 Provider CLI
-```
-
-Provider CLI가 `.cmd`·`.bat` 파일이면 `cmd.exe`를 거쳐 실행합니다. 이때 인자는 `cmd.exe`가 명령으로 읽지 않고 그대로 넘기도록 감싸서 전달합니다. 줄바꿈이나 NUL이 든 인자는 안전하게 넘길 수 없어 `ValueError`로 거절합니다. 프롬프트는 Codex와 Grok 모두 표준 입력으로 보내므로 이 제한에 걸리지 않습니다.
-
-#### Codex
-
-`CodexPersistentSession`은 `codex app-server --listen stdio://` 프로세스 하나와 primary thread 하나를 유지합니다. 진단·행동 해석 같은 utility 요청은 별도 thread를 사용합니다.
-
-```python
-from pathlib import Path
-from game_runtime_codex_session import CodexPersistentSession
-
-session = CodexPersistentSession(Path("state/codex"))
-result = session.generate(
-    prompt,
-    output_schema=schema,
-    model="gpt-5.6-sol",
-    reasoning_effort="low",
-)
-```
-
-#### Grok Build
-
-게임에서는 `GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)을 사용합니다. `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 게임 전용 실행 프로필을 확인하기 전에는 시작하지 않으며, 지금은 Windows에서만 시작합니다.
-
-```python
-from pathlib import Path
-from game_runtime_grok_acp_session import GrokPersistentSession
-
-state_root = Path("state/grok").resolve()
-session = GrokPersistentSession(state_root)
-result = session.generate(prompt, output_schema=schema)
-```
-
-utility 채널은 primary session ID를 덮어쓰지 않습니다.
-
-`GrokHeadlessSession`(`game_runtime_grok_session`)은 위 클래스의 공통 기반입니다. `grok -p`를 요청마다 실행하는 headless 방식은 실행 프로필을 확인할 수 없어, 0.4부터 단독 실행을 거절합니다(`PermissionError`).
-
-Grok child는 기존 `GROK_HOME`의 캐시된 인증을 그대로 사용하며 `auth.json`을 조회·복사하지 않습니다. `USERPROFILE`은 작업 폴더 안의 전용 홈으로 돌리고, 다른 도구의 스킬·MCP·메모리 설정 상속은 환경 변수로 끕니다.
-
-#### 저장 구조
-
-```text
-state-root/
-├─ provider_sessions.json
-├─ memory-stream/conversation.jsonl
-├─ codex-workspace/            # Codex 사용 시
-├─ grok-workspace/             # Grok 사용 시
-└─ grok-runtime-home/          # 0.3 격리 홈(0.4에서는 새로 쓰지 않음)
-```
-
-`provider_sessions.json`은 Provider native session/thread ID만 저장합니다. 게임의 Save Slot·Run ID 경로 결정은 소비자가 담당합니다.
+- 게임 쪽 Python 스크립트가 세션을 직접 부르는 대신, 게임이 대기 목록에 일을 쌓고 exe가 가져갑니다.
+- 턴 도중 죽은 Codex가 인사 없이 다시 떠 있으면 그 프로세스를 쓰지 않고, 다시 띄워 인사한 뒤 저장된 대화를 잇습니다.
+- 답 형식을 정하지 않은 일에는 Codex에 `outputSchema`를 보내지 않습니다.
+- 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 없습니다.
+- 그 뒤에 바뀐 파일·설정 이름과 Grok을 켜는 조건은 [`CHANGELOG.md`](CHANGELOG.md)에 있습니다.
 
 ---
 
 ## English
 
-How a game hands work to a signed-in AI program (provider CLI) and gets the answer back. There are two ways.
+How a game hands work to a signed-in AI program (provider CLI) and gets the answer back. It is done with the executable's `agent` mode (since 0.7.0), which supports Codex and Grok Build. It is one executable and needs no Python.
 
-| Way | When | Providers |
-|---|---|---|
-| The executable's `agent` mode (since 0.7.0) | One executable, no Python. New games use this | Codex, Grok Build |
-| Python session adapters (since 0.3) | Games that drive sessions from Python | Codex, Grok Build |
+The Python session adapters that the repository carried through 0.6.0 were removed. What changed is listed below, under [For games that used the Python session adapters](#for-games-that-used-the-python-session-adapters).
 
 The game remains responsible for prompt construction, JSON Schemas, turn validation, authoritative state changes, and deciding whether to start the executable again. This repository owns starting and ending the provider CLI, native session ID persistence, side-conversation isolation, deadlines and interruption, and reporting failures as codes. It contains no game-specific prompts, scenario data, or authority rules.
 
@@ -303,6 +241,8 @@ Example: [`examples/agent-settings.example.json`](examples/agent-settings.exampl
 | `kinds.<name>.model`, `kinds.<name>.reasoningEffort` | Model and reasoning effort for this kind only | the `providers` values |
 
 An unknown field or a wrong value stops the start: the executable writes the reason to standard error and exits with code 1. One conversation name cannot be `stateless` in one kind and kept in another.
+
+When `command` is a `.cmd` or `.bat` file it runs through `cmd.exe`. Arguments are written so that `cmd.exe` passes them on unchanged instead of reading them as commands, and an argument with a line break or NUL cannot be passed safely and is refused. Prompts go over standard input for both Codex and Grok, so they are not affected.
 
 #### Values per request
 
@@ -388,13 +328,12 @@ Requests and answers are stored in the conversation log only. Standard error car
 
 The executable never starts itself again. Whether to start it again is the game's decision.
 
-### Python session adapters
+### For games that used the Python session adapters
 
-Classes for games that drive sessions from Python. The Codex side of `agent` mode is a Rust port of the class below (`rust/src/provider/codex.rs`) with the same requests and error messages. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Grok side is a port of `GrokPersistentSession` (`rust/src/provider/grok.rs`). It differs in one place: the `grok -p` transport that starts Grok per request was not ported.
+Through 0.6.0 the repository also carried Python classes (`CodexPersistentSession`, `GrokPersistentSession`) for driving sessions directly. They are gone from the repository; the old sources are in `src/game_runtime_*_session.py` at the `v0.6.0` tag. The `agent` mode is a Rust port of those classes (`rust/src/provider/`). It differs as follows.
 
-- `CodexPersistentSession` keeps one Codex app-server process and one primary thread.
-- `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`PermissionError`).
-- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after runtime-profile verification. Launching is currently supported on Windows only.
-- Provider-native IDs are stored in `provider_sessions.json`.
-- Grok uses the existing cached authentication in `GROK_HOME` without inspecting or copying `auth.json`; `USERPROFILE` is redirected to a private workspace home and foreign skill/MCP/memory inheritance is disabled.
-- When the provider CLI is a `.cmd` or `.bat` file it runs through `cmd.exe`. Arguments are written so that `cmd.exe` passes them on unchanged instead of reading them as commands. An argument with a line break or NUL cannot be passed safely and is refused with `ValueError`. Prompts go over standard input for both Codex and Grok, so they are not affected.
+- Instead of a game-side Python script calling a session, the game queues work and the executable takes it.
+- When a Codex that died during a turn has been started again without a handshake, that process is not used: Codex is started again, greeted, and the stored conversation is resumed.
+- Work that names no answer format sends no `outputSchema` to Codex.
+- The `grok -p` transport that starts Grok per request does not exist.
+- File and profile names that changed afterwards, and the conditions for starting Grok, are in [`CHANGELOG.md`](CHANGELOG.md).

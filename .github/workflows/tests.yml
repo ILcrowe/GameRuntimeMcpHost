@@ -1,0 +1,35 @@
+name: 테스트
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-host:
+    name: 단일 실행 파일 / 굳힌 답 검사 / Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: 저장소 Checkout
+        uses: actions/checkout@v4
+
+      # 굳힌 답 검사는 Rust 테스트(rust/tests/frozen_records.rs)에 들어 있다. Python은 깔지 않는다.
+      - name: Rust 설정
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          cargo --version
+
+      - name: Rust 테스트 (단위 · 굳혀 둔 답과 비교 · Unity 견본 대조)
+        working-directory: rust
+        run: cargo test --release --locked
+
+      - name: 단일 실행 파일 빌드
+        working-directory: rust
+        run: cargo build --release --locked

@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Python 코드를 저장소에서 모두 뺌. 고치는 사람은 Rust 도구만 깔면 됨
+  - Python 세션 어댑터(`src/game_runtime_*_session.py`)와 그 테스트를 지움. 같은 일은 실행 파일의 `agent` 실행 방식이 함. 옛 소스는 `v0.6.0` 태그에 있음
+  - Python 검사 도구(`tests/parity`), `pyproject.toml`, `tests/test_packaging_contract.py`를 지움
+  - 굳혀 둔 답 파일을 `tests/parity/expected_records.txt`에서 `rust/tests/data/expected_records.txt`로 옮김. 내용은 그대로
+  - 답을 다시 굳히는 방법: `rust` 폴더에서 `cargo test --release --test frozen_records freeze_answers -- --ignored`. 입력은 `rust/tests/data/frozen_cases.txt`에 손으로 더함
+  - GitHub Actions에서 Python 설치와 Python 테스트 단계를 뺌. 워크플로 파일은 `python-tests.yml`에서 `tests.yml`로 이름을 바꿈
 - Codex: 답 형식(`outputSchema`)을 정하지 않은 일이 실패하던 것을 고침. 빈 객체를 보내면 Codex가 턴을 거절함(`invalid_json_schema`). 이제 정하지 않았으면 그 칸을 보내지 않음. 가짜 프로그램 테스트로는 드러나지 않았고 Codex CLI 0.177.4에 붙여 보고 찾음
 - Grok: 사용자 Grok 홈에 훅이나 플러그인이 있어도 켬(Rust와 Python이 같음). 앞에서는 켜기 전 점검이 `Grok 실행 제한 실패: plugins=…, hooks=…`로 거절해, 터미널 도구가 상태 알림 훅을 넣어 두는 PC에서는 Grok을 쓸 수 없었음. MCP 서버·프로젝트 지시·LSP 서버가 켜져 있으면 지금도 켜지 않음. 플러그인의 스킬·도구가 모델에 가지 않았는지는 대화 기록 확인이 그대로 봄. 훅이 실행되는 것은 막지 않음
 - 스토리 게임 하나를 전제로 한 이름을 모듈 기준 이름으로 바꿈. Rust와 Python이 같음

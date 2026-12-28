@@ -1,4 +1,4 @@
-# Frozen-answer cases as data. Written by `python -X utf8 -m parity.dump_cases` in tests/; do not edit by hand.
+# Frozen-answer cases as data. First written by a Python tool that has since left the repository; add or change cases by hand.
 # The format is described at the top of rust/tests/support/replay.rs.
 port	A	38611
 port	B	38612

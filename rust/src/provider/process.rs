@@ -218,7 +218,7 @@ mod tests {
     use crate::provider::testkit::{fake_agent, TempFolder};
     use std::io::Read;
 
-    /// `tests/test_agent_sessions.py`의 `BatchCommandLineTests.ARGUMENTS`.
+    /// 배치 파일에 한 글자도 바뀌지 않고 전해져야 하는 인자들.
     const ARGUMENTS: [&str; 11] = [
         "hello world",
         "hello\" & echo INJECTED & rem \"",

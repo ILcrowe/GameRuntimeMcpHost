@@ -20,18 +20,15 @@ Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권
 |---|---|---|
 | MCP Host | `rust/` → `game-runtime-mcp-host.exe` | AI Client와 게임 사이의 Host. 실행 파일 하나, Windows x64, Python 불필요 |
 | `agent` 실행 방식 | 같은 실행 파일 (`game-runtime-mcp-host.exe agent …`) | 게임이 쌓아 둔 일을 Codex나 Grok에 보내고 답을 게임에 돌려주는 쪽. 0.7.0부터, Python 불필요 |
-| 외부 Agent Session Adapter | `src/game_runtime_*_session.py` | 게임 쪽 Python 스크립트가 Codex·Grok을 직접 부를 때 쓰는 쪽. Python 3.10+ 필요 |
 
-- 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)가 함께 있었다. 그 뒤로 MCP Host는 실행 파일만 제공한다. Python Host의 소스는 `v0.6.0` 태그에 있다
-- 실행 파일의 답은 굳혀 둔 답(`tests/parity/expected_records.txt`)과 견줘 확인한다. `cargo test`가 한다
+- 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)와 Python 세션 어댑터(`src/game_runtime_*_session.py`)가 함께 있었다. 그 뒤로는 실행 파일만 제공하고 저장소에 Python 코드는 없다. 옛 소스는 `v0.6.0` 태그에 있다
+- 실행 파일의 답은 굳혀 둔 답(`rust/tests/data/expected_records.txt`)과 견줘 확인한다. `cargo test`가 한다
 - 받기·빌드·등록 예·검증 방법: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)
 - 실행 파일에 들어가는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식
-- 실행 파일에 들어가지 않는 것: 외부 Agent Session Adapter와 그것을 쓰는 게임 쪽 스크립트
 
 ## 요구사항
 
 - Windows x64 (MCP Host 실행 파일)
-- Python 3.10+ (외부 Agent Session Adapter와 테스트 도구를 쓸 때만)
 - MCP 호환 Client
 - Session Descriptor 생성과 RPC 계약 처리가 가능한 게임 Runtime Adapter
 - Host와 Runtime의 동일 PC 실행
@@ -47,17 +44,10 @@ cargo build --release
 # rust\target\release\game-runtime-mcp-host.exe
 ```
 
-외부 Agent Session Adapter(Python)를 쓸 때만:
-
-```powershell
-python -m pip install -e .
-```
-
 검증:
 
 ```powershell
 .\rust\target\release\game-runtime-mcp-host.exe --help
-python -m unittest discover -s tests -v
 ```
 
 ## 빠른 시작
@@ -233,14 +223,9 @@ skills/game-runtime-mcp-host/
 
 MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 절차 제공.
 
-## 게임이 AI에게 일을 맡기는 두 길
+## 게임이 AI에게 일을 맡기는 길
 
-| 길 | 필요한 것 | 붙는 AI 프로그램 |
-|---|---|---|
-| `agent` 실행 방식 (0.7.0부터) | 실행 파일과 설정 파일 하나 | Codex, Grok |
-| 외부 Agent Session Adapter | Python 3.10+와 게임 쪽 Python 스크립트 | Codex, Grok |
-
-`agent` 실행 방식:
+실행 파일의 `agent` 실행 방식(0.7.0부터) 하나다. 실행 파일과 설정 파일 하나가 필요하고 Codex와 Grok에 붙는다.
 
 ```text
 게임 코드 -> GameRuntimeAgentQueue(게임 안 대기 목록) <- game-runtime-mcp-host.exe agent -> Codex 또는 Grok
@@ -251,36 +236,8 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 - Grok은 설정 파일에 `providers.grok`을 적으면 켬: [Grok을 쓸 때](EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)
 - Unity에서는 `GameRuntimeAgentHost`가 실행 파일을 켜고 끔: [exe를 켜 두기](examples/unity/README.ko.md#exe를-켜-두기)
 - 설정 파일 견본: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- 진짜 Codex·Grok과 실제 게임에 붙여서는 아직 돌려 보지 않음. 확인은 가짜 AI 프로그램과 Unity PlayMode 테스트까지
-
-## 외부 Agent Session Adapter
-
-0.4 기능:
-
-- `CodexPersistentSession`: Codex app-server 1개, Primary Thread 1개, 격리 Utility Thread
-- `GrokHeadlessSession`: Grok 세션의 공통 기반. 0.4부터 단독 실행은 거절
-- `GrokPersistentSession`(`game_runtime_grok_acp_session`): Grok ACP 자식 프로세스 1개 유지, 저장 범위별 대화 연속성
-- `JsonRpcStdioClient`
-- `ProviderSessionDescriptor`
-- `AppendOnlyConversationStream`
-
-소비 게임의 책임:
-
-```text
-Prompt
-JSON Schema
-대화 규칙
-권위 상태 변경
-```
-
-공용 모듈의 책임:
-
-```text
-Provider Process 전송
-Native Session 연속성
-```
-
-상세: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
+- 자동 테스트는 가짜 AI 프로그램과 Unity PlayMode 테스트로 확인. Codex CLI 0.177.4와 Grok CLI 1.0.116에는 가짜 게임 앞에서 손으로 붙여 답을 받아 봄. 실제 게임에 붙여서는 아직 돌려 보지 않음
+- 게임과 이 저장소의 책임 경계, 설정 파일, 저장 구조: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP Client 설정
 
@@ -381,15 +338,8 @@ GitHub Actions:
 
 ```text
 Windows
-Python 3.10
-compileall
-unittest discover
-
-Windows
-Python 3.12.0 (굳힌 답 검사의 Python 도구를 돌리는 판)
-cargo test (실행 파일의 답을 굳혀 둔 답과 비교하는 검사, Unity 견본의 코드·명령 목록·문서 대조 포함)
+cargo test (실행 파일의 답을 굳혀 둔 답과 비교하는 검사, `agent` 실행 방식, Unity 견본의 코드·명령 목록·문서 대조 포함)
 cargo build
-Python 도구로 같은 비교
 ```
 
 로컬:
@@ -397,12 +347,9 @@ Python 도구로 같은 비교
 ```powershell
 cd rust
 cargo test --release
-cd ..
-python -m compileall -q src tests
-python -m unittest discover -s tests -v
 ```
 
-`cargo test`가 실행 파일과 Unity 견본을 본다. `unittest discover`는 외부 Agent Session Adapter(Python)의 테스트와 `tests/parity`를 돌리고, 실행 파일을 빌드하지 않았으면 `tests/parity`를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
+`cargo test` 하나가 실행 파일, `agent` 실행 방식, Unity 견본을 모두 본다. Python은 필요 없다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
 
 ## 문제 해결
 
@@ -419,8 +366,7 @@ python -m unittest discover -s tests -v
 | Runtime 응답 상한 초과 | 호출 하나의 응답을 64 MiB 이하로. 상태를 바꾸는 Tool이면 재호출 전에 읽기 Tool로 실행 여부 확인 |
 | 인증 실패 | Runtime 재시작 여부, 읽기 Tool 재호출을 통한 최신 Token 재로딩 |
 | 진단 비활성 | Bridge의 `Enable Diagnostics` |
-| 한글 깨짐 | `python -X utf8`, `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1` |
-| Grok 개인 설정 상속 | `GrokPersistentSession`의 전용 실행 프로필, 작업 폴더 안의 전용 사용자 홈 |
+| Grok 개인 설정 상속 | `agent` 실행 방식의 전용 실행 설정, 작업 폴더 안의 전용 사용자 폴더 |
 
 ## 범위
 

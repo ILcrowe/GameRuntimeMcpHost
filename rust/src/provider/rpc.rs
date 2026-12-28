@@ -512,7 +512,6 @@ mod tests {
         }
     }
 
-    // tests/test_agent_sessions.py: test_notification_wait_checks_cancellation_and_keeps_reply_and_deadline
     #[test]
     fn notification_wait_checks_cancellation_and_keeps_reply_and_deadline() {
         let mut client = capturing();
@@ -533,7 +532,6 @@ mod tests {
         assert!(failure.is_timeout());
     }
 
-    // test_silent_provider_can_be_cancelled_without_waiting_for_deadline
     #[test]
     fn silent_provider_can_be_cancelled_without_waiting_for_deadline() {
         let mut client = capturing();
@@ -548,7 +546,6 @@ mod tests {
         assert_eq!(text(&writes(&client)[0]), "{\"id\":1,\"method\":\"session/prompt\",\"jsonrpc\":\"2.0\",\"params\":{}}");
     }
 
-    // test_checked_wait_keeps_normal_reply_and_deadline
     #[test]
     fn checked_wait_keeps_normal_reply_and_deadline() {
         let mut client = capturing();
@@ -563,7 +560,7 @@ mod tests {
         assert_eq!(failure.message(), "test-rpc produced no JSON-RPC message");
     }
 
-    // test_acp_permission_request_is_rejected, 그리고 승인 요청 표의 나머지 줄
+    // ACP 승인 요청을 거절하는지, 그리고 승인 요청 표의 나머지 줄
     #[test]
     fn server_requests_are_refused() {
         let mut client = capturing();

@@ -22,7 +22,7 @@ MCP Client
 
 들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식(게임이 맡긴 일을 Codex나 Grok에 나르기). `agent` 방식의 경계는 `SECURITY.md`의 "Agent mode boundary"에 있다.
 
-들어 있지 않은 것: 요청마다 Grok을 새로 띄우는 `grok -p` 방식. Python Adapter에서도 0.4부터 단독 실행을 거절하는 방식이라 옮기지 않았다.
+들어 있지 않은 것: 요청마다 Grok을 새로 띄우는 `grok -p` 방식. 0.6.0까지 저장소에 있던 Python Adapter에서도 0.4부터 단독 실행을 거절하던 방식이라 옮기지 않았다.
 
 ## 받기
 
@@ -107,7 +107,7 @@ Tool Manifest(`--tools-file`)는 실행 파일에 들어 있지 않다. 게임�
 
 ## 동작의 기준
 
-기준은 `tests/parity/expected_records.txt`에 굳혀 둔 답이다. 같은 입력에서 아래가 그 답과 같아야 한다.
+기준은 `rust/tests/data/expected_records.txt`에 굳혀 둔 답이다. 같은 입력에서 아래가 그 답과 같아야 한다.
 
 ```text
 stdout에 쓰는 바이트 (MCP 응답, 오류 문장, 줄 끝 \r\n 포함)
@@ -127,7 +127,7 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 | `--help` 출력과 stderr 문구 | argparse 도움말, 오류는 traceback | 프로그램 이름이 `game-runtime-mcp-host`인 도움말(환경 변수 안내 포함), 오류는 한 줄. 종료 코드는 같다 |
 | Runtime 답에 든 PNG (`result.mimeType`이 `image/png`이고 `base64`가 있음, 또는 Manifest의 `resultImagePath`) | 답을 글 하나로 돌려준다. `resultImagePath`는 읽지 않는다 | 그림으로 덧붙인다. 위 "그림 결과" |
 
-연결 경계: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 입력과 기대 답은 `tests/parity/cases_boundary.py`.
+연결 경계: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 입력과 기대 답은 `rust/tests/data/frozen_cases.txt`의 `boundary` 줄.
 
 `https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 검사에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을 쓴다. 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인하지만 실제 TLS 서버에 붙여 보지는 않았다. `https`는 Windows 10 1809 이상이 필요하다.
 
@@ -141,29 +141,23 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 |---|---|---|---|
 | 표준 라이브러리 정답 표 | `rust/testdata/python312_vectors.txt` | Python 표준 라이브러리에 무작위 입력을 넣어 나온 값. 이름 맞추기(fnmatch), 경로, 사용자 폴더, endpoint 검사, 주소 해석, Redirect 주소, 대소문자 바꾸기 | 7,119 |
 | 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | 0.6.0의 Python Host 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과). 0.6.0에서 굳힌 표이고, 다시 만드는 도구는 Python Host와 함께 저장소에서 뺐다 | 2,124 |
-| 프로세스 검사 | `rust/tests/frozen_records.rs` | 실행 파일을 실제로 띄워 가짜 Runtime 앞에서 입력을 넣고, stdout과 Runtime이 받은 요청을 굳혀 둔 답(`tests/parity/expected_records.txt`)과 견준다. 연결 경계 입력은 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,358 |
+| 프로세스 검사 | `rust/tests/frozen_records.rs` | 실행 파일을 실제로 띄워 가짜 Runtime 앞에서 입력을 넣고, stdout과 Runtime이 받은 요청을 굳혀 둔 답(`rust/tests/data/expected_records.txt`)과 견준다. 연결 경계 입력은 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,358 |
 
 ```powershell
 # Rust 테스트 (정답 표 두 개 대조와 프로세스 검사 포함)
 cd rust
 cargo test --release
-
-# Python 도구로 하는 같은 프로세스 검사. 실행 파일을 먼저 빌드한다
-cargo build --release
-cd ..\tests
-python -X utf8 -m unittest parity.test_parity -v
 ```
 
 - 프로세스 검사는 `cargo test`에 들어 있고 Python 없이 돈다. 입력은 `rust/tests/data/frozen_cases.txt`(1,355건)에 적혀 있고, 12초를 기다리는 3건은 `rust/tests/support/replay.rs`에 직접 적혀 있다. 가짜 Runtime과 입력을 다시 하는 코드는 `rust/tests/support/`에 있다
-- Python 도구(`tests/parity`)도 같은 답 파일로 같은 검사를 한다. 입력을 처음 적는 곳이 이쪽이라 함께 둔다. 실행 파일이 없으면 건너뛰고, `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
-- 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정(두 검사 모두)
-- 가짜 Runtime은 `127.0.0.1`의 38611~38615 포트를 쓴다. 포트 번호가 답에 들어가므로 정해 둔 값이다. 다른 프로그램이 쓰고 있으면 검사를 시작하지 못한다. 두 검사가 같은 포트를 쓰므로 동시에 돌리지 않는다
-- 개발 중에는 `python -X utf8 -m parity [--only 묶음] [--case 입력]`으로 다름과 기록을 바로 본다 (`tests` 폴더에서)
+- 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정
+- 가짜 Runtime은 `127.0.0.1`의 38611~38615 포트를 쓴다. 포트 번호가 답에 들어가므로 정해 둔 값이다. 다른 프로그램이 쓰고 있으면 검사를 시작하지 못한다
+- 답이 다르면 `cargo test`가 그 입력의 이름과 굳혀 둔 답·이번 답의 앞 400자를 20건까지 보여 준다
 - 20,000자를 넘는 기록은 굳혀 둔 답 파일에 길이와 SHA-256만 적혀 있다
 
 표준 라이브러리 정답 표와 문자 표(`rust/src/pycompat/unicode_table.rs`)는 CPython 3.12.0의 값을 굳힌 자료다. 뽑던 도구는 0.6.0 뒤에 저장소에서 뺐고 표는 다시 만들지 않는다. 도구가 필요하면 `v0.6.0` 태그의 `rust/tools`에 있다.
 
-GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
+GitHub Actions는 `cargo test`(단위 테스트와 프로세스 검사)와 빌드를 돌린다. Python은 깔지 않는다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
 
 ## 소스 구성
 
@@ -184,11 +178,10 @@ GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례�
 ## Host 동작을 바꿀 때
 
 1. `rust/src`를 고친다
-2. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
-3. `tests` 폴더에서 `python -X utf8 -m parity --freeze`로 답을 다시 굳히고, 바뀐 줄이 의도한 것뿐인지 `git diff`로 확인한다
-4. 같은 폴더에서 `python -X utf8 -m parity.dump_cases`로 Rust 검사의 입력 자료(`rust/tests/data/frozen_cases.txt`)를 다시 떠낸다. 떠내는 실행의 답이 굳힌 답과 다르면 쓰지 않고 멈춘다
-5. Python 표준 라이브러리와 같아야 하는 규칙을 새로 더했으면, 기대하는 값을 그 규칙의 단위 테스트에 직접 적는다(정답 표는 굳힌 자료라 늘리지 않는다)
-6. 위 검증 세 겹을 돌린다
+2. 새 동작을 보이는 입력을 `rust/tests/data/frozen_cases.txt`에 줄로 더한다. 줄의 모양은 `rust/tests/support/replay.rs` 머리에 적혀 있다
+3. `rust` 폴더에서 `cargo test --release --test frozen_records freeze_answers -- --ignored`로 답을 다시 굳히고, `rust/tests/data/expected_records.txt`의 바뀐 줄이 의도한 것뿐인지 `git diff`로 확인한다
+4. Python 표준 라이브러리와 같아야 하는 규칙을 새로 더했으면, 기대하는 값을 그 규칙의 단위 테스트에 직접 적는다(정답 표는 굳힌 자료라 늘리지 않는다)
+5. 위 검증 세 겹을 돌린다
 
 ## 측정
 

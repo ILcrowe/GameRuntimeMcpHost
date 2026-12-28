@@ -215,7 +215,6 @@ mod tests {
         pyjson::dumps(&Val::Dict(value.clone()), pyjson::LINE).to_string_lossy()
     }
 
-    // tests/test_agent_sessions.py: test_provider_descriptor_round_trip
     #[test]
     fn session_ids_round_trip() {
         let folder = TempFolder::new("ids");

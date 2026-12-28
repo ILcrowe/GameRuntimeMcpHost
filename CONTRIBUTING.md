@@ -9,12 +9,9 @@ git clone https://github.com/ILcrowe/GameRuntimeMcpHost.git
 cd GameRuntimeMcpHost
 cd rust
 cargo test --release
-cd ..
-python -m pip install -e .
-python -m unittest discover -s tests -v
 ```
 
-`cargo test` covers the host executable and the Unity sample. The Python commands cover the external Agent Session Adapter.
+`cargo test` covers the host executable, its `agent` mode and the Unity sample. Only a Rust toolchain is needed; the repository has no Python code.
 
 ## Contribution rules
 

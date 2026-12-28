@@ -1,6 +1,7 @@
 //! Grok을 한 번 띄워 두고(`grok agent stdio`, ACP) 같은 대화에 턴을 이어 보내는 세션.
 //!
-//! Python `game_runtime_grok_acp_session.py`를 옮긴 것이다. Grok 하나에 본 대화 하나를 두고, 보조 일은
+//! 0.6.0까지 저장소에 있던 Python 세션(`src/game_runtime_grok_acp_session.py`, `v0.6.0` 태그)을 옮긴 것이다.
+//! Grok 하나에 본 대화 하나를 두고, 보조 일은
 //! 다른 대화에서 돌린다. 저장 범위가 바뀌면 Grok을 끄지 않고 대화만 바꾼다.
 //!
 //! 요청을 보내기 전에 두 가지를 지킨다. 전용 실행 설정을 점검하기 전에는 Grok을 켜지 않는다.
@@ -979,7 +980,6 @@ mod tests {
         session
     }
 
-    // tests/test_grok_acp_session.py: test_effort_applies_per_channel_and_requires_confirmation (ignored=False)
     #[test]
     fn effort_applies_per_channel() {
         let script = hello(CAN_LOAD)
@@ -1016,7 +1016,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_effort_applies_per_channel_and_requires_confirmation (ignored=True)
     #[test]
     fn effort_that_grok_does_not_confirm_is_not_claimed() {
         let script = hello(CAN_LOAD) + &new_session("s1") + &load("s1", &models("high")) + &set_effort("s1", "low") + &load("s1", &models("high")) + END;
@@ -1044,7 +1043,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_game_closed_wait_cancels_and_discards_transport
     #[test]
     fn game_closed_wait_cancels_and_discards_transport() {
         let script = hello(CAN_LOAD)
@@ -1084,7 +1082,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_provider_wait_uses_remaining_game_deadline_and_skips_expired_prompt
     #[test]
     fn expired_game_deadline_does_not_issue_another_prompt() {
         let stage = Stage::new("grok deadline expired", &(hello(CAN_LOAD) + &new_session("s1") + &prompt("s1") + END));
@@ -1099,7 +1096,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_provider_wait_uses_remaining_game_deadline_and_skips_expired_prompt
     #[test]
     fn provider_wait_uses_the_remaining_game_deadline() {
         let script = hello(CAN_LOAD) + &new_session("s1") + "expect \"method\":\"session/prompt\"\nsleep 2500\n" + END;
@@ -1116,7 +1112,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_model_change_keeps_conversation_and_forwards_unknown_id
     #[test]
     fn model_change_keeps_conversation_and_forwards_unknown_id() {
         let script = hello(CAN_LOAD)
@@ -1145,7 +1140,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_missing_model_confirmation_retains_selector_without_claiming_applied_model
     #[test]
     fn missing_model_confirmation_retains_selector_without_claiming_applied_model() {
         let script = hello(CAN_LOAD)
@@ -1169,7 +1163,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_legacy_model_contract_keeps_session_and_forwards_unlisted_id
     #[test]
     fn legacy_model_contract_keeps_session_and_forwards_unlisted_id() {
         let script = hello(CAN_LOAD)
@@ -1214,7 +1207,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_unsupported_selection_does_not_send_prompt_or_replace_conversation
     #[test]
     fn unsupported_selection_does_not_send_prompt_or_replace_conversation() {
         let stage = Stage::new("grok model unsupported", &(hello(CAN_LOAD) + &new_session("s1") + &prompt("s1") + END));
@@ -1229,7 +1221,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_legacy_conversation_is_copied_without_overwriting_shared_history
     #[test]
     fn legacy_conversation_is_copied_without_overwriting_shared_history() {
         let folder = TempFolder::new("grok legacy copy");
@@ -1273,7 +1264,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_process_and_conversation_survive_multiple_turns_and_utility
     #[test]
     fn process_and_conversation_survive_multiple_turns_and_utility() {
         let script = hello(CAN_LOAD)
@@ -1347,7 +1337,6 @@ mod tests {
         fresh.close();
     }
 
-    // tests/test_grok_acp_session.py: test_advertised_oauth_never_starts_automatic_authentication
     #[test]
     fn advertised_oauth_never_starts_automatic_authentication() {
         let greeting = "{\"authMethods\":[{\"id\":\"grok.com\"}],\"agentCapabilities\":{\"loadSession\":true}}";
@@ -1392,7 +1381,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_runtime_profile.py: test_workspace_files_rejected_before_native_launch
     #[test]
     fn workspace_files_rejected_before_native_launch() {
         let stage = Stage::new("grok workspace", END);
@@ -1465,7 +1453,6 @@ mod tests {
         }
     }
 
-    // tests/test_grok_runtime_profile.py: test_prompt_response_cannot_be_returned_without_sampled_tool_evidence (persist_tools=False)
     #[test]
     fn prompt_response_is_dropped_without_sampled_tool_evidence() {
         let stage = Stage::new("grok no tool evidence", &(hello(CAN_LOAD) + &new_session("s1") + &prompt("s1") + "expect \"method\":\"session/cancel\"\n" + END));
@@ -1480,7 +1467,6 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_runtime_profile.py: test_prompt_response_cannot_be_returned_without_sampled_tool_evidence (persist_tools=True)
     #[test]
     fn prompt_response_is_returned_with_sampled_tool_evidence() {
         let stage = Stage::new("grok tool evidence", END);

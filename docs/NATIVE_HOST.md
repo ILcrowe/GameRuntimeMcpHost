@@ -22,7 +22,7 @@ MCP client
 
 Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex or Grok). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
 
-Not included: the `grok -p` transport that starts Grok per request. The Python adapter has refused to run it on its own since 0.4, so it was not ported.
+Not included: the `grok -p` transport that starts Grok per request. The Python adapter (in the repository through 0.6.0) had refused to run it on its own since 0.4, so it was not ported.
 
 ## Get it
 
@@ -107,7 +107,7 @@ The built-in diagnostics command `runtime.capture_screenshot` uses the first way
 
 ## The reference for behavior
 
-The reference is the set of frozen answers in `tests/parity/expected_records.txt`. For the same input, these must match it:
+The reference is the set of frozen answers in `rust/tests/data/expected_records.txt`. For the same input, these must match it:
 
 ```text
 the bytes written to stdout (MCP responses, error text, the \r\n line ends)
@@ -127,7 +127,7 @@ The frozen answers are what the 0.6.0 executable returned. Through 0.6.0 the ref
 | `--help` output and stderr text | argparse help; errors are tracebacks | Help with the program name `game-runtime-mcp-host` (it also lists the environment variables); errors are one line. Exit codes are the same |
 | A PNG in the runtime answer (`result.mimeType` is `image/png` with `base64`, or the manifest's `resultImagePath`) | Returns the answer as one text. Does not read `resultImagePath` | Appends it as an image. See "Image results" above |
 
-The connection boundary: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are in `tests/parity/cases_boundary.py`.
+The connection boundary: an `endpoint` that must be http or https (https with a pinned certificate fingerprint), a numeric loopback address and a port written in plain digits, no proxy, the 64 MiB limit on a runtime response, and the `\uXXXX` escape for text that cannot be written as UTF-8. The reference is [`SECURITY.md`](../SECURITY.md); the inputs and their expected answers are the `boundary` lines of `rust/tests/data/frozen_cases.txt`.
 
 `https` connections (the TLS handshake, the fingerprint check and failures after the handshake) are not part of the process check yet. The executable uses Windows SChannel. Unit tests cover the checks before connecting, the first hello (TLS 1.2 only, ECDHE + AES-GCM suites only, no server name) and the results of a failed connection, but the executable has not been run against a real TLS server. `https` needs Windows 10 1809 or later.
 
@@ -141,29 +141,23 @@ Three layers.
 |---|---|---|---|
 | Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random inputs: name matching (fnmatch), paths, the user folder, endpoint checks, address parsing, redirect addresses, case conversion | 7,119 |
 | Call table | `rust/testdata/python312_calls.jsonl` | The call path of the 0.6.0 Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome). Frozen at 0.6.0. The tool that made it left the repository with the Python host | 2,124 |
-| Process check | `rust/tests/frozen_records.rs` | Starts the executable in front of a fake runtime, feeds it inputs, and compares stdout and the requests the runtime received with the frozen answers (`tests/parity/expected_records.txt`). For the connection boundary inputs it also checks that the answers are the ones written in `SECURITY.md` | 1,358 |
+| Process check | `rust/tests/frozen_records.rs` | Starts the executable in front of a fake runtime, feeds it inputs, and compares stdout and the requests the runtime received with the frozen answers (`rust/tests/data/expected_records.txt`). For the connection boundary inputs it also checks that the answers are the ones written in `SECURITY.md` | 1,358 |
 
 ```powershell
 # Rust tests (they include both tables and the process check)
 cd rust
 cargo test --release
-
-# The same process check with the Python tooling. Build the executable first
-cargo build --release
-cd ..\tests
-python -X utf8 -m unittest parity.test_parity -v
 ```
 
 - The process check is part of `cargo test` and needs no Python. Its inputs are in `rust/tests/data/frozen_cases.txt` (1,355 of them); the three inputs that wait 12 seconds are written directly in `rust/tests/support/replay.rs`. The fake runtime and the code that replays the inputs are in `rust/tests/support/`.
-- The Python tooling (`tests/parity`) runs the same check against the same answer file. It stays because the inputs are first written there. It is skipped when the executable is not built. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead.
-- `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location (both checks).
-- The fake runtime listens on ports 38611 to 38615 of `127.0.0.1`. The ports are fixed because the port number is part of the answers. The check cannot start while another program holds one of them. Both checks use the same ports, so do not run them at the same time.
-- During development, `python -X utf8 -m parity [--only group] [--case input]` (in `tests`) shows the differences and the records directly.
+- `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location.
+- The fake runtime listens on ports 38611 to 38615 of `127.0.0.1`. The ports are fixed because the port number is part of the answers. The check cannot start while another program holds one of them.
+- When answers differ, `cargo test` shows the name of each input with the first 400 characters of the frozen answer and of this run's answer, for up to 20 inputs.
 - A record longer than 20,000 characters is stored in the frozen answers as its length and SHA-256 only.
 
 The standard library table and the character table (`rust/src/pycompat/unicode_table.rs`) are frozen values from CPython 3.12.0. The tools that generated them left the repository after 0.6.0, and the tables are not regenerated. The tools are still in `rust/tools` at the `v0.6.0` tag.
 
-GitHub Actions runs the Rust unit tests, the build and the process check. Pushing a tag that starts with `v` attaches an executable that passed the same checks, with its SHA-256, to a **draft** release. A person publishes it.
+GitHub Actions runs `cargo test` (the unit tests and the process check) and the build. It installs no Python. Pushing a tag that starts with `v` attaches an executable that passed the same checks, with its SHA-256, to a **draft** release. A person publishes it.
 
 ## Source layout
 
@@ -184,11 +178,10 @@ GitHub Actions runs the Rust unit tests, the build and the process check. Pushin
 ## Changing host behavior
 
 1. Change `rust/src`.
-2. Add inputs that show the new behavior to a group in `tests/parity`.
-3. In `tests`, freeze the answers again with `python -X utf8 -m parity --freeze` and check with `git diff` that only the intended lines changed.
-4. In the same folder, write the inputs of the Rust check (`rust/tests/data/frozen_cases.txt`) again with `python -X utf8 -m parity.dump_cases`. It stops without writing when the answers of that run differ from the frozen answers.
-5. If you added a rule that must match the Python standard library, write the expected values in that rule's unit tests (the tables are frozen and do not grow).
-6. Run the three layers above.
+2. Add inputs that show the new behavior as lines in `rust/tests/data/frozen_cases.txt`. The line format is described at the top of `rust/tests/support/replay.rs`.
+3. In `rust`, freeze the answers again with `cargo test --release --test frozen_records freeze_answers -- --ignored` and check with `git diff` that only the intended lines of `rust/tests/data/expected_records.txt` changed.
+4. If you added a rule that must match the Python standard library, write the expected values in that rule's unit tests (the tables are frozen and do not grow).
+5. Run the three layers above.
 
 ## Measurements
 
@@ -214,7 +207,7 @@ In `agent` mode, attached to a game and waiting for requests (before a Provider 
 ## Not checked
 
 - Running on Windows 10 or on ARM64 Windows
-- Paths longer than 260 characters, symbolic links (junctions are covered by the parity test), descriptors on network drives
+- Paths longer than 260 characters, symbolic links (junctions are covered by the process check), descriptors on network drives
 - What SmartScreen does when the file is run from Explorer
 - Running on a machine with the Windows system proxy turned on (the executable connects its own sockets and reads no proxy setting; the proxy environment variables are covered by the process check)
 - How Korean text shows when stdin and stdout are a console instead of pipes

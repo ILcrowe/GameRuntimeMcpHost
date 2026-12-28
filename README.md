@@ -20,18 +20,15 @@ The host owns transport and published tool argument validation. The game adapter
 |---|---|---|
 | MCP host | `rust/` → `game-runtime-mcp-host.exe` | The host between the AI client and the game. One executable, Windows x64, no Python |
 | `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex or Grok and returns the answers to the game. Since 0.7.0, no Python |
-| External agent session adapters | `src/game_runtime_*_session.py` | For game-side Python scripts that call Codex or Grok themselves. Needs Python 3.10+ |
 
-- Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then the MCP host ships as the executable only. The source of the Python host is at the `v0.6.0` tag.
-- The answers of the executable are checked against the frozen answers (`tests/parity/expected_records.txt`). `cargo test` does it.
+- Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`) and Python session adapters (`src/game_runtime_*_session.py`). Since then only the executable ships and the repository has no Python code. The old sources are at the `v0.6.0` tag.
+- The answers of the executable are checked against the frozen answers (`rust/tests/data/expected_records.txt`). `cargo test` does it.
 - Getting it, building it, a registration example, and how it is verified: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md)
 - Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode.
-- Not included in the executable: the external agent session adapters and the game-side scripts that use them.
 
 ## Requirements
 
 - Windows x64 (the MCP host executable)
-- Python 3.10+ (only for the external agent session adapters and the test tooling)
 - MCP-compatible client
 - Game runtime adapter that publishes a session descriptor and handles the RPC contract
 - Host and runtime on the same machine
@@ -47,17 +44,10 @@ cargo build --release
 # rust\target\release\game-runtime-mcp-host.exe
 ```
 
-Only when you use the external agent session adapters (Python):
-
-```powershell
-python -m pip install -e .
-```
-
 Check:
 
 ```powershell
 .\rust\target\release\game-runtime-mcp-host.exe --help
-python -m unittest discover -s tests -v
 ```
 
 ## Quick start
@@ -190,14 +180,9 @@ target gate
 -> optional diagnostics
 ```
 
-## Two ways for a game to hand work to an AI
+## How a game hands work to an AI
 
-| Way | Needs | AI programs |
-|---|---|---|
-| `agent` mode (since 0.7.0) | The executable and one settings file | Codex, Grok |
-| External agent session adapters | Python 3.10+ and a game-side Python script | Codex, Grok |
-
-`agent` mode:
+There is one way: the executable's `agent` mode (since 0.7.0). It needs the executable and one settings file, and works with Codex and Grok.
 
 ```text
 game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex or Grok
@@ -208,22 +193,8 @@ game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-h
 - Grok is used when the settings file lists `providers.grok`: [Using Grok](EXTERNAL_AGENT_SESSIONS.md#using-grok)
 - In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
 - Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- Not yet run against the real Codex or Grok and a real game. It is checked with a fake AI program and Unity PlayMode tests.
-
-## External agent sessions
-
-Version 0.4 includes:
-
-- `CodexPersistentSession`
-- `GrokHeadlessSession` (shared base; refuses to launch on its own since 0.4)
-- `GrokPersistentSession` (`game_runtime_grok_acp_session`)
-- `JsonRpcStdioClient`
-- `ProviderSessionDescriptor`
-- `AppendOnlyConversationStream`
-
-The consuming game owns prompts, JSON Schemas, conversation rules, and authoritative mutation. Shared modules own provider process transport and native session continuity.
-
-Details: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
+- The automated tests use a fake AI program and Unity PlayMode tests. It was run by hand against Codex CLI 0.177.4 and Grok CLI 1.0.116 in front of a fake game and returned answers. It has not been run with a real game yet.
+- Who owns what, the settings file and the storage layout: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP registration
 
@@ -298,15 +269,8 @@ GitHub Actions runs:
 
 ```text
 Windows
-Python 3.10
-compileall
-unittest discover
-
-Windows
-Python 3.12.0 (runs the Python tooling of the frozen-answer check)
-cargo test (includes the check of the executable's answers against the frozen answers and the cross-check of the Unity sample's code, tool manifests and documents)
+cargo test (includes the check of the executable's answers against the frozen answers, the `agent` mode, and the cross-check of the Unity sample's code, tool manifests and documents)
 cargo build
-the same comparison with the Python tooling
 ```
 
 Local run:
@@ -314,12 +278,9 @@ Local run:
 ```powershell
 cd rust
 cargo test --release
-cd ..
-python -m compileall -q src tests
-python -m unittest discover -s tests -v
 ```
 
-`cargo test` covers the executable and the Unity sample. `unittest discover` runs the tests of the external Agent Session Adapter (Python) and `tests/parity`, and skips `tests/parity` when the executable is not built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
+`cargo test` alone covers the executable, the `agent` mode and the Unity sample. No Python is needed. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
 
 ## Scope
 

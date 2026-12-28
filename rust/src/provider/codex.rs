@@ -1,6 +1,7 @@
 //! Codex를 한 번 띄워 두고 같은 대화에 턴을 이어 보내는 세션.
 //!
-//! Python `game_runtime_codex_session.py`를 옮긴 것이다. `codex app-server` 하나에 본 대화 하나를 두고,
+//! 0.6.0까지 저장소에 있던 Python 세션(`src/game_runtime_codex_session.py`, `v0.6.0` 태그)을 옮긴 것이다.
+//! `codex app-server` 하나에 본 대화 하나를 두고,
 //! 보조 일(곁가지 대화)은 다른 대화에서 돌려 본 대화를 더럽히지 않는다. 프롬프트와 출력 스키마를 만들고
 //! 답이 게임 규칙에 맞는지 보는 일은 부르는 쪽 몫이다.
 
@@ -876,7 +877,6 @@ mod tests {
         seen
     }
 
-    // tests/test_codex_session.py: test_closed_game_request_interrupts_exact_turn_and_does_not_commit_memory
     #[test]
     fn closed_game_request_interrupts_exact_turn_and_does_not_commit_memory() {
         let script = HELLO.to_string()
@@ -902,7 +902,6 @@ mod tests {
         assert!(stage.memory().is_empty());
     }
 
-    // test_seeded_turns_use_only_selected_roles_and_promote_durable_checkpoints
     #[test]
     fn seeded_turns_use_only_selected_roles_and_promote_durable_checkpoints() {
         let script = "expect \"method\":\"initialize\" && \"capabilities\":{\"experimentalApi\":true}\nsend {\"id\":{id},\"result\":{}}\nexpect \"method\":\"initialized\"\n".to_string()
@@ -947,7 +946,6 @@ mod tests {
         assert!(stage.params("initialize").iter().all(|params| text(params).ends_with(",\"capabilities\":{\"experimentalApi\":true}}")));
     }
 
-    // test_seeded_failure_preserves_previous_checkpoint_and_never_silently_retries
     #[test]
     fn seeded_failure_preserves_previous_checkpoint_and_never_silently_retries() {
         for failing in ["thread/inject_items", "turn/start"] {
@@ -970,7 +968,6 @@ mod tests {
         }
     }
 
-    // test_seeded_history_cannot_inject_authority_roles
     #[test]
     fn seeded_history_cannot_inject_authority_roles() {
         let stage = Stage::new("codex roles", END);
@@ -988,7 +985,6 @@ mod tests {
         assert!(stage.log().is_empty());
     }
 
-    // test_stateless_interpreter_does_not_accumulate_history_or_replace_conversation
     #[test]
     fn stateless_interpreter_does_not_accumulate_history_or_replace_conversation() {
         let mut script = HELLO.to_string() + &thread("thr-current") + &turn("thr-current", 1);
@@ -1026,7 +1022,6 @@ mod tests {
         );
     }
 
-    // test_stateless_interpreter_released_after_generation_failure
     #[test]
     fn stateless_interpreter_released_after_generation_failure() {
         let script = HELLO.to_string()
@@ -1047,7 +1042,6 @@ mod tests {
         assert!(stage.memory().is_empty());
     }
 
-    // test_checkpoint_forks_through_saved_turn_without_reverting_source
     #[test]
     fn checkpoint_forks_through_saved_turn_without_reverting_source() {
         let script = HELLO.to_string()
@@ -1073,7 +1067,6 @@ mod tests {
         assert!(!stage.calls().iter().any(|(method, _)| method == "thread/revert" || method == "thread/delete"));
     }
 
-    // test_opt_in_mcp_isolation_applies_to_primary_resume_and_utility
     #[test]
     fn opt_in_mcp_isolation_applies_to_primary_resume_and_utility() {
         let script = "log-args\n".to_string()
@@ -1106,7 +1099,6 @@ mod tests {
         }
     }
 
-    // test_preview_rejects_cancelled_turn_text_before_and_after_start_reply
     #[test]
     fn preview_rejects_cancelled_turn_text_before_and_after_start_reply() {
         let script = HELLO.to_string()
@@ -1129,7 +1121,6 @@ mod tests {
         assert_eq!(text(&result), "{\"answer\":\"response 1\"}");
     }
 
-    // test_public_observer_excludes_utility_and_cannot_break_generation
     #[test]
     fn public_observer_excludes_utility() {
         let script = HELLO.to_string()
@@ -1150,7 +1141,6 @@ mod tests {
         assert_eq!(seen.borrow().len(), 2);
     }
 
-    // test_optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults
     #[test]
     fn optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults() {
         let script = HELLO.to_string() + &resume("thr-saved-conversation", "thr-saved-conversation") + &thread("thr-utility-2") + END;
@@ -1186,7 +1176,6 @@ mod tests {
         assert!(plain.workspace_text.ends_with("\\state\\default\\codex-workspace"), "{}", plain.workspace_text);
     }
 
-    // test_failed_resume_preserves_conversation_and_retry_uses_same_id
     #[test]
     fn failed_resume_preserves_conversation_and_retry_uses_same_id() {
         let failures = [
@@ -1224,7 +1213,6 @@ mod tests {
         }
     }
 
-    // test_resume_cannot_replace_saved_id
     #[test]
     fn resume_cannot_replace_saved_id() {
         let stage = Stage::new("codex resume other", &(HELLO.to_string() + &resume("thr-saved-conversation", "thr-unrelated") + END));
@@ -1236,7 +1224,6 @@ mod tests {
         assert!(session.rpc.is_none());
     }
 
-    // test_model_receipt_uses_turn_metadata_and_clears_previous_confirmation
     #[test]
     fn model_receipt_uses_turn_metadata_and_clears_previous_confirmation() {
         let script = HELLO.to_string()
@@ -1262,7 +1249,6 @@ mod tests {
         assert_eq!((session.last_requested_model(), session.last_confirmed_model()), ("third-model", "finished-model"));
     }
 
-    // test_two_primary_turns_reuse_one_thread
     #[test]
     fn two_primary_turns_reuse_one_thread() {
         let stage = Stage::new("codex two turns", &(HELLO.to_string() + &thread("thr-current") + &turn("thr-current", 1) + &turn("thr-current", 2) + END));
@@ -1290,7 +1276,6 @@ mod tests {
         ));
     }
 
-    // test_utility_turn_uses_separate_thread
     #[test]
     fn utility_turn_uses_separate_thread() {
         let script = HELLO.to_string()
@@ -1311,7 +1296,6 @@ mod tests {
         assert_eq!(stage.stored_id(), primary);
     }
 
-    // test_process_restart_resumes_stored_thread
     #[test]
     fn process_restart_resumes_stored_thread() {
         let stage = Stage::new("codex restart", &(HELLO.to_string() + &resume("thr-existing", "thr-existing") + &turn("thr-existing", 1) + END));
