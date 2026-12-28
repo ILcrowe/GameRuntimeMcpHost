@@ -51,7 +51,7 @@ jobs:
           rustup default stable
           cargo --version
 
-      - name: Rust 테스트 (단위 · 굳혀 둔 답과 비교)
+      - name: Rust 테스트 (단위 · 굳혀 둔 답과 비교 · Unity 견본 대조)
         working-directory: rust
         run: cargo test --release --locked
 
@@ -59,8 +59,8 @@ jobs:
         working-directory: rust
         run: cargo build --release --locked
 
-      - name: 굳혀 둔 답과 비교 (Python 도구) · Unity 견본 검사
+      - name: 굳혀 둔 답과 비교 (Python 도구)
         working-directory: tests
         env:
           GAME_RUNTIME_MCP_PARITY_REQUIRED: "1"
-        run: python -X utf8 -m unittest parity.test_parity unity_sample.test_runtime_input unity_sample.test_runtime_agent -v
+        run: python -X utf8 -m unittest parity.test_parity -v

@@ -354,8 +354,11 @@ Every settings field, option, failure code and the storage layout are in [`EXTER
 ## Tests
 
 ```powershell
-python -m unittest discover -s tests -v
+cd rust
+cargo test --release --test package_files
 ```
+
+It cross-checks the code, the tool manifests and the documents, and runs the executable in front of a fake game with the input and agent manifests. No Python is needed.
 
 Unity PlayMode test:
 

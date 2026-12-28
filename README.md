@@ -304,7 +304,7 @@ unittest discover
 
 Windows
 Python 3.12.0 (runs the Python tooling of the frozen-answer check)
-cargo test (includes the check of the executable's answers against the frozen answers)
+cargo test (includes the check of the executable's answers against the frozen answers and the cross-check of the Unity sample's code, tool manifests and documents)
 cargo build
 the same comparison with the Python tooling
 ```
@@ -312,11 +312,14 @@ the same comparison with the Python tooling
 Local run:
 
 ```powershell
+cd rust
+cargo test --release
+cd ..
 python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover` skips the checks that start the executable (`tests/parity` and part of the Unity input sample) when the executable is not built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
+`cargo test` covers the executable and the Unity sample. `unittest discover` runs the tests of the external Agent Session Adapter (Python) and `tests/parity`, and skips `tests/parity` when the executable is not built. Verifying the single executable: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md#verification)
 
 ## Scope
 

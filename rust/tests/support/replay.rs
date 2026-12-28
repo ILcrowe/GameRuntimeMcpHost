@@ -379,7 +379,7 @@ fn executable() -> PathBuf {
 }
 
 /// 실행 파일 설정용 환경 변수와 프록시 환경 변수를 지운 환경에서 띄울 명령.
-fn command(args: &[String], folder: &Path, variables: &[(String, String)]) -> Command {
+pub fn command(args: &[String], folder: &Path, variables: &[(String, String)]) -> Command {
     let mut command = Command::new(executable());
     command.args(args).current_dir(folder);
     for (name, _) in std::env::vars_os() {
@@ -412,7 +412,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// 띄워 둔 실행 파일 하나. 줄을 넣고 답 줄을 받는다.
-struct Host {
+pub struct Host {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<Option<Vec<u8>>>,
@@ -421,7 +421,7 @@ struct Host {
 }
 
 impl Host {
-    fn start(mut command: Command) -> Host {
+    pub fn start(mut command: Command) -> Host {
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("the host executable starts");
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("stdout is piped");
@@ -454,7 +454,7 @@ impl Host {
     ///
     /// 답이 없는 입력과 답이 여러 줄인 입력도 같은 방식으로 받는다. 실행 파일이 끝나면 `<<exit N>>`,
     /// 제한 시간 안에 끝 표시가 안 나오면 `<<timeout>>`을 덧붙인다.
-    fn exchange(&mut self, data: &[u8], patience: Duration) -> Vec<Vec<u8>> {
+    pub fn exchange(&mut self, data: &[u8], patience: Duration) -> Vec<Vec<u8>> {
         self.sequence += 1;
         let marker = format!("__end_{}__", self.sequence);
         let needle = format!("\"id\":\"{marker}\"");
@@ -482,7 +482,7 @@ impl Host {
         }
     }
 
-    fn close(mut self) {
+    pub fn close(mut self) {
         drop(self.stdin.take());
         if wait(&mut self.child, Duration::from_secs(30)).is_none() {
             let _ = self.child.kill();
@@ -535,12 +535,12 @@ fn run_to_exit(mut command: Command, input: Vec<u8>) -> (Py, Vec<u8>) {
 
 // ---------------------------------------------------------------- 작업 폴더
 
-struct WorkFolder {
-    path: PathBuf,
+pub struct WorkFolder {
+    pub path: PathBuf,
 }
 
 impl WorkFolder {
-    fn new() -> WorkFolder {
+    pub fn new() -> WorkFolder {
         let stamp = UNIX_EPOCH.elapsed().map_or(0, |elapsed| elapsed.as_nanos());
         let made = std::env::temp_dir().join(format!("grmh-parity-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&made).expect("the work folder can be made");

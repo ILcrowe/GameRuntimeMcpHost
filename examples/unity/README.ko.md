@@ -558,8 +558,11 @@ runtime_logs_read(sinceSequence = 0)
 ### 정적 계약 테스트
 
 ```powershell
-python -m unittest discover -s tests -v
+cd rust
+cargo test --release --test package_files
 ```
+
+코드·명령 목록·문서가 서로 맞는지 보고, 입력 명령 목록과 맡길 일 명령 목록으로 실행 파일을 가짜 게임 앞에서 돌린다. Python은 필요 없다.
 
 ### Unity PlayMode
 

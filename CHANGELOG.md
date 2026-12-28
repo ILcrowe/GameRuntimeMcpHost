@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Unity 견본 검사를 Rust 테스트로 옮김(`rust/tests/package_files.rs`, 17건). 견본 코드·명령 목록(`game-runtime.tools.json`, `runtime-input.tools.json`, `runtime-agent.tools.json`)·README가 서로 맞는지 보고, 입력·맡길 일 명령 목록으로 실행 파일을 가짜 게임 앞에서 돌려 인자가 그대로 가는지와 틀린 인자가 막히는지 봄. Python 판 `tests/unity_sample/`은 지움
+- `tests/test_packaging_contract.py`는 남김. `pyproject.toml`을 보는 검사라 그 파일과 함께 정리할 것
+- 테스트가 함께 쓰는 작은 JSON 읽기를 `rust/tests/support/json.rs`로 뺌(`agent_mode.rs`에 있던 것). `cargo test` 213건
 - 굳힌 답 검사를 Rust 테스트로 옮김(`rust/tests/frozen_records.rs`). `cargo test`가 실행 파일을 가짜 Runtime 앞에 띄워 답 1,358건을 `tests/parity/expected_records.txt`와 견주고, 연결 경계 26건이 `SECURITY.md`에 적은 답인지도 봄. Python 없이 돎. 굳힌 답은 그대로
 - Rust 검사의 입력은 `rust/tests/data/frozen_cases.txt`(1,355건). Python 입력 묶음을 `python -m parity.dump_cases`로 떠낸 자료이고, 12초를 기다리는 3건은 `rust/tests/support/replay.rs`에 직접 적음. 가짜 Runtime(`rust/tests/support/fake_game.rs`)은 표준 라이브러리 TCP로만 짬
 - Python 도구(`tests/parity`)의 같은 검사는 아직 함께 돎. 입력을 바꾸면 `--freeze` 뒤에 `parity.dump_cases`로 Rust 쪽 자료도 다시 떠냄(`docs/NATIVE_HOST.ko.md` "Host 동작을 바꿀 때"). `cargo test` 196건

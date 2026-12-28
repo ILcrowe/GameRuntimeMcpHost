@@ -7,9 +7,14 @@ GameRuntimeMcpHost accepts focused fixes and transport-level improvements. Game 
 ```powershell
 git clone https://github.com/ILcrowe/GameRuntimeMcpHost.git
 cd GameRuntimeMcpHost
+cd rust
+cargo test --release
+cd ..
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+`cargo test` covers the host executable and the Unity sample. The Python commands cover the external Agent Session Adapter.
 
 ## Contribution rules
 

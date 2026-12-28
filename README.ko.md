@@ -387,7 +387,7 @@ unittest discover
 
 Windows
 Python 3.12.0 (굳힌 답 검사의 Python 도구를 돌리는 판)
-cargo test (실행 파일의 답을 굳혀 둔 답과 비교하는 검사 포함)
+cargo test (실행 파일의 답을 굳혀 둔 답과 비교하는 검사, Unity 견본의 코드·명령 목록·문서 대조 포함)
 cargo build
 Python 도구로 같은 비교
 ```
@@ -395,11 +395,14 @@ Python 도구로 같은 비교
 로컬:
 
 ```powershell
+cd rust
+cargo test --release
+cd ..
 python -m compileall -q src tests
 python -m unittest discover -s tests -v
 ```
 
-`unittest discover`는 실행 파일을 빌드하지 않았으면 실행 파일을 띄우는 검사(`tests/parity`, Unity 입력 샘플의 일부)를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
+`cargo test`가 실행 파일과 Unity 견본을 본다. `unittest discover`는 외부 Agent Session Adapter(Python)의 테스트와 `tests/parity`를 돌리고, 실행 파일을 빌드하지 않았으면 `tests/parity`를 건너뛴다. 단일 실행 파일 검증: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md#검증)
 
 ## 문제 해결
 
