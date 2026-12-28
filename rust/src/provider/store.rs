@@ -81,7 +81,8 @@ impl ConversationStream {
         Ok(())
     }
 
-    /// 가장 최근 기록 `count`개(적어도 하나)를 오래된 것부터 돌려준다.
+    /// 가장 최근 기록 `count`개(적어도 하나)를 오래된 것부터 돌려준다. 지금은 테스트만 부른다.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tail(&self, count: usize) -> Vec<Dict> {
         let take = self.tail.len().min(count).max(1);
         self.tail.iter().skip(self.tail.len().saturating_sub(take)).cloned().collect()

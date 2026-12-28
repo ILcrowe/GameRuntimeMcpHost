@@ -4,16 +4,16 @@
 //! 소스 곳곳의 "Python Host와 같다"는 주석은 그 구현을 가리킨다.
 //!
 //! stdin으로 MCP 메시지를 한 줄씩 받아 stdout으로 한 줄씩 답한다. 진단은 stderr로만 낸다.
+//! 첫 인자가 `agent`면 MCP 대신 게임이 맡긴 일을 AI 프로그램에 나른다(`agent/`).
 
 #[cfg(not(windows))]
 compile_error!("game-runtime-mcp-host is built for Windows only.");
 
+mod agent;
 mod args;
 mod connect;
 mod manifest;
 mod mcp;
-// 세션 바닥. `agent` 실행 방식이 들어오기 전이라 아직 부르는 곳이 없다.
-#[allow(dead_code)]
 mod provider;
 mod pycompat;
 
@@ -45,7 +45,12 @@ fn print_out(text: &str) -> std::io::Result<()> {
 }
 
 fn run() -> i32 {
-    let arguments = match args::parse(&args::process_arguments(), &args::process_environment) {
+    let given = args::process_arguments();
+    // 첫 인자가 `agent`일 때만 일을 나르는 방식으로 돈다. 그 밖에는 전과 같다.
+    if given.first().is_some_and(|first| first.eq_str("agent")) {
+        return agent::run(&given[1..]);
+    }
+    let arguments = match args::parse(&given, &args::process_environment) {
         Ok(arguments) => arguments,
         Err(Stop::Help) => {
             let _ = print_out(&format!("{}\n{}\n", args::USAGE, args::HELP_TEXT));

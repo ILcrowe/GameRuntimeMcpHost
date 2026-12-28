@@ -1,0 +1,1094 @@
+//! `agent` 실행 방식을 진짜 실행 파일로 본다.
+//!
+//! 게임은 이 파일 안의 가짜 HTTP 서버(대기 목록 흉내)이고, AI 프로그램은 가짜 프로그램(`tests/fake_agent`)이다.
+//! 진짜 Codex는 띄우지 않는다. `SECURITY.md`의 "Agent mode failure scenarios" 가운데 실행 파일이 맡는 줄마다
+//! 여기에 테스트가 있다.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const HOST: &str = env!("CARGO_BIN_EXE_game-runtime-mcp-host");
+const FAKE_AGENT: &str = env!("CARGO_BIN_EXE_fake-agent");
+/// 테스트용 값이다. 진짜 세션 토큰이 아니다.
+const TOKEN: &str = "test-token-for-the-fake-game";
+const PATIENCE: Duration = Duration::from_secs(30);
+
+// ---------------------------------------------------------------- 작은 JSON
+
+#[derive(Clone, Debug, PartialEq)]
+enum Json {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(String),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn get(&self, key: &str) -> &Json {
+        match self {
+            Json::Object(fields) => fields.iter().find(|(name, _)| name == key).map_or(&Json::Null, |(_, value)| value),
+            _ => &Json::Null,
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Json::Text(text) => text,
+            _ => "",
+        }
+    }
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Parser<'_> {
+    fn space(&mut self) {
+        while self.bytes.get(self.at).is_some_and(|byte| byte.is_ascii_whitespace()) {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, word: &str) -> bool {
+        let matched = self.bytes[self.at..].starts_with(word.as_bytes());
+        if matched {
+            self.at += word.len();
+        }
+        matched
+    }
+
+    fn hex4(&mut self) -> u32 {
+        let digits = std::str::from_utf8(&self.bytes[self.at..self.at + 4]).expect("hex digits");
+        self.at += 4;
+        u32::from_str_radix(digits, 16).expect("hex digits")
+    }
+
+    fn string(&mut self) -> String {
+        assert!(self.eat("\""), "string expected at {}", self.at);
+        let mut out = Vec::new();
+        loop {
+            let byte = self.bytes[self.at];
+            self.at += 1;
+            match byte {
+                b'"' => return String::from_utf8(out).expect("utf-8 string"),
+                b'\\' => {
+                    let escape = self.bytes[self.at];
+                    self.at += 1;
+                    let character = match escape {
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'u' => {
+                            let mut code = self.hex4();
+                            if (0xD800..0xDC00).contains(&code) && self.eat("\\u") {
+                                code = 0x10000 + ((code - 0xD800) << 10) + (self.hex4() - 0xDC00);
+                            }
+                            char::from_u32(code).unwrap_or('\u{fffd}')
+                        }
+                        other => other as char,
+                    };
+                    out.extend(character.to_string().as_bytes());
+                }
+                other => out.push(other),
+            }
+        }
+    }
+
+    fn value(&mut self) -> Json {
+        self.space();
+        let first = self.bytes[self.at];
+        let value = match first {
+            b'{' => {
+                self.at += 1;
+                let mut fields = Vec::new();
+                loop {
+                    self.space();
+                    if self.eat("}") {
+                        break;
+                    }
+                    let name = self.string();
+                    self.space();
+                    assert!(self.eat(":"));
+                    fields.push((name, self.value()));
+                    self.space();
+                    self.eat(",");
+                }
+                Json::Object(fields)
+            }
+            b'[' => {
+                self.at += 1;
+                let mut items = Vec::new();
+                loop {
+                    self.space();
+                    if self.eat("]") {
+                        break;
+                    }
+                    items.push(self.value());
+                    self.space();
+                    self.eat(",");
+                }
+                Json::List(items)
+            }
+            b'"' => Json::Text(self.string()),
+            _ if self.eat("true") => Json::Bool(true),
+            _ if self.eat("false") => Json::Bool(false),
+            _ if self.eat("null") => Json::Null,
+            _ => {
+                let start = self.at;
+                while self.bytes.get(self.at).is_some_and(|byte| b"+-.eE0123456789".contains(byte)) {
+                    self.at += 1;
+                }
+                Json::Number(std::str::from_utf8(&self.bytes[start..self.at]).expect("number").parse().expect("number"))
+            }
+        };
+        self.space();
+        value
+    }
+}
+
+fn parse(text: &str) -> Json {
+    Parser { bytes: text.as_bytes(), at: 0 }.value()
+}
+
+/// JSON 문자열로 적는다.
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other if (other as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", other as u32)),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// ---------------------------------------------------------------- 가짜 게임
+
+#[derive(Clone)]
+struct Queued {
+    id: String,
+    kind: String,
+    content: String,
+    scope: String,
+    deadline_unix_ms: u64,
+    options: String,
+}
+
+fn request(id: &str, kind: &str, content: &str) -> Queued {
+    Queued { id: id.to_string(), kind: kind.to_string(), content: content.to_string(), scope: String::new(), deadline_unix_ms: 0, options: String::new() }
+}
+
+/// 게임의 대기 목록과, 실행 파일이 게임에 넣은 것.
+#[derive(Default)]
+struct Board {
+    queue: Vec<Queued>,
+    /// (요청 ID, result, meta)
+    submitted: Vec<(String, String, String)>,
+    /// (요청 ID, code, message)
+    failed: Vec<(String, String, String)>,
+    /// (요청 ID, text)
+    progress: Vec<(String, String)>,
+    pending_calls: usize,
+    open_id_calls: usize,
+    wrong_tokens: usize,
+    /// 이 수만큼 답 넣기 요청을 답 없이 끊는다(게임에 닿지 못한 것처럼).
+    drop_submits: usize,
+    submit_attempts: usize,
+}
+
+struct FakeGame {
+    board: Arc<Mutex<Board>>,
+    port: u16,
+    stopped: Arc<AtomicBool>,
+}
+
+fn ok(result: &str) -> String {
+    format!("{{\"ok\":true,\"result\":{result}}}")
+}
+
+fn refused(code: &str) -> String {
+    format!("{{\"ok\":false,\"error\":{{\"code\":\"{code}\",\"message\":\"refused by the fake game\"}}}}")
+}
+
+/// 명령 하나에 답한다. `None`이면 답 없이 연결을 끊는다.
+fn dispatch(board: &mut Board, command: &str, payload: &Json) -> Option<String> {
+    let id = payload.get("requestId").text().to_string();
+    let position = board.queue.iter().position(|queued| queued.id == id);
+    Some(match command {
+        "runtime.agent.pending" if payload.get("idsOnly") == &Json::Bool(true) => {
+            board.open_id_calls += 1;
+            let ids: Vec<String> = board.queue.iter().map(|queued| quote(&queued.id)).collect();
+            ok(&format!("{{\"requestIds\":[{}]}}", ids.join(",")))
+        }
+        "runtime.agent.pending" => {
+            board.pending_calls += 1;
+            let limit = match payload.get("limit") {
+                Json::Number(limit) if *limit >= 1.0 => *limit as usize,
+                _ => 4,
+            };
+            let items: Vec<String> = board
+                .queue
+                .iter()
+                .take(limit)
+                .map(|queued| {
+                    format!(
+                        "{{\"requestId\":{},\"kind\":{},\"content\":{},\"scope\":{},\"deadlineUnixMs\":{},\"options\":{}}}",
+                        quote(&queued.id),
+                        quote(&queued.kind),
+                        quote(&queued.content),
+                        quote(&queued.scope),
+                        queued.deadline_unix_ms,
+                        quote(&queued.options)
+                    )
+                })
+                .collect();
+            ok(&format!("{{\"requests\":[{}],\"remaining\":{}}}", items.join(","), board.queue.len().saturating_sub(limit)))
+        }
+        "runtime.agent.submit" => {
+            board.submit_attempts += 1;
+            if board.drop_submits > 0 {
+                board.drop_submits -= 1;
+                return None;
+            }
+            match position {
+                Some(position) => {
+                    board.queue.remove(position);
+                    board.submitted.push((id, payload.get("result").text().to_string(), payload.get("meta").text().to_string()));
+                    ok("{\"accepted\":true}")
+                }
+                None => refused("request_not_found"),
+            }
+        }
+        "runtime.agent.fail" => match position {
+            Some(position) => {
+                board.queue.remove(position);
+                board.failed.push((id, payload.get("code").text().to_string(), payload.get("message").text().to_string()));
+                ok("{\"accepted\":true}")
+            }
+            None => refused("request_not_found"),
+        },
+        "runtime.agent.progress" => match position {
+            Some(_) => {
+                board.progress.push((id, payload.get("text").text().to_string()));
+                ok("{\"accepted\":true}")
+            }
+            None => refused("request_not_found"),
+        },
+        _ => refused("unknown_command"),
+    })
+}
+
+fn serve(mut stream: TcpStream, board: &Mutex<Board>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut received = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let (head_end, length) = loop {
+        if let Some(head_end) = received.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&received[..head_end]).to_lowercase();
+            let length = head.lines().find_map(|line| line.strip_prefix("content-length:")).and_then(|value| value.trim().parse::<usize>().ok());
+            break (head_end + 4, length.unwrap_or(0));
+        }
+        match stream.read(&mut chunk) {
+            Ok(count) if count > 0 => received.extend_from_slice(&chunk[..count]),
+            _ => return,
+        }
+    };
+    while received.len() < head_end + length {
+        match stream.read(&mut chunk) {
+            Ok(count) if count > 0 => received.extend_from_slice(&chunk[..count]),
+            _ => return,
+        }
+    }
+    let head = String::from_utf8_lossy(&received[..head_end]).to_string();
+    let token_line = format!("x-game-runtime-token: {TOKEN}");
+    let authorized = head.lines().any(|line| line.to_lowercase() == token_line.to_lowercase());
+    let mut board = board.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (status, body) = if authorized {
+        let message = parse(&String::from_utf8_lossy(&received[head_end..head_end + length]));
+        match dispatch(&mut board, message.get("command").text(), message.get("payload")) {
+            Some(body) => ("200 OK", body),
+            None => return,
+        }
+    } else {
+        board.wrong_tokens += 1;
+        ("401 Unauthorized", refused("unauthorized"))
+    };
+    drop(board);
+    let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let _ = stream.write_all(reply.as_bytes());
+}
+
+impl FakeGame {
+    fn start() -> FakeGame {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("loopback port");
+        let port = listener.local_addr().expect("local address").port();
+        let board = Arc::new(Mutex::new(Board::default()));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (thread_board, thread_stopped) = (board.clone(), stopped.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if thread_stopped.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Ok(stream) = stream {
+                    serve(stream, &thread_board);
+                }
+            }
+        });
+        FakeGame { board, port, stopped }
+    }
+
+    fn board(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn enqueue(&self, queued: Queued) {
+        self.board().queue.push(queued);
+    }
+
+    /// 게임이 맡긴 일을 거둔다.
+    fn withdraw(&self, id: &str) {
+        self.board().queue.retain(|queued| queued.id != id);
+    }
+
+    /// 조건이 될 때까지 기다린다.
+    fn wait(&self, what: &str, mut ready: impl FnMut(&Board) -> bool) {
+        wait_until(what, || ready(&self.board()));
+    }
+
+    fn descriptor(&self, process_id: u32) -> String {
+        format!(
+            "{{\n  \"protocolVersion\": 1,\n  \"endpoint\": \"http://127.0.0.1:{}\",\n  \"token\": \"{TOKEN}\",\n  \"tokenHeader\": \"X-Game-Runtime-Token\",\n  \"rpcPath\": \"/rpc\",\n  \"product\": \"FakeGame\",\n  \"processId\": {process_id}\n}}",
+            self.port
+        )
+    }
+}
+
+impl Drop for FakeGame {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // 기다리는 accept를 깨운다.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_millis() as u64
+}
+
+// ---------------------------------------------------------------- 가짜 Codex의 대본
+
+const HELLO: &str = "expect \"method\":\"initialize\"\nsend {\"id\":{id},\"result\":{}}\nexpect \"method\":\"initialized\"\n";
+const END: &str = "wait-eof\n";
+
+fn reply(method: &str, matching: &str, result: &str) -> String {
+    let condition = if matching.is_empty() { String::new() } else { format!(" && {matching}") };
+    format!("expect \"method\":\"{method}\"{condition}\nsend {{\"id\":{{id}},\"result\":{result}}}\n")
+}
+
+fn thread(id: &str) -> String {
+    reply("thread/start", "", &format!("{{\"thread\":{{\"id\":\"{id}\"}}}}"))
+}
+
+fn resume(id: &str) -> String {
+    reply("thread/resume", &format!("\"threadId\":\"{id}\""), &format!("{{\"thread\":{{\"id\":\"{id}\"}}}}"))
+}
+
+fn turn_start(thread: &str, turn: &str) -> String {
+    reply("turn/start", &format!("\"threadId\":\"{thread}\""), &format!("{{\"turn\":{{\"id\":\"{turn}\",\"model\":\"confirmed-model\"}}}}"))
+}
+
+fn agent_message(text: &str) -> String {
+    format!("send {{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"text\":{}}}}}}}\n", quote(text))
+}
+
+fn delta(thread: &str, turn: &str, text: &str) -> String {
+    format!("send {{\"method\":\"item/agentMessage/delta\",\"params\":{{\"threadId\":\"{thread}\",\"turnId\":\"{turn}\",\"delta\":{}}}}}\n", quote(text))
+}
+
+fn turn_completed(turn: &str) -> String {
+    format!("send {{\"method\":\"turn/completed\",\"params\":{{\"turn\":{{\"id\":\"{turn}\",\"status\":\"completed\"}}}}}}\n")
+}
+
+fn interrupted(turn: &str) -> String {
+    reply("turn/interrupt", &format!("\"turnId\":\"{turn}\""), "{}")
+}
+
+fn narration(number: u32) -> String {
+    format!("{{\"narration\":\"response {number}\"}}")
+}
+
+/// 턴 하나: 시작을 받고, 답 글과 끝 알림을 보낸다. 답은 `response N`이다.
+fn turn(thread: &str, number: u32) -> String {
+    let id = format!("turn-{number}");
+    turn_start(thread, &id) + &agent_message(&narration(number)) + &turn_completed(&id)
+}
+
+// ---------------------------------------------------------------- 무대
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(label: &str) -> Self {
+        // 경로에 빈칸을 넣어 `.cmd` 감싸개의 따옴표 처리도 함께 본다.
+        let folder = std::env::temp_dir().join(format!("grmh agent {} {label}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("temp folder");
+        Folder(folder)
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let file = self.file(name);
+        std::fs::write(&file, text).expect("write temp file");
+        file
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // 띄운 프로그램이 끝나야 그 작업 폴더를 지울 수 있다. 잠깐 되풀이한다.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::fs::remove_dir_all(&self.0).is_err() && self.0.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+const KINDS: &str = r#"{
+    "turn": { "timeoutSeconds": 10 },
+    "summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 10 }
+}"#;
+
+/// 가짜 게임, 가짜 Codex(`codex.cmd`), 설정 파일, 상태 폴더 한 벌.
+struct Stage {
+    folder: Folder,
+    game: FakeGame,
+    session_file: PathBuf,
+    agent_file: PathBuf,
+    state_root: PathBuf,
+}
+
+impl Stage {
+    fn new(label: &str, script: &str) -> Stage {
+        let folder = Folder::new(label);
+        let script_file = folder.write("script.txt", script);
+        let wrapper = format!("@\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\n", script_file.display(), folder.file("received.log").display());
+        let command = folder.write("codex.cmd", &wrapper);
+        Stage::with_command(folder, &command)
+    }
+
+    fn with_command(folder: Folder, command: &Path) -> Stage {
+        let game = FakeGame::start();
+        let settings = format!(
+            "{{\"providers\":{{\"codex\":{{\"command\":{},\"model\":\"test-model\",\"disableMcpServers\":false,\"roleHistory\":true}}}},\"kinds\":{KINDS}}}",
+            quote(&command.display().to_string())
+        );
+        let agent_file = folder.write("agent.json", &settings);
+        // 프로세스 번호 0은 "게임 프로세스를 보지 않는다"는 뜻이다.
+        let session_file = folder.write("session.json", &game.descriptor(0));
+        let state_root = folder.file("state");
+        Stage { folder, game, session_file, agent_file, state_root }
+    }
+
+    fn start_agent(&self) -> Agent {
+        let child = Command::new(HOST)
+            .arg("agent")
+            .arg("--session-file")
+            .arg(&self.session_file)
+            .arg("--agent-file")
+            .arg(&self.agent_file)
+            .arg("--state-root")
+            .arg(&self.state_root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the host");
+        Agent { child: Some(child) }
+    }
+
+    /// 가짜 Codex가 받은 줄들.
+    fn received(&self) -> String {
+        std::fs::read_to_string(self.folder.file("received.log")).unwrap_or_default()
+    }
+
+    /// 가짜 Codex가 몇 번 인사를 받았는지(= 인사까지 간 실행 횟수).
+    fn greetings(&self) -> usize {
+        self.received().matches("\"method\":\"initialize\"").count()
+    }
+
+    /// 게임이 끝난 것처럼 세션 파일을 지운다.
+    fn end_game(&self) {
+        std::fs::remove_file(&self.session_file).expect("remove the session descriptor");
+    }
+}
+
+/// 띄운 실행 파일.
+struct Agent {
+    child: Option<Child>,
+}
+
+struct Finished {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Agent {
+    /// 스스로 끝나기를 기다린다.
+    fn finish(mut self) -> Finished {
+        let mut child = self.child.take().expect("running host");
+        let deadline = Instant::now() + PATIENCE;
+        while child.try_wait().expect("host status").is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let output = child.wait_with_output().expect("host output");
+                panic!("the host did not exit. stderr:\n{}", String::from_utf8_lossy(&output.stderr));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().expect("host output");
+        Finished {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        }
+    }
+
+    /// 강제로 끝낸다(비정상 종료 흉내).
+    fn kill(mut self) {
+        let mut child = self.child.take().expect("running host");
+        child.kill().expect("kill the host");
+        let _ = child.wait();
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// 게임이 끝나게 하고 실행 파일이 0으로 끝나는지 본다.
+fn end(stage: &Stage, agent: Agent) -> Finished {
+    stage.end_game();
+    let finished = agent.finish();
+    assert_eq!(finished.code, 0, "{}", finished.stderr);
+    assert_eq!(finished.stdout, "", "standard output must stay empty");
+    assert!(finished.stderr.contains("agent: stopped: session descriptor removed"), "{}", finished.stderr);
+    finished
+}
+
+// ---------------------------------------------------------------- 테스트
+
+#[test]
+fn one_request_is_carried_to_the_end() {
+    let script = HELLO.to_string()
+        + &thread("thr-1")
+        + &turn_start("thr-1", "turn-1")
+        + &delta("thr-1", "turn-1", "{\"narr")
+        + &agent_message(&narration(1))
+        + &turn_completed("turn-1")
+        + END;
+    let stage = Stage::new("one", &script);
+    let content = "문을 연다. \"누구세요?\"\n둘째 줄";
+    stage.game.enqueue(Queued { scope: "story_1/slot_2".to_string(), ..request("req-1", "turn", content) });
+    let agent = stage.start_agent();
+    stage.game.wait("the answer", |board| !board.submitted.is_empty());
+
+    {
+        let board = stage.game.board();
+        let (id, result, meta) = &board.submitted[0];
+        assert_eq!((id.as_str(), result.as_str()), ("req-1", "{\"narration\":\"response 1\"}"));
+        let meta = parse(meta);
+        assert_eq!(meta.get("provider").text(), "codex");
+        assert_eq!(meta.get("conversation").text(), "primary");
+        assert_eq!(meta.get("sessionId").text(), "thr-1");
+        assert_eq!(meta.get("turnId").text(), "turn-1");
+        assert_eq!(meta.get("model").text(), "test-model");
+        assert_eq!(meta.get("confirmedModel").text(), "confirmed-model");
+        assert!(board.queue.is_empty() && board.failed.is_empty());
+        assert_eq!(board.progress, [("req-1".to_string(), "{\"narr".to_string())]);
+        assert_eq!(board.wrong_tokens, 0);
+    }
+
+    // 요청 내용은 고치지 않고 그대로 보낸다. 안전장치는 턴마다 다시 적는다.
+    let turn_line = stage.received().lines().find(|line| line.contains("\"method\":\"turn/start\"")).expect("turn/start").to_string();
+    let sent = parse(&turn_line);
+    assert_eq!(sent.get("params").get("input"), &Json::List(vec![parse(&format!("{{\"type\":\"text\",\"text\":{}}}", quote(content)))]));
+    assert_eq!(sent.get("params").get("approvalPolicy").text(), "never");
+    assert_eq!(sent.get("params").get("sandboxPolicy"), &parse("{\"type\":\"readOnly\",\"networkAccess\":false}"));
+    assert_eq!(sent.get("params").get("model").text(), "test-model");
+    let thread_line = stage.received().lines().find(|line| line.contains("\"method\":\"thread/start\"")).expect("thread/start").to_string();
+    let opened = parse(&thread_line);
+    assert_eq!(opened.get("params").get("sandbox").text(), "read-only");
+    assert_eq!(opened.get("params").get("approvalPolicy").text(), "never");
+
+    // 범위마다 따로 쓰는 폴더에 작업 폴더와 대화 기록이 생긴다.
+    let scope = stage.state_root.join("scopes").join("story_1").join("slot_2");
+    assert!(opened.get("params").get("cwd").text().ends_with("codex-workspace"));
+    assert!(scope.join("codex-workspace").is_dir());
+    assert!(std::fs::read_to_string(scope.join("memory-stream").join("external-gm.jsonl")).expect("conversation log").contains("response 1"));
+
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=ok ms="), "{}", finished.stderr);
+    // 진단에는 요청 내용도 답도 적지 않는다.
+    assert!(!finished.stderr.contains("문을") && !finished.stderr.contains("response 1"), "{}", finished.stderr);
+}
+
+#[test]
+fn three_requests_use_one_provider_process() {
+    let script = HELLO.to_string() + &thread("thr-1") + &turn("thr-1", 1) + &turn("thr-1", 2) + &turn("thr-1", 3) + END;
+    let stage = Stage::new("three", &script);
+    for number in 1..=3 {
+        stage.game.enqueue(request(&format!("req-{number}"), "turn", &format!("turn {number}")));
+    }
+    let agent = stage.start_agent();
+    stage.game.wait("three answers", |board| board.submitted.len() == 3);
+    let answers: Vec<(String, String)> = stage.game.board().submitted.iter().map(|(id, result, _)| (id.clone(), result.clone())).collect();
+    assert_eq!(
+        answers,
+        [("req-1".to_string(), narration(1)), ("req-2".to_string(), narration(2)), ("req-3".to_string(), narration(3))],
+        "requests are answered oldest first"
+    );
+    assert_eq!(stage.greetings(), 1, "the provider CLI is started once and kept");
+    // 범위가 없는 일은 `unscoped` 폴더를 쓴다.
+    assert!(stage.state_root.join("unscoped").join("codex-workspace").is_dir());
+    end(&stage, agent);
+}
+
+#[test]
+fn stateless_conversation_opens_a_throwaway_thread() {
+    let script = HELLO.to_string()
+        + &thread("thr-1")
+        + &reply("thread/start", "\"ephemeral\":true", "{\"thread\":{\"id\":\"side-1\"}}")
+        + &turn("side-1", 1)
+        + &reply("thread/unsubscribe", "\"threadId\":\"side-1\"", "{}")
+        + END;
+    let stage = Stage::new("stateless", &script);
+    stage.game.enqueue(request("req-1", "summary", "summarize"));
+    let agent = stage.start_agent();
+    stage.game.wait("the answer", |board| !board.submitted.is_empty());
+    let meta = parse(&stage.game.board().submitted[0].2);
+    assert_eq!(meta.get("conversation").text(), "summary");
+    assert_eq!(meta.get("turnId"), &Json::Null, "a side conversation does not move the story checkpoint");
+    end(&stage, agent);
+    assert!(stage.received().contains("thread/unsubscribe"));
+}
+
+#[test]
+fn options_choose_the_model_and_seed_a_new_conversation() {
+    let script = HELLO.to_string()
+        + &thread("thr-1")
+        + &turn("thr-1", 1)
+        + &thread("thr-2")
+        + &reply("thread/inject_items", "\"threadId\":\"thr-2\"", "{}")
+        + &turn("thr-2", 2)
+        + &reply("thread/unsubscribe", "\"threadId\":\"thr-1\"", "{}")
+        + END;
+    let stage = Stage::new("options", &script);
+    stage.game.enqueue(Queued { options: r#"{"model":"other-model","reasoningEffort":"high"}"#.to_string(), ..request("req-1", "turn", "one") });
+    stage
+        .game
+        .enqueue(Queued { options: r#"{"seedHistory":[{"role":"user","content":"earlier"}]}"#.to_string(), ..request("req-2", "turn", "two") });
+    let agent = stage.start_agent();
+    stage.game.wait("two answers", |board| board.submitted.len() == 2);
+    {
+        let board = stage.game.board();
+        assert_eq!(parse(&board.submitted[0].2).get("model").text(), "other-model");
+        assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "thr-2");
+    }
+    let first_turn = stage.received().lines().find(|line| line.contains("\"method\":\"turn/start\"")).expect("turn/start").to_string();
+    assert_eq!(parse(&first_turn).get("params").get("model").text(), "other-model");
+    assert_eq!(parse(&first_turn).get("params").get("effort").text(), "high");
+    end(&stage, agent);
+}
+
+#[test]
+fn changed_scope_closes_the_conversation_and_opens_another() {
+    let script = HELLO.to_string() + &thread("thr-a") + &turn("thr-a", 1) + END + "next-launch\n" + HELLO + &thread("thr-b") + &turn("thr-b", 2) + END;
+    let stage = Stage::new("scope change", &script);
+    stage.game.enqueue(Queued { scope: "run-a".to_string(), ..request("req-1", "turn", "one") });
+    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-2", "turn", "two") });
+    let agent = stage.start_agent();
+    stage.game.wait("two answers", |board| board.submitted.len() == 2);
+    {
+        let board = stage.game.board();
+        assert_eq!(parse(&board.submitted[0].2).get("sessionId").text(), "thr-a");
+        assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "thr-b");
+    }
+    assert_eq!(stage.greetings(), 2);
+    for scope in ["run-a", "run-b"] {
+        assert!(stage.state_root.join("scopes").join(scope).join("provider_sessions.json").is_file(), "{scope}");
+    }
+    end(&stage, agent);
+}
+
+#[test]
+fn withdrawn_request_stops_the_turn() {
+    let script = HELLO.to_string() + &thread("thr-1") + &turn_start("thr-1", "turn-1") + &interrupted("turn-1") + &turn("thr-1", 2) + END;
+    let stage = Stage::new("withdrawn", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    wait_until("the turn to start", || stage.received().contains("\"method\":\"turn/start\""));
+    let withdrawn = Instant::now();
+    stage.game.withdraw("req-1");
+    wait_until("the turn to be interrupted", || stage.received().contains("\"method\":\"turn/interrupt\""));
+    assert!(withdrawn.elapsed() < Duration::from_secs(5), "noticed after {:?}", withdrawn.elapsed());
+
+    // 거둔 일에는 답도 실패도 넣지 않고, 다음 일은 같은 Codex로 이어서 처리한다.
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the next answer", |board| !board.submitted.is_empty());
+    {
+        let board = stage.game.board();
+        assert_eq!(board.submitted.len(), 1);
+        assert_eq!(board.submitted[0].0, "req-2");
+        assert!(board.failed.is_empty(), "{:?}", board.failed);
+        assert!(board.open_id_calls > 0);
+    }
+    assert_eq!(stage.greetings(), 1);
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=closed ms="), "{}", finished.stderr);
+}
+
+#[test]
+fn passed_deadline_stops_the_turn() {
+    let script = HELLO.to_string() + &thread("thr-1") + &turn_start("thr-1", "turn-1") + &interrupted("turn-1") + END;
+    let stage = Stage::new("deadline", &script);
+    // 남은 시간에서 0.5초를 뺀 만큼만 기다린다. 가짜 게임은 스스로 닫지 않으므로 실행 파일이 닫는 것을 본다.
+    stage.game.enqueue(Queued { deadline_unix_ms: unix_ms() + 2500, ..request("req-1", "turn", "slow") });
+    let agent = stage.start_agent();
+    let started = Instant::now();
+    stage.game.wait("the failure", |board| !board.failed.is_empty());
+    assert!(started.elapsed() < Duration::from_secs(8), "the 10 second kind timeout was used instead of the deadline");
+    assert_eq!(stage.game.board().failed[0].1, "deadline_exceeded");
+    wait_until("the turn to be interrupted", || stage.received().contains("\"method\":\"turn/interrupt\""));
+    end(&stage, agent);
+}
+
+#[test]
+fn provider_that_dies_is_reported_and_started_again() {
+    let script = HELLO.to_string()
+        + &thread("thr-1")
+        + &turn_start("thr-1", "turn-1")
+        + "exit 3\nnext-launch\n"
+        + &interrupted("turn-1")
+        + END
+        + "next-launch\n"
+        + HELLO
+        + &resume("thr-1")
+        + &turn("thr-1", 2)
+        + END;
+    let stage = Stage::new("died", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty());
+    {
+        let board = stage.game.board();
+        assert_eq!((board.failed[0].0.as_str(), board.failed[0].1.as_str()), ("req-1", "generation_failed"));
+        assert!(board.failed[0].2.contains("exited with code 3"), "{}", board.failed[0].2);
+    }
+    // 다음 일은 Codex를 다시 띄워 저장된 대화를 잇는다.
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the next answer", |board| !board.submitted.is_empty());
+    assert_eq!(parse(&stage.game.board().submitted[0].2).get("sessionId").text(), "thr-1");
+    assert!(stage.received().contains("\"method\":\"thread/resume\""));
+    end(&stage, agent);
+}
+
+#[test]
+fn provider_that_is_not_signed_in_is_reported() {
+    let failed_turn = "send {\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"turn-1\",\"status\":\"failed\",\"error\":{\"message\":\"Not authenticated. Run codex login.\"}}}}\n";
+    let script = HELLO.to_string() + &thread("thr-1") + &turn_start("thr-1", "turn-1") + failed_turn + END;
+    let stage = Stage::new("signed out", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty());
+    assert_eq!(stage.game.board().failed[0].1, "provider_authentication_required");
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("code=provider_authentication_required"), "{}", finished.stderr);
+}
+
+#[test]
+fn provider_that_cannot_be_started_is_reported_and_the_host_keeps_running() {
+    let folder = Folder::new("missing provider");
+    let missing = folder.file("no such codex.cmd");
+    let stage = Stage::with_command(folder, &missing);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty());
+    assert_eq!(stage.game.board().failed[0].1, "connection_failed");
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the second failure", |board| board.failed.len() == 2);
+    assert_eq!(stage.game.board().failed[1].1, "connection_failed");
+    end(&stage, agent);
+}
+
+#[test]
+fn approval_request_is_refused() {
+    let script = HELLO.to_string()
+        + &thread("thr-1")
+        + &turn_start("thr-1", "turn-1")
+        + "send {\"id\":\"srv-1\",\"method\":\"item/commandExecution/requestApproval\",\"params\":{\"command\":\"del /s /q C:\\\\\"}}\n"
+        + "expect \"id\":\"srv-1\" && \"decision\":\"decline\"\n"
+        + "send {\"id\":\"srv-2\",\"method\":\"item/fileChange/requestApproval\",\"params\":{}}\n"
+        + "expect \"id\":\"srv-2\" && \"decision\":\"decline\"\n"
+        + &agent_message(&narration(1))
+        + &turn_completed("turn-1")
+        + END;
+    let stage = Stage::new("approval", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    // 가짜 Codex는 거절이 아닌 답을 받으면 끝나 버린다. 답이 왔다는 것은 두 승인 요청이 모두 거절됐다는 뜻이다.
+    stage.game.wait("the answer", |board| !board.submitted.is_empty() || !board.failed.is_empty());
+    assert_eq!(stage.game.board().submitted.len(), 1, "{:?}", stage.game.board().failed);
+    end(&stage, agent);
+}
+
+#[test]
+fn wrong_requests_are_closed_without_starting_the_provider() {
+    let stage = Stage::new("wrong requests", "exit 9\n");
+    stage.game.enqueue(request("req-kind", "unlisted", "one"));
+    stage.game.enqueue(Queued { options: r#"{"sandbox":"danger-full-access"}"#.to_string(), ..request("req-options", "turn", "two") });
+    stage.game.enqueue(Queued { options: r#"{"model":"x\" --dangerously"}"#.to_string(), ..request("req-model", "turn", "three") });
+    stage.game.enqueue(Queued { scope: "../outside".to_string(), ..request("req-scope", "turn", "four") });
+    stage.game.enqueue(Queued { scope: "C:/outside".to_string(), ..request("req-drive", "turn", "five") });
+    stage.game.enqueue(Queued { deadline_unix_ms: unix_ms() - 1000, ..request("req-late", "turn", "six") });
+    let agent = stage.start_agent();
+    stage.game.wait("six failures", |board| board.failed.len() == 6);
+    let closed: Vec<(String, String)> = stage.game.board().failed.iter().map(|(id, code, _)| (id.clone(), code.clone())).collect();
+    let expected = [
+        ("req-kind", "kind_unknown"),
+        ("req-options", "options_invalid"),
+        ("req-model", "options_invalid"),
+        ("req-scope", "scope_invalid"),
+        ("req-drive", "scope_invalid"),
+        ("req-late", "deadline_exceeded"),
+    ];
+    assert_eq!(closed, expected.map(|(id, code)| (id.to_string(), code.to_string())));
+    assert!(stage.game.board().submitted.is_empty());
+
+    // AI 프로그램을 띄우지 않았고, 상태 폴더에는 잠금 파일만 있다.
+    assert!(!stage.folder.file("received.log").exists());
+    let entries: Vec<String> =
+        std::fs::read_dir(&stage.state_root).expect("state folder").map(|entry| entry.expect("entry").file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(entries, ["agent.lock"]);
+    assert!(!stage.folder.file("outside").exists());
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-scope kind=turn code=scope_invalid ms="), "{}", finished.stderr);
+}
+
+#[test]
+fn answer_is_sent_again_instead_of_made_again_when_the_game_was_unreachable() {
+    // 대본에는 턴이 하나뿐이다. 같은 일을 다시 만들려 하면 가짜 Codex가 받지 못해 실패로 끝난다.
+    let script = HELLO.to_string() + &thread("thr-1") + &turn("thr-1", 1) + END;
+    let stage = Stage::new("resend", &script);
+    stage.game.board().drop_submits = 2;
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the answer", |board| !board.submitted.is_empty() || !board.failed.is_empty());
+    {
+        let board = stage.game.board();
+        assert_eq!(board.submitted.len(), 1, "{:?}", board.failed);
+        assert_eq!(board.submitted[0].1, narration(1));
+        assert_eq!(board.submit_attempts, 3);
+    }
+    assert_eq!(stage.received().matches("\"method\":\"turn/start\"").count(), 1);
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("code=report_pending"), "{}", finished.stderr);
+}
+
+#[test]
+fn second_agent_for_the_same_state_folder_exits() {
+    let stage = Stage::new("lock", "exit 9\n");
+    let first = stage.start_agent();
+    stage.game.wait("the first agent to attach", |board| board.pending_calls > 0);
+    let calls_before = stage.game.board().pending_calls;
+
+    // 둘째는 게임에 말을 걸기 전에 끝난다. 없는 세션 파일을 줘도 기다리지 않고 3으로 끝나는 것으로 확인한다.
+    let second = Command::new(HOST)
+        .arg("agent")
+        .arg("--session-file")
+        .arg(stage.folder.file("no-such-session.json"))
+        .arg("--agent-file")
+        .arg(&stage.agent_file)
+        .arg("--state-root")
+        .arg(&stage.state_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the second host");
+    let started = Instant::now();
+    let finished = Agent { child: Some(second) }.finish();
+    assert_eq!(finished.code, 3, "{}", finished.stderr);
+    assert!(finished.stderr.contains("another agent is already running"), "{}", finished.stderr);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(stage.game.board().pending_calls >= calls_before);
+    end(&stage, first);
+
+    // 첫째가 끝나면 잠금이 풀려 다시 띄울 수 있다.
+    std::fs::write(&stage.session_file, stage.game.descriptor(0)).expect("write the session descriptor");
+    let again = stage.start_agent();
+    let calls = stage.game.board().pending_calls;
+    stage.game.wait("the new agent to attach", |board| board.pending_calls > calls);
+    end(&stage, again);
+}
+
+#[test]
+fn agent_exits_when_the_session_is_replaced() {
+    let script = HELLO.to_string() + &thread("thr-1") + &turn("thr-1", 1) + END;
+    let stage = Stage::new("replaced", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the answer", |board| !board.submitted.is_empty());
+    // 편집기에서 플레이를 멈췄다 다시 켜면 세션 파일이 새 세션의 것으로 바뀐다.
+    let other_game = FakeGame::start();
+    std::fs::write(&stage.session_file, other_game.descriptor(0)).expect("replace the session descriptor");
+    let finished = agent.finish();
+    assert_eq!(finished.code, 0, "{}", finished.stderr);
+    assert!(finished.stderr.contains("agent: stopped: session descriptor replaced"), "{}", finished.stderr);
+    // 새 세션으로 따라가지 않는다.
+    assert_eq!(other_game.board().pending_calls, 0);
+    // 끝나면서 Codex의 입력을 닫아 Codex도 끝난다. 그래야 작업 폴더를 지울 수 있다.
+    let workspace = stage.state_root.join("unscoped").join("codex-workspace");
+    wait_until("the provider CLI to exit", || std::fs::remove_dir(&workspace).is_ok() || !workspace.exists());
+}
+
+#[test]
+fn agent_exits_when_the_game_process_ends() {
+    let stage = Stage::new("game process", "exit 9\n");
+    // 게임 프로세스 노릇을 하는 프로그램. 입력이 닫힐 때까지 살아 있다.
+    let game_script = stage.folder.write("game-process.txt", "wait-eof\n");
+    let mut game_process = Command::new(FAKE_AGENT).arg(&game_script).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("game process");
+    std::fs::write(&stage.session_file, stage.game.descriptor(game_process.id())).expect("write the session descriptor");
+    let agent = stage.start_agent();
+    stage.game.wait("the agent to attach", |board| board.pending_calls > 1);
+
+    // 게임이 세션 파일을 남긴 채 죽은 경우.
+    game_process.kill().expect("end the game process");
+    game_process.wait().expect("game process status");
+    let finished = agent.finish();
+    assert_eq!(finished.code, 0, "{}", finished.stderr);
+    assert!(finished.stderr.contains("agent: stopped: game process ended"), "{}", finished.stderr);
+    assert!(stage.session_file.exists());
+}
+
+#[test]
+fn provider_ends_when_the_host_is_killed() {
+    // 가짜 Codex는 턴을 받은 뒤 입력을 읽지 않고 오래 잔다. 입력이 닫혀도 스스로 끝나지 않는다.
+    let script = HELLO.to_string() + &thread("thr-1") + &turn_start("thr-1", "turn-1") + "sleep 120000\n";
+    let stage = Stage::new("killed", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    wait_until("the turn to start", || stage.received().contains("\"method\":\"turn/start\""));
+    let workspace = stage.state_root.join("unscoped").join("codex-workspace");
+    // 살아 있는 프로그램의 작업 폴더는 지울 수 없다.
+    assert!(std::fs::remove_dir(&workspace).is_err(), "the provider CLI is not running in its workspace");
+
+    agent.kill();
+    // 실행 파일이 죽으면 운영체제가 띄운 프로그램을 함께 끝낸다. 끝나야 작업 폴더가 지워진다.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::fs::remove_dir(&workspace).is_err() {
+        assert!(Instant::now() < deadline, "the provider CLI outlived the host");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn wrong_settings_stop_the_start() {
+    let stage = Stage::new("settings", "exit 9\n");
+    let cases = [
+        ("{\"providers\":{\"codex\":{\"model\":\"m\",\"sandbox\":\"off\"}},\"kinds\":{\"turn\":{}}}", "unknown name: sandbox"),
+        ("{\"providers\":{\"codex\":{}},\"kinds\":{\"turn\":{}}}", "providers.codex.model is required"),
+        ("not json", "not valid JSON"),
+    ];
+    for (text, expected) in cases {
+        std::fs::write(&stage.agent_file, text).expect("write settings");
+        let finished = stage.start_agent().finish();
+        assert_eq!(finished.code, 1, "{}", finished.stderr);
+        assert!(finished.stderr.contains("could not start") && finished.stderr.contains(expected), "{}", finished.stderr);
+        assert_eq!(finished.stdout, "");
+    }
+    std::fs::remove_file(&stage.agent_file).expect("remove settings");
+    let finished = stage.start_agent().finish();
+    assert_eq!(finished.code, 1, "{}", finished.stderr);
+    // 설정이 틀리면 게임에 말을 걸지 않고 상태 폴더도 만들지 않는다.
+    assert_eq!(stage.game.board().pending_calls, 0);
+    assert!(!stage.state_root.exists());
+}
+
+#[test]
+fn wrong_token_in_the_descriptor_never_reaches_the_queue() {
+    let stage = Stage::new("token", "exit 9\n");
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    std::fs::write(&stage.session_file, stage.game.descriptor(0).replace(TOKEN, "some-other-token")).expect("write the session descriptor");
+    let agent = stage.start_agent();
+    stage.game.wait("a refused call", |board| board.wrong_tokens > 1);
+    {
+        let board = stage.game.board();
+        assert_eq!(board.pending_calls, 0);
+        assert_eq!(board.queue.len(), 1);
+    }
+    end(&stage, agent);
+}
+
+#[test]
+fn arguments_are_checked() {
+    let run = |arguments: &[&str]| {
+        let output = Command::new(HOST).arg("agent").args(arguments).stdin(Stdio::null()).output().expect("run the host");
+        (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).to_string(), String::from_utf8_lossy(&output.stderr).to_string())
+    };
+    let (code, stdout, stderr) = run(&[]);
+    assert_eq!((code, stdout.as_str()), (2, ""), "{stderr}");
+    assert!(stderr.contains("usage: game-runtime-mcp-host agent") && stderr.contains("required: --session-file"), "{stderr}");
+    let (code, stdout, stderr) = run(&["--session-file", "s", "--agent-file", "a", "--state-root", "r", "--tools-file", "t"]);
+    assert_eq!((code, stdout.as_str()), (2, ""), "{stderr}");
+    assert!(stderr.contains("unrecognized arguments: --tools-file"), "{stderr}");
+    let (code, stdout, stderr) = run(&["--help"]);
+    assert_eq!((code, stdout.as_str()), (0, ""), "{stderr}");
+    assert!(stderr.contains("--state-root STATE_ROOT"), "{stderr}");
+}
+
+#[test]
+fn without_the_agent_word_the_host_is_the_mcp_proxy_as_before() {
+    // `agent`가 첫 인자가 아니면 전과 같은 인자 해석으로 간다.
+    let output =
+        Command::new(HOST).args(["--session-file", "s.json", "--tools-file", "t.json", "agent"]).stdin(Stdio::null()).output().expect("run the host");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error: unrecognized arguments"), "{stderr}");
+    assert!(stderr.starts_with("usage: game-runtime-mcp-host [-h]"), "{stderr}");
+}

@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 버전을 0.7.0으로 올림. 실행 파일 크기 약 1.2 MB(0.6.0은 약 0.7 MB)
+- 단일 실행 파일: `agent` 실행 방식 추가. `game-runtime-mcp-host agent --session-file <세션 파일> --agent-file <설정 파일> --state-root <상태 폴더>`로 켜면 게임의 `GameRuntimeAgentQueue`에 쌓인 일을 0.5초마다 물어 하나씩 Codex에 보내고, 답은 `runtime.agent.submit`, 실패는 `runtime.agent.fail`, 쓰는 중인 글은 `runtime.agent.progress`로 넣음. 첫 인자가 `agent`가 아니면 동작은 그대로(굳힌 답 1,358건 그대로)
+- `agent` 방식의 설정 파일(JSON): `providers.codex`(`command`, `model` 필수, `reasoningEffort`, `disableMcpServers` 기본 켬, `baseInstructions`, `roleHistory`), `defaultProvider`, `kinds.<종류>`(`provider`, `conversation`, `stateless`, `timeoutSeconds` 10~3600, `outputSchemaFile`, `model`, `reasoningEffort`). 모르는 이름이나 틀린 값이 있으면 시작하지 않음(종료 코드 1). `providers.grok`은 아직 받지 않음
+- `agent` 방식의 요청: `options`는 허용 목록(`provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory`, `forkThrough`)만 바꾸고 그 밖의 이름은 `options_invalid`. `scope`는 상태 폴더 아래 `scopes/<scope>`(빈 값은 `unscoped`)만 쓰고 `..`·절대 경로·드라이브 문자·역슬래시·장치 이름은 `scope_invalid`. 설정에 없는 종류는 `kind_unknown`. 이 세 가지는 Codex를 띄우지 않고 그 요청만 닫음
+- `agent` 방식의 실패 코드: `provider_authentication_required`, `model_selection_unsupported`, `model_rejected`, `model_unavailable`, `access_denied`, `connection_failed`(Codex를 찾지 못했거나 띄우지 못함, 시간 넘김), `generation_failed`, `deadline_exceeded`. 답에 붙는 `meta`는 `provider`, `conversation`, `sessionId`, `turnId`(본 대화만), `model`, `confirmedModel`
+- `agent` 방식의 끝: 게임이 일을 거두거나 기한이 지나면 1초쯤 안에 턴을 중단. 세션 파일이 없어지거나 다른 세션의 것으로 바뀌면, 또는 세션 파일에 적힌 게임 프로세스가 끝나면 Codex를 닫고 종료(코드 0). 상태 폴더 하나에 하나만 돌고 둘째는 게임에 말을 걸기 전에 종료(코드 3). Windows 잡 객체에 들어가 실행 파일이 강제로 끝나도 띄운 Codex가 남지 않음. stdout에는 아무것도 쓰지 않고 stderr에는 요청 ID·종류·코드·걸린 시간만 적음
+- `SECURITY.md`에 "Agent mode boundary"와 장애 시나리오 표 추가. 실행 파일이 다른 프로그램을 띄우는 것은 `agent` 방식뿐
+- `agent` 방식은 가짜 Provider CLI와 가짜 게임(`rust/tests/agent_mode.rs`)으로만 확인. 진짜 Codex와 실제 게임에 붙여서는 아직 돌려 보지 않음
 - Python Host(`src/game_runtime_mcp_host.py`)를 저장소에서 뺌. MCP Host는 단일 실행 파일(`game-runtime-mcp-host.exe`)만 제공. Python Host가 든 마지막 판은 0.6.0(`v0.6.0` 태그). `pip install`이 만들던 `game-runtime-mcp-host` 명령도 없어짐. 외부 Agent Session Adapter(`game_runtime_*_session.py`)는 그대로 Python
 - `tests/parity`: 두 구현을 대조하던 검사를, 실행 파일의 답을 굳혀 둔 답(`expected_records.txt`, 0.6.0 실행 파일의 답 1,358건)과 견주는 검사로 바꿈. Python 판 조건(3.12.0) 없이 돌고, 가짜 Runtime은 정해 둔 포트(38611~38615)를 사용. 답을 다시 굳히는 명령은 `python -m parity --freeze`
 - Python Host의 단위 테스트(`tests/host`)와 호출 정답 표를 만드는 도구(`rust/tools/make_call_vectors.py`)를 뺌. 호출 정답 표(`rust/testdata/python312_calls.jsonl`)는 0.6.0에서 굳힌 것을 그대로 사용
@@ -13,8 +21,8 @@ All notable changes to this project are documented in this file.
 - Unity Bridge 패키지(`examples/unity/package.json`)에 패키지가 쓰는 Unity 기본 모듈을 의존성으로 적음(`com.unity.modules.imageconversion`·`jsonserialize`·`physics`·`unitywebrequest`). 이 모듈이 꺼진 프로젝트에 패키지를 붙이면 `Collider`를 찾지 못해 컴파일이 실패하던 것을 고침
 - Unity Bridge: `runtime.capture_screenshot`이 파일을 만들지 않고 PNG를 답에 실어 보냄. 답은 `mimeType`·`base64`·`width`·`height`·`frameCount`이고 전의 `queued`·`path`는 없어짐. PNG가 3 MiB를 넘으면 넘지 않을 때까지 가로세로를 반씩 줄임. 화면을 그리지 않는 실행(배치 모드)에서는 `deferred_timeout`으로 답함. 저장 폴더 설정(`diagnosticsFolderName`)은 없어짐. 견본 Manifest 두 개의 이 Tool에서 `resultImagePath`를 빼고 설명을 고침
 - Unity Bridge: 답을 나중에 보내는 명령 추가. `BindDeferred`로 등록하면 Handler가 `RuntimeReply`를 받아 같은 프레임이나 이후 프레임에 `Send`로 답함. 요청 제한 시간보다 1초 이른 기한까지 답이 없으면 Bridge가 `deferred_timeout`으로 닫음. 화면을 파일 없이 PNG로 잡는 `CaptureScreenPng` 추가
-- 단일 실행 파일 소스에 Provider CLI와 말하는 바닥(`rust/src/provider`)을 더함. Python `game_runtime_agent_session.py`를 옮긴 것으로, 창 없이 띄우기와 `.cmd`·`.bat` 명령줄, 줄 단위 JSON-RPC(승인 요청은 모두 거절), 대화 ID 파일, 대화 기록을 다룸. 아직 실행 파일의 어느 기능도 부르지 않아 동작은 그대로. 테스트는 가짜 Provider CLI(`rust/tests/fake_agent`)만 띄움
-- 단일 실행 파일 소스에 Codex 세션(`rust/src/provider/codex.rs`)을 더함. Python `CodexPersistentSession`(`game_runtime_codex_session.py`)을 옮긴 것으로, 보내는 요청과 오류 글이 같음. 본 대화 잇기, 곁가지 대화, 역할 기록을 넣은 새 대화, 저장 지점에서 가지치기, 다른 MCP 서버 끄기를 다룸. 아직 실행 파일의 어느 기능도 부르지 않아 동작은 그대로이고, Python 클래스도 그대로 둠
+- 단일 실행 파일 소스에 Provider CLI와 말하는 바닥(`rust/src/provider`)을 더함. Python `game_runtime_agent_session.py`를 옮긴 것으로, 창 없이 띄우기와 `.cmd`·`.bat` 명령줄, 줄 단위 JSON-RPC(승인 요청은 모두 거절), 대화 ID 파일, 대화 기록을 다룸. `agent` 실행 방식이 사용. 테스트는 가짜 Provider CLI(`rust/tests/fake_agent`)만 띄움
+- 단일 실행 파일 소스에 Codex 세션(`rust/src/provider/codex.rs`)을 더함. Python `CodexPersistentSession`(`game_runtime_codex_session.py`)을 옮긴 것으로, 보내는 요청과 오류 글이 같음. 본 대화 잇기, 곁가지 대화, 역할 기록을 넣은 새 대화, 저장 지점에서 가지치기, 다른 MCP 서버 끄기를 다룸. `agent` 실행 방식이 사용하고, Python 클래스도 그대로 둠. Python과 다른 곳 하나: 턴 도중 죽은 Codex가 중단 요청 때문에 인사 없이 다시 떠 있으면 다음 턴을 그 프로세스에 보내지 않고, 닫고 다시 띄워 인사한 뒤 저장된 대화를 이음
 - 표준 라이브러리 정답 표를 만드는 도구 두 개(`rust/tools/make_test_vectors.py`, `make_unicode_table.py`)를 뺌. 정답 표(`rust/testdata/python312_vectors.txt`)와 문자 표(`rust/src/pycompat/unicode_table.rs`)는 CPython 3.12.0에서 굳힌 것을 그대로 쓰고 다시 만들지 않음. CI에서 표를 다시 만들어 견주던 단계도 뺌
 - 단일 실행 파일: `resultImagePath`로 읽는 파일은 드라이브 문자로 시작하는 경로만 받음. 네트워크 공유(`\\server\share`)와 장치(`\\.\`) 경로는 읽지 않고 `Image not attached: image path must start with a drive letter.`를 덧붙임
 

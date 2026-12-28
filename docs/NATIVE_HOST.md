@@ -15,14 +15,14 @@ MCP client
 | Item | Value |
 |---|---|
 | Target | Windows x64 (Windows 10 or later; checked on Windows 11) |
-| Size | About 0.7 MB |
+| Size | About 1.2 MB |
 | Needs | Nothing. No Python and no Visual C++ redistributable (the C runtime is linked in; only DLLs that ship with Windows are used) |
 | External Rust crates | None |
 | Signature | None |
 
-Included: the MCP host (transport, tool input validation, session discovery, selection, and memory).
+Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
 
-Not included: the external agent session adapters (`game_runtime_*_session.py`). Those still need Python.
+Not included: the Grok session. That still needs the Python adapters (`game_runtime_grok*_session.py`).
 
 ## Get it
 
@@ -170,14 +170,15 @@ GitHub Actions runs the Rust unit tests, the build and the process check. Pushin
 
 | Location | Role |
 |---|---|
+| `agent/` | The `agent` mode: arguments and start order (`mod.rs`), checks on the settings file, request options and scope (`settings.rs`), the exchange with the game's queue (`game.rs`), the loop that carries requests (`pump.rs`), sorting failures into codes (`failure.rs`), and the lock, the watch for the game ending and the job object (`lifetime.rs`) |
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
 | `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
-| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), and the session that keeps Codex running and sends turns to the same conversation (`codex.rs`). No feature of the executable calls it yet |
+| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), and the session that keeps Codex running and sends turns to the same conversation (`codex.rs`). Used by `agent/` |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
 
-`rust/tests/fake_agent/agent.rs` is the fake program that the `provider/` tests start in place of a Provider CLI. It reads lines and answers as its script file says. cargo builds it as `fake-agent.exe` alongside the host, and a release carries only `game-runtime-mcp-host.exe`. The tests never start the real Codex or Grok.
+`rust/tests/fake_agent/agent.rs` is the fake program that the `provider/` tests and the `agent` mode tests (`rust/tests/agent_mode.rs`) start in place of a Provider CLI. It reads lines and answers as its script file says. cargo builds it as `fake-agent.exe` alongside the host, and a release carries only `game-runtime-mcp-host.exe`. The tests never start the real Codex or Grok.
 
 ## Changing host behavior
 
@@ -199,6 +200,8 @@ Windows 11, a fake runtime on the same machine (a Python socket server), an expl
 | Memory (working set after the calls) | 27 MB | 5 MB |
 
 The time the runtime takes to handle a command is not included. A real game adds that.
+
+In `agent` mode, attached to a game and waiting for requests (before a Provider CLI is started), the working set is about 6 MB (0.7.0, measured once). The memory of the Provider CLI is not included.
 
 ## An unsigned executable
 

@@ -49,3 +49,40 @@ What the host does when the boundary is tested. In every case the call ends as a
 | A TLS handshake, a send or a read passes the time limit | `<urlopen error timed out>` while the TLS connection is being made or the request is being sent, `timed out` while the response is being read. The call is not sent again. |
 | An `https` endpoint names another machine, a proxy is configured, the runtime answers with a redirect or sends more than 64 MiB | The same results as for `http` above. |
 | A program running as the same user reads the session descriptor, or rewrites its endpoint to `http` | Not prevented. The host trusts the session descriptor. |
+
+## Agent mode boundary
+
+`game-runtime-mcp-host agent` is the only way the executable starts another program. Every other invocation behaves as described above and never starts one.
+
+- What is started: a provider CLI (Codex). Its program path comes from the agent settings file (`--agent-file`). A name without a folder, or no name at all, is looked up in `PATH`; the current folder is not searched. The arguments are fixed by the executable. Nothing a game request carries reaches the program path, the arguments, the working directory or the environment.
+- The provider CLI runs without a window, in a working directory under the state folder (`--state-root`), and is ended when the executable ends. The executable places itself in a Windows job object that ends every process it started when the executable exits for any reason, including a crash.
+- A Codex conversation is always opened with approval policy `never`, a read-only sandbox and network access off. The settings file and game requests cannot change these.
+- Every approval the provider CLI asks for (running a command, writing a file, a permission prompt) is answered with a refusal.
+- The executable never signs in to a provider. When the provider CLI is not signed in, the request is closed with `provider_authentication_required`.
+- A conversation that cannot be continued is never replaced with a new one silently. The request fails and the stored conversation ID is kept.
+- The request `content` is passed to the provider CLI over standard input as it is. The executable does not read it as a command, a path or a setting.
+- A request may only change values on an allowlist (`options`): `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory`, `forkThrough`. An unknown name closes that request with `options_invalid`. `model` and `reasoningEffort` accept letters, digits, `.`, `_`, `-` and `:` only.
+- `scope` is a relative folder under the state folder. Each part may use letters, digits, `_`, `-` and `.` only. `..`, an absolute path, a drive letter, a backslash, a part that ends in `.`, and Windows device names are refused with `scope_invalid`. Nothing is created for a refused scope.
+- An output schema file named in the settings file must be a relative path inside the folder that holds the settings file.
+- The game is reached through the same client as every other call: the session token, loopback-only and response size rules above apply unchanged. The executable keeps using the connection details it read at start. When the session descriptor is removed or rewritten, or the game process ends, it closes the provider CLI and exits. When the descriptor carries no process ID it can watch and the game cannot be reached for about 15 seconds, it exits as well.
+- Only one agent runs per state folder. A second one exits at once.
+- Standard output stays empty. Diagnostics on standard error carry the request ID, the kind, a result code and the elapsed time. Request content and answers are never written there. The conversation log under the state folder is the only place they are stored.
+
+### Agent mode failure scenarios
+
+| Situation | Result |
+|---|---|
+| The provider CLI is not installed or cannot be started | The request is closed with `connection_failed`. The executable keeps running. |
+| The provider CLI is not signed in | The request is closed with `provider_authentication_required`. |
+| The provider CLI ends while it is answering | The request is closed with `generation_failed`. The next request starts the provider CLI again and continues the stored conversation. |
+| The provider CLI asks for approval to run a command or write a file | Refused. |
+| The game withdraws a request while it is being answered | Noticed within about one second. The provider CLI is told to stop the turn and the answer is dropped. |
+| The deadline of a request passes | The game's queue closes it with `deadline_exceeded`. The executable tells the provider CLI to stop the turn. |
+| The executable ends unexpectedly | The provider CLI is ended with it (job object). Waiting requests are closed by the queue at their deadline. |
+| The game ends and leaves its session descriptor behind | The executable notices that the game process is gone, closes the provider CLI and exits with code 0. |
+| A second agent is started for the same state folder | It exits with code 3 without contacting the game. |
+| Play mode is stopped and started again in the editor | The first agent exits because its session is gone or replaced. The new play session starts its own. |
+| `scope` contains `..` or `options` contains an unknown name | Only that request is closed (`scope_invalid`, `options_invalid`). No file is created and no provider CLI is started for it. |
+| The request names a kind the settings file does not list | The request is closed with `kind_unknown`. |
+| The settings file is missing or malformed | The executable does not start. It writes the reason to standard error and exits with code 1. |
+| Another program running as the same user reads the session descriptor and takes or answers requests | Not prevented. This is the same same-user boundary as above. |

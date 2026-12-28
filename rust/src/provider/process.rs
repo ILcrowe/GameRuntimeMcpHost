@@ -91,7 +91,8 @@ fn command_shell(comspec: Option<String>) -> String {
     }
 }
 
-/// `.cmd`·`.bat`을 인자와 함께 실행하는 `cmd.exe` 명령줄 전체.
+/// `.cmd`·`.bat`을 인자와 함께 실행하는 `cmd.exe` 명령줄 전체. 지금은 테스트만 부른다.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn batch_command_line(command: &[String]) -> Result<String, Failure> {
     let shell = command_shell(std::env::var("COMSPEC").ok());
     Ok(format!("\"{shell}\" {}", batch_arguments(command)?))

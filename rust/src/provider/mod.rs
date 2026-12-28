@@ -23,7 +23,8 @@ pub enum Failure {
     Value(String),
     /// `OSError`(프로그램을 띄우지 못함, 파이프에 쓰지 못함).
     Os(String),
-    /// `RpcError`. AI 프로그램이 JSON-RPC 오류로 답했다.
+    /// `RpcError`. AI 프로그램이 JSON-RPC 오류로 답했다. 문장은 `message`에 있고 `method`와 `error`는 지금은 읽는 곳이 없다.
+    #[allow(dead_code)]
     Rpc { method: String, error: Val, message: String },
 }
 

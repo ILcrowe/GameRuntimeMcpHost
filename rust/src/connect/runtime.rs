@@ -114,6 +114,12 @@ impl RuntimeClient {
         self.send(command, payload, transport, http::MAX_RESPONSE_BYTES)
     }
 
+    /// Descriptor를 다시 읽지 않고, 처음 읽은 연결 정보로만 보낸다.
+    /// Descriptor가 다른 Session의 것으로 바뀌어도 그쪽으로 따라가지 않는다.
+    pub fn call_as_loaded(&self, command: &PyStr, payload: &Val, transport: &mut dyn Transport) -> Result<Val, PyError> {
+        self.send(command, payload, transport, http::MAX_RESPONSE_BYTES)
+    }
+
     fn send(&self, command: &PyStr, payload: &Val, transport: &mut dyn Transport, limit: u64) -> Result<Val, PyError> {
         let mut request = Dict::new();
         request.set("protocol", Val::int(1));

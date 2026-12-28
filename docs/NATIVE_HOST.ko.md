@@ -15,14 +15,14 @@ MCP Client
 | 항목 | 값 |
 |---|---|
 | 대상 | Windows x64 (Windows 10 이상, 확인은 Windows 11) |
-| 크기 | 약 0.7 MB |
+| 크기 | 약 1.2 MB |
 | 필요한 것 | 없음. Python·Visual C++ 재배포 패키지 불필요 (C 런타임 포함, Windows 기본 DLL만 사용) |
 | 외부 Rust crate | 없음 |
 | 서명 | 없음 |
 
-들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억).
+들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식(게임이 맡긴 일을 Codex에 나르기). `agent` 방식의 경계는 `SECURITY.md`의 "Agent mode boundary"에 있다.
 
-들어 있지 않은 것: 외부 Agent Session Adapter(`game_runtime_*_session.py`). 이쪽은 계속 Python이 필요하다.
+들어 있지 않은 것: Grok 세션. 이쪽은 Python Adapter(`game_runtime_grok*_session.py`)가 필요하다.
 
 ## 받기
 
@@ -170,14 +170,15 @@ GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례�
 
 | 자리 | 역할 |
 |---|---|
+| `agent/` | `agent` 실행 방식. 인자와 시작 순서(`mod.rs`), 설정 파일·요청 옵션·범위 검사(`settings.rs`), 게임 대기 목록과 주고받기(`game.rs`), 일을 나르는 고리(`pump.rs`), 실패를 코드로 가르기(`failure.rs`), 잠금·게임 종료 감시·잡 객체(`lifetime.rs`) |
 | `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
 | `manifest/` | Tool Manifest의 입력 검사 |
 | `mcp/` | MCP 메시지 처리. `image.rs`는 답에 든 PNG를 그림으로 붙인다 |
-| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`), Codex를 띄워 두고 같은 대화에 턴을 이어 보내는 세션(`codex.rs`). 아직 실행 파일의 어느 기능도 부르지 않는다 |
+| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`), Codex를 띄워 두고 같은 대화에 턴을 이어 보내는 세션(`codex.rs`). `agent/`가 쓴다 |
 | `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
 | `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
 
-`rust/tests/fake_agent/agent.rs`는 `provider/`의 테스트가 Provider CLI 대신 띄우는 가짜 프로그램이다. 대본 파일에 적힌 대로 줄을 받고 답한다. cargo가 `fake-agent.exe`로 함께 빌드하지만 Release에는 `game-runtime-mcp-host.exe`만 싣는다. 테스트는 진짜 Codex·Grok을 띄우지 않는다.
+`rust/tests/fake_agent/agent.rs`는 `provider/`의 테스트와 `agent` 방식 테스트(`rust/tests/agent_mode.rs`)가 Provider CLI 대신 띄우는 가짜 프로그램이다. 대본 파일에 적힌 대로 줄을 받고 답한다. cargo가 `fake-agent.exe`로 함께 빌드하지만 Release에는 `game-runtime-mcp-host.exe`만 싣는다. 테스트는 진짜 Codex·Grok을 띄우지 않는다.
 
 ## Host 동작을 바꿀 때
 
@@ -199,6 +200,8 @@ Windows 11, 같은 PC의 가짜 Runtime(Python 소켓 서버), Session 파일 �
 | 메모리 (호출 뒤 Working Set) | 27 MB | 5 MB |
 
 Runtime이 명령을 처리하는 시간은 들어 있지 않다. 실제 게임에서는 그 시간이 더해진다.
+
+`agent` 방식으로 게임에 붙어 일을 기다리는 동안(Provider CLI를 띄우기 전)의 Working Set은 약 6 MB다(0.7.0, 한 번 잰 값). Provider CLI가 쓰는 메모리는 들어 있지 않다.
 
 ## 서명이 없는 실행 파일
 

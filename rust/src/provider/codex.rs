@@ -89,6 +89,8 @@ pub struct CodexSession {
     last_confirmed_model: String,
     last_completed_turn_id: String,
     utility_thread_ids: HashMap<String, String>,
+    /// 첫 인사를 나눈 Codex가 몇 번째로 띄운 것인지. 그 뒤에 바닥이 스스로 다시 띄운 Codex와 가린다.
+    greeted_launch: u64,
     pub on_primary_text: Option<TextObserver>,
     pub request_wait_check: Option<RequestCheck>,
     descriptor: SessionIds,
@@ -260,11 +262,17 @@ impl CodexSession {
             last_confirmed_model: String::new(),
             last_completed_turn_id: String::new(),
             utility_thread_ids: HashMap::new(),
+            greeted_launch: 0,
             on_primary_text: None,
             request_wait_check: None,
             descriptor,
             memory_stream,
         })
+    }
+
+    /// 턴 하나가 끝나기를 기다리는 시간(초)을 바꾼다. 게임이 준 기한이 더 짧을 때 쓴다.
+    pub fn set_timeout_seconds(&mut self, seconds: f64) {
+        self.timeout_seconds = seconds;
     }
 
     /// 본 대화의 ID. 아직 열지 않았으면 빈 글이다.
@@ -330,12 +338,18 @@ impl CodexSession {
             params.set("capabilities", Val::Dict(dict([("experimentalApi", Val::Bool(true))])));
         }
         rpc.request("initialize", Some(Val::Dict(params)), self.waits.handshake, None, None)?;
-        rpc.notify("initialized", Some(Val::Dict(Dict::new())))
+        rpc.notify("initialized", Some(Val::Dict(Dict::new())))?;
+        self.greeted_launch = rpc.launch_count();
+        Ok(())
     }
 
     /// Codex가 떠 있고 본 대화가 열려 있게 한다. 저장된 대화가 있으면 그것을 잇는다.
+    ///
+    /// Python과 다른 곳: 떠 있는 Codex가 첫 인사를 나눈 그 Codex일 때만 그대로 쓴다. Codex가 죽은 뒤
+    /// 뒷정리 요청이 인사 없이 다시 띄운 Codex에는 턴을 보내지 않고, 닫고 처음부터 다시 연다.
     pub fn start(&mut self, model: &str, reasoning_effort: &str) -> Result<(), Failure> {
-        if !self.thread_id.is_empty() && self.rpc.as_mut().is_some_and(|rpc| rpc.is_running()) {
+        let greeted = self.greeted_launch;
+        if !self.thread_id.is_empty() && self.rpc.as_mut().is_some_and(|rpc| rpc.is_running() && rpc.launch_count() == greeted) {
             return Ok(());
         }
         self.close_rpc();
@@ -1324,6 +1338,35 @@ mod tests {
         assert_eq!(session.last_completed_turn_id(), "");
         assert!(stage.memory().is_empty());
         assert!(stage.params("turn/interrupt").is_empty());
+    }
+
+    #[test]
+    fn codex_that_died_mid_turn_is_greeted_again_before_the_next_turn() {
+        // 턴 도중 죽으면 중단 요청이 Codex를 인사 없이 다시 띄운다. 다음 턴은 그 Codex에 보내지 않고
+        // 새로 띄워 인사하고 저장된 대화를 이은 뒤에 보낸다.
+        let script = "log-args\n".to_string()
+            + HELLO
+            + &thread("thr-current")
+            + &turn_start("thr-current", "turn-1")
+            + "exit 3\nnext-launch\nlog-args\n"
+            + &reply("turn/interrupt", "\"turnId\":\"turn-1\"", "{}")
+            + END
+            + "next-launch\nlog-args\n"
+            + HELLO
+            + &resume("thr-current", "thr-current")
+            + &turn("thr-current", 2)
+            + END;
+        let stage = Stage::new("codex died", &script);
+        let mut session = stage.session(CodexOptions::default());
+        session.request_wait_check = Some(Box::new(|| Ok(())));
+        let failure = session.generate("one", &Dict::new(), "gpt-test", "low").unwrap_err();
+        assert!(failure.message().starts_with("codex-app-server exited with code 3"), "{failure:?}");
+        assert_eq!(stage.params("turn/interrupt").len(), 1);
+        assert_eq!(text(&session.generate("two", &Dict::new(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 2\"}");
+        assert_eq!(stage.launches().len(), 3);
+        assert_eq!(session.session_id(), "thr-current");
+        let methods: Vec<String> = stage.calls().into_iter().map(|(method, _)| method).collect();
+        assert_eq!(methods[methods.len() - 4..], ["initialize", "initialized", "thread/resume", "turn/start"]);
     }
 
     #[test]

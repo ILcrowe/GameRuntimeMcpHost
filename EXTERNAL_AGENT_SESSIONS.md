@@ -46,7 +46,7 @@ result = session.generate(
 )
 ```
 
-같은 세션을 Rust로 옮긴 코드가 단일 실행 파일의 소스(`rust/src/provider/codex.rs`)에 있습니다. Codex에 보내는 요청과 오류 글은 위 Python 클래스와 같습니다. 아직 실행 파일의 어느 기능도 이 코드를 부르지 않으므로, 지금 게임이 쓰는 것은 위 Python 클래스입니다.
+같은 세션을 Rust로 옮긴 코드가 단일 실행 파일의 소스(`rust/src/provider/codex.rs`)에 있습니다. Codex에 보내는 요청과 오류 글은 위 Python 클래스와 같습니다. 실행 파일의 `agent` 실행 방식(`game-runtime-mcp-host agent`)이 이 코드로 게임이 맡긴 일을 Codex에 보냅니다. 다른 점은 하나입니다. 턴 도중 죽은 Codex가 인사 없이 다시 떠 있으면 Rust 쪽은 그 프로세스를 쓰지 않고 다시 띄워 인사한 뒤 저장된 대화를 잇습니다. Python 클래스는 그대로 있고, Python으로 세션을 직접 다루는 게임은 계속 쓸 수 있습니다.
 
 ### Grok Build
 
@@ -90,7 +90,7 @@ GameRuntimeMcpHost provides reusable **CLI-backed external-agent session adapter
 
 The game remains responsible for prompt construction, JSON Schemas, turn validation, and authoritative state changes. This repository owns provider process transport, native session ID persistence, utility-channel isolation, timeouts, and diagnostics.
 
-- `CodexPersistentSession` keeps one Codex app-server process and one primary thread. A Rust port with the same requests and error messages is in the executable's source (`rust/src/provider/codex.rs`); no feature of the executable calls it yet, so games still use the Python class.
+- `CodexPersistentSession` keeps one Codex app-server process and one primary thread. A Rust port with the same requests and error messages is in the executable's source (`rust/src/provider/codex.rs`). The executable's `agent` mode (`game-runtime-mcp-host agent`) uses it to send requests the game queued to Codex. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Python class is unchanged and still works for games that drive sessions from Python.
 - `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`GrokConsentDenied`), even with consent.
 - `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification. Pass `consent=GrokSessionConsent("approved", state_root)` once the user has agreed; the scope must cover the state root. Launching is currently supported on Windows only.
 - Provider-native IDs are stored in `provider_sessions.json`.

@@ -52,6 +52,8 @@ pub struct RpcClient {
     stderr_tail: Tail,
     request_id: u64,
     closed: bool,
+    /// 프로그램을 띄운 횟수.
+    launches: u64,
 }
 
 impl RpcClient {
@@ -76,6 +78,7 @@ impl RpcClient {
             stderr_tail: Arc::new(Mutex::new(VecDeque::new())),
             request_id: 0,
             closed: false,
+            launches: 0,
         })
     }
 
@@ -94,6 +97,12 @@ impl RpcClient {
             #[cfg(test)]
             Pipe::Capture(_) => true,
         }
+    }
+
+    /// 프로그램을 띄운 횟수. 요청을 보낼 때 프로그램이 없으면 스스로 다시 띄우므로,
+    /// 부르는 쪽은 이 수로 자기가 인사한 그 프로그램인지 가린다.
+    pub fn launch_count(&self) -> u64 {
+        self.launches
     }
 
     pub fn stderr_tail(&self) -> String {
@@ -117,6 +126,7 @@ impl RpcClient {
         }
         self.pipe = Pipe::Process { child, stdin };
         self.closed = false;
+        self.launches += 1;
         Ok(())
     }
 
