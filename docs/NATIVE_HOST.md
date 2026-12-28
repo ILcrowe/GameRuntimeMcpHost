@@ -20,7 +20,7 @@ MCP client
 | External Rust crates | None |
 | Signature | None |
 
-Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex, Grok or Claude). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
+Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex, Grok, Claude or Antigravity). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
 
 Not included: the `grok -p` transport that starts Grok per request. The Python adapter (in the repository through 0.6.0) had refused to run it on its own since 0.4, so it was not ported.
 
@@ -169,7 +169,7 @@ GitHub Actions runs `cargo test` (the unit tests and the process check) and the 
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
 | `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
-| `provider/` | The floor for talking to a Provider CLI (Codex, Grok, Claude): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), the session that keeps Codex running and sends turns to the same conversation (`codex.rs`), and Grok's dedicated runtime profile and pre-start inspection (`grok_profile.rs`) with the Grok session (`grok.rs`), and the session that keeps one Claude Code process per conversation (`claude.rs`). Used by `agent/` |
+| `provider/` | The floor for talking to a Provider CLI (Codex, Grok, Claude, Antigravity): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), the session that keeps Codex running and sends turns to the same conversation (`codex.rs`), and Grok's dedicated runtime profile and pre-start inspection (`grok_profile.rs`) with the Grok session (`grok.rs`), the session that keeps one Claude Code process per conversation (`claude.rs`), and the session that keeps one Antigravity process in a working folder whose hook refuses every tool (`antigravity.rs`). Used by `agent/` |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
 

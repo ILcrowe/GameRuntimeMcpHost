@@ -43,7 +43,7 @@ pub struct RpcClient {
     command: Vec<String>,
     cwd: Option<PathBuf>,
     env: Vec<(String, String)>,
-    /// 메시지마다 `"jsonrpc":"2.0"`을 넣는가. Codex는 넣지 않고 ACP(Grok)는 넣는다. Claude는 JSON-RPC로 말하지 않는다.
+    /// 메시지마다 `"jsonrpc":"2.0"`을 넣는가. Codex는 넣지 않고 ACP(Grok·Antigravity)는 넣는다. Claude는 JSON-RPC로 말하지 않는다.
     include_jsonrpc: bool,
     name: String,
     pipe: Pipe,

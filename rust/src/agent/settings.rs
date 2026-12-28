@@ -14,6 +14,7 @@ pub const PRIMARY: &str = "primary";
 pub const CODEX: &str = "codex";
 pub const GROK: &str = "grok";
 pub const CLAUDE: &str = "claude";
+pub const ANTIGRAVITY: &str = "antigravity";
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 105;
 const TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
@@ -224,6 +225,31 @@ impl ClaudeSettings {
     }
 }
 
+pub struct AntigravitySettings {
+    /// Antigravity 실행 파일. 없으면 PATH에서 `agy`를 찾는다.
+    pub command: Option<String>,
+    pub model: String,
+    /// 비워 두면 추론량을 건드리지 않는다. Antigravity가 그 모델에 정한 기본으로 돈다.
+    pub reasoning_effort: String,
+    /// 비워 두면 모듈의 기본 지시를 쓴다. Antigravity의 기본 지시문 뒤에 붙는다.
+    pub system_prompt: Option<String>,
+}
+
+impl AntigravitySettings {
+    fn read(value: &Val) -> Result<Self, String> {
+        let mut fields = Fields::new("providers.antigravity", value)?;
+        let settings = AntigravitySettings {
+            command: fields.text("command")?.filter(|command| !command.is_empty()),
+            // Codex와 같은 까닭으로 모델을 적게 한다. 비워 두면 그때그때 고른 모델로 돌아 게임 결과가 달라진다.
+            model: fields.checked_text("model", is_model_text, MODEL_RULE)?.ok_or("providers.antigravity.model is required")?,
+            reasoning_effort: fields.optional_model_text("reasoningEffort")?,
+            system_prompt: fields.text("systemPrompt")?.filter(|text| !text.trim().is_empty()),
+        };
+        fields.finish()?;
+        Ok(settings)
+    }
+}
+
 /// 게임이 보내는 일의 종류 하나.
 pub struct Kind {
     pub provider: String,
@@ -239,6 +265,7 @@ pub struct Settings {
     pub codex: Option<CodexSettings>,
     pub grok: Option<GrokSettings>,
     pub claude: Option<ClaudeSettings>,
+    pub antigravity: Option<AntigravitySettings>,
     kinds: HashMap<String, Kind>,
     /// 요청마다 새로 열고 버리는 대화의 이름.
     pub stateless_conversations: Vec<String>,
@@ -276,8 +303,18 @@ impl Settings {
         if let Some(value) = providers.value(CLAUDE) {
             claude = Some(ClaudeSettings::read(value)?);
         }
+        let mut antigravity = None;
+        if let Some(value) = providers.value(ANTIGRAVITY) {
+            antigravity = Some(AntigravitySettings::read(value)?);
+        }
         providers.finish()?;
-        let configured: Vec<&str> = codex.iter().map(|_| CODEX).chain(grok.iter().map(|_| GROK)).chain(claude.iter().map(|_| CLAUDE)).collect();
+        let configured: Vec<&str> = codex
+            .iter()
+            .map(|_| CODEX)
+            .chain(grok.iter().map(|_| GROK))
+            .chain(claude.iter().map(|_| CLAUDE))
+            .chain(antigravity.iter().map(|_| ANTIGRAVITY))
+            .collect();
         let default_provider = match fields.text("defaultProvider")? {
             Some(name) if configured.contains(&name.as_str()) => name,
             Some(name) => return Err(format!("defaultProvider names a provider that is not listed: {name}")),
@@ -303,7 +340,7 @@ impl Settings {
             if stateless && conversation == PRIMARY {
                 return Err(format!("{place}.stateless cannot be used with the primary conversation"));
             }
-            // Grok의 보조 대화는 Grok이 켜져 있는 동안 이어진다. 요청마다 열고 버리는 길은 Codex와 Claude에만 있다.
+            // Grok의 보조 대화는 Grok이 켜져 있는 동안 이어진다. 요청마다 열고 버리는 길은 Grok에만 없다.
             if stateless && provider == GROK {
                 return Err(format!("{place}.stateless is not available for the grok provider"));
             }
@@ -341,7 +378,7 @@ impl Settings {
         stateless_conversations.sort();
         stateless_conversations.dedup();
         fields.finish()?;
-        Ok(Settings { codex, grok, claude, kinds, stateless_conversations })
+        Ok(Settings { codex, grok, claude, antigravity, kinds, stateless_conversations })
     }
 
     pub fn kind(&self, name: &str) -> Option<&Kind> {
@@ -353,6 +390,7 @@ impl Settings {
             CODEX => self.codex.as_ref().map(|codex| (codex.model.as_str(), codex.reasoning_effort.as_str(), codex.role_history)),
             GROK => self.grok.as_ref().map(|grok| (grok.model.as_str(), grok.reasoning_effort.as_str(), false)),
             CLAUDE => self.claude.as_ref().map(|claude| (claude.model.as_str(), claude.reasoning_effort.as_str(), false)),
+            ANTIGRAVITY => self.antigravity.as_ref().map(|antigravity| (antigravity.model.as_str(), antigravity.reasoning_effort.as_str(), false)),
             _ => None,
         }
     }
@@ -530,6 +568,13 @@ mod tests {
             (r#"{"providers":{"claude":{"model":"m","systemPrompt":7}},"kinds":{"a":{}}}"#, "providers.claude.systemPrompt must be text"),
             (r#"{"providers":{"codex":{"model":"m"},"claude":{"model":"m"}},"kinds":{"a":{}}}"#, "defaultProvider is required"),
             (r#"{"providers":{"codex":{"model":"m"}},"kinds":{"a":{"provider":"claude"}}}"#, "not listed: claude"),
+            (r#"{"providers":{"antigravity":{}},"kinds":{"a":{}}}"#, "providers.antigravity.model is required"),
+            (r#"{"providers":{"antigravity":{"model":"a b"}},"kinds":{"a":{}}}"#, "providers.antigravity.model may use"),
+            (r#"{"providers":{"antigravity":{"model":"m","reasoningEffort":"hi gh"}},"kinds":{"a":{}}}"#, "providers.antigravity.reasoningEffort may use"),
+            (r#"{"providers":{"antigravity":{"model":"m","toolPermission":"always-proceed"}},"kinds":{"a":{}}}"#, "unknown name: toolPermission"),
+            (r#"{"providers":{"antigravity":{"model":"m","systemPrompt":7}},"kinds":{"a":{}}}"#, "providers.antigravity.systemPrompt must be text"),
+            (r#"{"providers":{"codex":{"model":"m"},"antigravity":{"model":"m"}},"kinds":{"a":{}}}"#, "defaultProvider is required"),
+            (r#"{"providers":{"codex":{"model":"m"}},"kinds":{"a":{"provider":"antigravity"}}}"#, "not listed: antigravity"),
             (r#"{"providers":{"codex":{"model":"m"},"other":{}},"kinds":{"a":{}}}"#, "unknown name: other"),
             (r#"{"providers":{"codex":{"model":"m"}},"defaultProvider":"grok","kinds":{"a":{}}}"#, "not listed: grok"),
             (r#"{"providers":{"codex":{"model":"m"}}}"#, "at least one kind"),
@@ -698,6 +743,51 @@ mod tests {
         let cases = [
             (r#"{"seedHistory":[{"role":"user","content":"hi"}]}"#, "not available for the claude provider"),
             (r#"{"forkThrough":{"threadId":"a","turnId":"b"}}"#, "not available for the claude provider"),
+        ];
+        for (text, expected) in cases {
+            let problem = all.plan(talk, &options(text)).err().unwrap_or_else(|| panic!("options were accepted: {text}"));
+            assert!(problem.contains(expected), "{text}\n  said: {problem}\n  expected: {expected}");
+        }
+    }
+
+    #[test]
+    fn antigravity_can_be_listed_alone_or_beside_the_others() {
+        let alone = load(
+            r#"{"providers":{"antigravity":{"model":"gemini-4-hydrogen"}},
+                "kinds":{"turn":{},"note":{"conversation":"notes","reasoningEffort":"low"},"summary":{"conversation":"summary","stateless":true}}}"#,
+        )
+        .unwrap();
+        let antigravity = alone.antigravity.as_ref().unwrap();
+        assert!(antigravity.command.is_none() && antigravity.reasoning_effort.is_empty() && antigravity.system_prompt.is_none());
+        assert_eq!(alone.kind("turn").unwrap().provider, "antigravity");
+        // 추론량을 적지 않으면 빈 글이다. Antigravity가 그 모델에 정한 기본으로 돈다.
+        let plain = alone.plan(alone.kind("turn").unwrap(), &options("")).unwrap();
+        assert_eq!((plain.provider.as_str(), plain.model.as_str(), plain.reasoning_effort.as_str()), ("antigravity", "gemini-4-hydrogen", ""));
+        let note = alone.plan(alone.kind("note").unwrap(), &options(r#"{"model":"gemini-4-neon"}"#)).unwrap();
+        assert_eq!((note.conversation.as_str(), note.model.as_str(), note.reasoning_effort.as_str()), ("notes", "gemini-4-neon", "low"));
+        // 한 번 쓰고 버리는 대화는 Antigravity에도 있다.
+        assert_eq!(alone.stateless_conversations, ["summary"]);
+        assert_eq!(alone.plan(alone.kind("summary").unwrap(), &options("")).unwrap().conversation, "summary");
+
+        let all = load(
+            r#"{"providers":{"codex":{"model":"m","roleHistory":true},"grok":{},"claude":{"model":"c"},
+                "antigravity":{"command":"agy","model":"gemini-4-hydrogen","reasoningEffort":"high","systemPrompt":"Answer for this game."}},
+                "defaultProvider":"codex",
+                "kinds":{"turn":{},"talk":{"provider":"antigravity"}}}"#,
+        )
+        .unwrap();
+        let antigravity = all.antigravity.as_ref().unwrap();
+        assert_eq!((antigravity.command.as_deref(), antigravity.system_prompt.as_deref()), (Some("agy"), Some("Answer for this game.")));
+        let talk = all.kind("talk").unwrap();
+        assert_eq!(all.plan(talk, &options("")).unwrap().reasoning_effort, "high");
+        // 요청이 AI 프로그램을 바꿔 고를 수 있다.
+        let moved = all.plan(all.kind("turn").unwrap(), &options(r#"{"provider":"antigravity"}"#)).unwrap();
+        assert_eq!((moved.provider.as_str(), moved.model.as_str()), ("antigravity", "gemini-4-hydrogen"));
+
+        // Codex에만 있는 것은 Antigravity에서 거절한다.
+        let cases = [
+            (r#"{"seedHistory":[{"role":"user","content":"hi"}]}"#, "not available for the antigravity provider"),
+            (r#"{"forkThrough":{"threadId":"a","turnId":"b"}}"#, "not available for the antigravity provider"),
         ];
         for (text, expected) in cases {
             let problem = all.plan(talk, &options(text)).err().unwrap_or_else(|| panic!("options were accepted: {text}"));

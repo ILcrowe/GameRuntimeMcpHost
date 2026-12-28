@@ -1,7 +1,7 @@
 //! `agent` 실행 방식을 진짜 실행 파일로 본다.
 //!
 //! 게임은 이 파일 안의 가짜 HTTP 서버(대기 목록 흉내)이고, AI 프로그램은 가짜 프로그램(`tests/fake_agent`)이다.
-//! 진짜 Codex와 Grok은 띄우지 않는다. `SECURITY.md`의 "Agent mode failure scenarios" 가운데 실행 파일이 맡는 줄마다
+//! 진짜 Codex·Grok·Claude·Antigravity는 띄우지 않는다. `SECURITY.md`의 "Agent mode failure scenarios" 가운데 실행 파일이 맡는 줄마다
 //! 여기에 테스트가 있다.
 
 use std::io::{Read, Write};
@@ -568,6 +568,69 @@ impl Stage {
     }
 }
 
+// ---------------------------------------------------------------- 가짜 Antigravity
+
+const AGY_PROMPT: &str = "Answer for the test game.";
+const AGY_HELLO: &str = "log-args\nexpect \"method\":\"initialize\"\nsend {\"id\":{id},\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n";
+const AGY_DONE: &str = "send {\"id\":{id},\"result\":{\"stopReason\":\"end_turn\"}}\n";
+
+/// 대화를 열거나 올린 답: 대화 ID와 지금 모델·추론량.
+fn agy_session(id: &str, model: &str, effort: &str) -> String {
+    format!(
+        "{{\"sessionId\":\"{id}\",\"configOptions\":[{{\"id\":\"model\",\"currentValue\":\"{model}\"}},{{\"id\":\"thought_level\",\"currentValue\":\"{effort}\"}}]}}"
+    )
+}
+
+/// 새 대화. 설정에 적은 모델(`test-agy`)과 추론량(`low`)으로 열린다.
+fn agy_new(id: &str) -> String {
+    reply("session/new", "", &agy_session(id, "test-agy", "low"))
+}
+
+fn agy_update(id: &str, body: &str) -> String {
+    format!("send {{\"method\":\"session/update\",\"params\":{{\"sessionId\":\"{id}\",\"update\":{{{body}}}}}}}\n")
+}
+
+fn agy_chunk(id: &str, text: &str) -> String {
+    agy_update(id, &format!("\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":{}}}", quote(text)))
+}
+
+fn agy_asked(id: &str, matching: &str) -> String {
+    let condition = if matching.is_empty() { String::new() } else { format!(" && {matching}") };
+    format!("expect \"method\":\"session/prompt\" && \"sessionId\":\"{id}\"{condition}\n")
+}
+
+/// 턴 하나: 받고, `response N`을 조각으로 보내고, 끝났다고 답한다.
+fn agy_turn(id: &str, matching: &str, number: u32) -> String {
+    agy_asked(id, matching) + &agy_chunk(id, &answer_text(number)) + AGY_DONE
+}
+
+/// 가짜 Antigravity(`agy.cmd`)를 쓰는 무대.
+fn agy_stage(label: &str, script: &str) -> Stage {
+    let folder = Folder::new(label);
+    let script_file = folder.write("script.txt", script);
+    let wrapper = format!("@\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\n", script_file.display(), folder.file("received.log").display());
+    let command = folder.write("agy.cmd", &wrapper);
+    let settings = format!(
+        "{{\"providers\":{{\"antigravity\":{{\"command\":{},\"model\":\"test-agy\",\"reasoningEffort\":\"low\",\"systemPrompt\":{}}}}},\
+         \"kinds\":{{\"turn\":{{\"timeoutSeconds\":10}},\"note\":{{\"conversation\":\"notes\",\"timeoutSeconds\":10}},\
+         \"summary\":{{\"conversation\":\"summary\",\"stateless\":true,\"timeoutSeconds\":10}}}}}}",
+        quote(&command.display().to_string()),
+        quote(AGY_PROMPT)
+    );
+    Stage::with_settings(folder, &settings)
+}
+
+impl Stage {
+    /// 가짜 Antigravity가 받은 요청과 알림 가운데 이름이 `method`인 것들의 인자.
+    fn agy_params(&self, method: &str) -> Vec<Json> {
+        self.log_lines("received.log", "{").iter().map(|line| parse(line)).filter(|message| message.get("method").text() == method).map(|message| message.get("params").clone()).collect()
+    }
+
+    fn agy_hook_file(&self) -> PathBuf {
+        self.state_root.join("connection").join("antigravity-workspace").join(".agents").join("hooks.json")
+    }
+}
+
 // ---------------------------------------------------------------- 가짜 Claude
 
 const CLAUDE_PROMPT: &str = "Answer for the test game.\nKeep it short.";
@@ -887,6 +950,199 @@ fn claude_that_lists_a_tool_is_not_answered() {
         assert!(board.submitted.is_empty());
         assert_eq!(board.failed[0].1, "generation_failed");
         assert!(board.failed[0].2.contains("tools and MCP servers are off"), "{}", board.failed[0].2);
+    }
+    end(&stage, agent);
+}
+
+#[test]
+fn antigravity_carries_requests_in_one_process_and_denies_every_tool() {
+    let script = AGY_HELLO.to_string()
+        + &agy_new("a1")
+        + &agy_asked("a1", "")
+        + &agy_chunk("a1", "{\"ans")
+        + &agy_chunk("a1", "wer\":\"response 1\"}")
+        + AGY_DONE
+        + &agy_turn("a1", "two", 2)
+        + &agy_new("n1")
+        + &agy_turn("n1", "three", 3)
+        + &agy_new("t1")
+        + &agy_turn("t1", "four", 4)
+        + &reply("session/close", "\"sessionId\":\"t1\"", "{}")
+        // 범위가 바뀌면 끄지 않고, 앞 범위의 보조 대화를 내린 뒤 그 범위의 새 대화를 연다.
+        + &reply("session/close", "\"sessionId\":\"n1\"", "{}")
+        + &agy_new("b1")
+        + &agy_turn("b1", "five", 5)
+        + END;
+    let stage = agy_stage("agy", &script);
+    let content = "문을 연다. \"누구세요?\" & 100%\n둘째 줄";
+    let scoped = |queued: Queued, scope: &str| Queued { scope: scope.to_string(), ..queued };
+    stage.game.enqueue(scoped(request("req-1", "turn", content), "scenario_1/slot_2"));
+    stage.game.enqueue(scoped(request("req-2", "turn", "two"), "scenario_1/slot_2"));
+    stage.game.enqueue(scoped(request("req-3", "note", "three"), "scenario_1/slot_2"));
+    stage.game.enqueue(scoped(request("req-4", "summary", "four"), "scenario_1/slot_2"));
+    stage.game.enqueue(scoped(request("req-5", "turn", "five"), "scenario_1/slot_3"));
+    let agent = stage.start_agent();
+    stage.game.wait("five answers", |board| board.submitted.len() + board.failed.len() == 5);
+
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}\n{}", board.failed, stage.received());
+        let answers: Vec<&str> = board.submitted.iter().map(|(_, result, _)| result.as_str()).collect();
+        assert_eq!(answers, [answer_text(1), answer_text(2), answer_text(3), answer_text(4), answer_text(5)]);
+        let meta = parse(&board.submitted[0].2);
+        assert_eq!(meta.get("provider").text(), "antigravity");
+        assert_eq!(meta.get("conversation").text(), "primary");
+        assert_eq!(meta.get("sessionId").text(), "a1");
+        assert_eq!(meta.get("model").text(), "test-agy");
+        assert_eq!(meta.get("confirmedModel").text(), "test-agy");
+        assert_eq!(meta.get("confirmedReasoningEffort").text(), "low");
+        assert_eq!(parse(&board.submitted[2].2).get("conversation").text(), "notes");
+        assert_eq!(parse(&board.submitted[3].2).get("conversation").text(), "summary");
+        assert_eq!(parse(&board.submitted[4].2).get("sessionId").text(), "b1");
+        // 쓰는 중인 글은 본 대화만 게임에 넣는다.
+        assert_eq!(board.progress[0], ("req-1".to_string(), "{\"ans".to_string()));
+        assert!(board.progress.iter().all(|(id, _)| id != "req-3" && id != "req-4"), "{:?}", board.progress);
+        assert_eq!(board.wrong_tokens, 0);
+    }
+
+    // 한 번만 켰고, 받은 인자는 `acp` 하나다. 모델과 추론량은 이미 그 값이라 바꾸라고 하지 않았다.
+    let launches = stage.log_lines("received.log", "args ");
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    assert!(launches[0].ends_with(", \"acp\"]"), "{}", launches[0]);
+    assert!(stage.agy_params("session/set_config_option").is_empty());
+
+    // 범위가 함께 쓰는 작업 폴더에서 켰고, 그 폴더에는 모든 도구를 거절하는 훅 파일이 있다.
+    let hooks = std::fs::read_to_string(stage.agy_hook_file()).expect("hook file");
+    assert!(hooks.contains("\"PreToolUse\"") && hooks.contains("\"matcher\":\"*\"") && hooks.contains("deny"), "{hooks}");
+    let workspace = stage.agy_hook_file().parent().and_then(Path::parent).expect("workspace").display().to_string();
+    let opened = stage.agy_params("session/new");
+    assert_eq!(opened.len(), 4);
+    for params in &opened {
+        assert_eq!(params.get("cwd").text(), workspace);
+        assert_eq!(params.get("_meta").get("antigravity").get("systemPrompt").get("append").text(), AGY_PROMPT);
+    }
+
+    // 요청 내용은 고치지 않고 보낸다. 끝에는 JSON으로 답하라는 한 줄만 붙인다.
+    let prompts = stage.agy_params("session/prompt");
+    let Json::List(parts) = prompts[0].get("prompt") else { panic!("prompt: {:?}", prompts[0]) };
+    assert_eq!(parts[0].get("text").text(), format!("{content}\nReturn only a JSON object."));
+
+    // 이어 갈 대화는 범위마다 따로 적힌다. 보조 대화는 적지 않는다.
+    let stored = |slot: &str| {
+        std::fs::read_to_string(stage.state_root.join("scopes").join("scenario_1").join(slot).join("provider_sessions.json")).expect("stored conversations")
+    };
+    assert!(stored("slot_2").contains("\"a1\"") && !stored("slot_2").contains("\"n1\"") && !stored("slot_2").contains("\"t1\""), "{}", stored("slot_2"));
+    assert!(stored("slot_3").contains("\"b1\""), "{}", stored("slot_3"));
+
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=ok ms="), "{}", finished.stderr);
+    assert!(!finished.stderr.contains("문을") && !finished.stderr.contains("response 1"), "{}", finished.stderr);
+}
+
+#[test]
+fn antigravity_conversation_is_loaded_after_the_host_is_started_again() {
+    // 다시 올린 대화는 모델과 추론량이 Antigravity의 기본으로 돌아가 있어서 다시 맞춘다.
+    let script = AGY_HELLO.to_string()
+        + &agy_new("a1")
+        + &agy_turn("a1", "one", 1)
+        + END
+        + "next-launch\n"
+        + AGY_HELLO
+        + &reply("session/load", "\"sessionId\":\"a1\"", &agy_session("a1", "default-model", "high"))
+        + &reply("session/set_config_option", "\"configId\":\"model\" && \"value\":\"test-agy\"", &agy_session("a1", "test-agy", "high"))
+        + &reply("session/set_config_option", "\"configId\":\"thought_level\" && \"value\":\"low\"", &agy_session("a1", "test-agy", "low"))
+        + &agy_turn("a1", "two", 2)
+        + END;
+    let stage = agy_stage("agy resume", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the first answer", |board| board.submitted.len() == 1);
+    agent.kill();
+
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    let agent = stage.start_agent();
+    stage.game.wait("the second answer", |board| board.submitted.len() + board.failed.len() == 2);
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}\n{}", board.failed, stage.received());
+        let meta = parse(&board.submitted[1].2);
+        assert_eq!((meta.get("sessionId").text(), meta.get("confirmedModel").text(), meta.get("confirmedReasoningEffort").text()), ("a1", "test-agy", "low"));
+    }
+    assert_eq!(stage.agy_params("session/new").len(), 1);
+    assert_eq!(stage.agy_params("session/load")[0].get("_meta").get("antigravity").get("systemPrompt").get("append").text(), AGY_PROMPT);
+    end(&stage, agent);
+}
+
+#[test]
+fn antigravity_turn_is_cancelled_when_the_request_is_withdrawn() {
+    let script = AGY_HELLO.to_string()
+        + &agy_new("a1")
+        + &agy_asked("a1", "one")
+        + "expect \"method\":\"session/cancel\" && \"sessionId\":\"a1\"\n"
+        + "send {\"id\":{id},\"result\":{\"stopReason\":\"cancelled\"}}\n"
+        + &agy_turn("a1", "two", 2)
+        + END;
+    let stage = agy_stage("agy withdrawn", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    wait_until("the turn to start", || stage.received().contains("\"method\":\"session/prompt\""));
+    let withdrawn = Instant::now();
+    stage.game.withdraw("req-1");
+    wait_until("the turn to be cancelled", || stage.received().contains("\"method\":\"session/cancel\""));
+    assert!(withdrawn.elapsed() < Duration::from_secs(5), "noticed after {:?}", withdrawn.elapsed());
+
+    // 거둔 일에는 답도 실패도 넣지 않고, 다음 일은 켜 둔 Antigravity가 같은 대화에서 이어서 받는다.
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the next answer", |board| !board.submitted.is_empty() || !board.failed.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.failed.is_empty(), "{:?}", board.failed);
+        assert_eq!(board.submitted.len(), 1);
+        assert_eq!(board.submitted[0].0, "req-2");
+    }
+    assert_eq!(stage.log_lines("received.log", "args ").len(), 1);
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=closed ms="), "{}", finished.stderr);
+}
+
+#[test]
+fn antigravity_that_is_not_signed_in_is_reported() {
+    let script = AGY_HELLO.to_string() + "expect \"method\":\"session/new\"\nsend {\"id\":{id},\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}\n" + END;
+    let stage = agy_stage("agy signed out", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty() || !board.submitted.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.submitted.is_empty());
+        assert_eq!(board.failed[0].1, "provider_authentication_required");
+    }
+    // 로그인은 대신 요청하지 않는다.
+    assert!(!stage.received().contains("\"method\":\"authenticate\""));
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("code=provider_authentication_required"), "{}", finished.stderr);
+}
+
+#[test]
+fn antigravity_that_ran_a_tool_is_not_answered() {
+    // 가짜는 도구가 끝까지 돌았다고 알린다. 실행 파일은 그 턴을 멈추라고 알리고 답을 받지 않는다.
+    let ran = |status: &str| agy_update("a1", &format!("\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call-1\",\"name\":\"read_file\",\"status\":\"{status}\""));
+    let script = AGY_HELLO.to_string()
+        + &agy_new("a1")
+        + &agy_asked("a1", "")
+        + &agy_update("a1", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"call-1\",\"name\":\"read_file\",\"status\":\"in_progress\"")
+        + &ran("completed")
+        + "expect \"method\":\"session/cancel\"\n"
+        + END;
+    let stage = agy_stage("agy tools", &script);
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty() || !board.submitted.is_empty());
+    {
+        let board = stage.game.board();
+        assert!(board.submitted.is_empty());
+        assert_eq!(board.failed[0].1, "generation_failed");
+        assert!(board.failed[0].2.contains("ran a tool although tools are denied"), "{}", board.failed[0].2);
     }
     end(&stage, agent);
 }
@@ -1313,6 +1569,7 @@ fn wrong_settings_stop_the_start() {
         ("{\"providers\":{\"codex\":{}},\"kinds\":{\"turn\":{}}}", "providers.codex.model is required"),
         ("not json", "not valid JSON"),
         ("{\"providers\":{\"claude\":{}},\"kinds\":{\"turn\":{}}}", "providers.claude.model is required"),
+        ("{\"providers\":{\"antigravity\":{}},\"kinds\":{\"turn\":{}}}", "providers.antigravity.model is required"),
         (
             "{\"providers\":{\"grok\":{}},\"kinds\":{\"summary\":{\"conversation\":\"summary\",\"stateless\":true}}}",
             "not available for the grok provider",

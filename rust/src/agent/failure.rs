@@ -86,6 +86,11 @@ mod tests {
             (runtime("Grok ACP does not advertise in-session model selection"), MODEL_SELECTION_UNSUPPORTED),
             (runtime("session/set_model failed: Invalid params"), MODEL_REJECTED),
             (runtime("session/set_config_option failed: invalid params"), MODEL_REJECTED),
+            (
+                runtime("Antigravity refused the thought_level \"enormous\" (invalid params): session/set_config_option failed (-32602): Thinking level \"enormous\" is not offered for model \"Gemini Hydrogen\""),
+                MODEL_REJECTED,
+            ),
+            (runtime("Antigravity refused the model \"nope\" (invalid params): session/set_config_option failed (-32602): Unknown model ID: nope"), MODEL_REJECTED),
             (runtime("The model `gpt-x` does not exist"), MODEL_UNAVAILABLE),
             (runtime("model is not supported when using this account"), MODEL_UNAVAILABLE),
             (runtime("Unknown model: abc"), MODEL_UNAVAILABLE),

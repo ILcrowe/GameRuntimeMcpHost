@@ -1,9 +1,10 @@
-//! AI 프로그램(Codex·Grok·Claude)과 말하는 코드.
+//! AI 프로그램(Codex·Grok·Claude·Antigravity)과 말하는 코드.
 //!
 //! 0.6.0까지 저장소에 Python으로 있던 세션 바닥(`src/game_runtime_agent_session.py`, `v0.6.0` 태그)을 옮긴 것이다.
 //! 주고받는 메시지의 뜻, 파일의 모양과 자리, 거절하는 조건, 오류 문장을 그 구현과 같게 둔다.
-//! Claude 세션(`claude.rs`)은 Python 구현 없이 0.7.0에서 새로 쓴 것이다.
+//! Claude 세션(`claude.rs`)과 Antigravity 세션(`antigravity.rs`)은 Python 구현 없이 0.7.0에서 새로 쓴 것이다.
 
+pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod grok;

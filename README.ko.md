@@ -19,7 +19,7 @@ Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권
 | 부품 | 위치 | 용도 |
 |---|---|---|
 | MCP Host | `rust/` → `game-runtime-mcp-host.exe` | AI Client와 게임 사이의 Host. 실행 파일 하나, Windows x64, Python 불필요 |
-| `agent` 실행 방식 | 같은 실행 파일 (`game-runtime-mcp-host.exe agent …`) | 게임이 쌓아 둔 일을 Codex·Grok·Claude에 보내고 답을 게임에 돌려주는 쪽. 0.7.0부터, Python 불필요 |
+| `agent` 실행 방식 | 같은 실행 파일 (`game-runtime-mcp-host.exe agent …`) | 게임이 쌓아 둔 일을 Codex·Grok·Claude·Antigravity에 보내고 답을 게임에 돌려주는 쪽. 0.7.0부터, Python 불필요 |
 
 - 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)와 Python 세션 어댑터(`src/game_runtime_*_session.py`)가 함께 있었다. 그 뒤로는 실행 파일만 제공하고 저장소에 Python 코드는 없다. 옛 소스는 `v0.6.0` 태그에 있다
 - 실행 파일의 답은 굳혀 둔 답(`rust/tests/data/expected_records.txt`)과 견줘 확인한다. `cargo test`가 한다
@@ -225,19 +225,20 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 
 ## 게임이 AI에게 일을 맡기는 길
 
-실행 파일의 `agent` 실행 방식(0.7.0부터) 하나다. 실행 파일과 설정 파일 하나가 필요하고 Codex, Grok, Claude Code에 붙는다.
+실행 파일의 `agent` 실행 방식(0.7.0부터) 하나다. 실행 파일과 설정 파일 하나가 필요하고 Codex, Grok, Claude Code, Antigravity CLI에 붙는다.
 
 ```text
-게임 코드 -> GameRuntimeAgentQueue(게임 안 대기 목록) <- game-runtime-mcp-host.exe agent -> Codex·Grok·Claude
+게임 코드 -> GameRuntimeAgentQueue(게임 안 대기 목록) <- game-runtime-mcp-host.exe agent -> Codex·Grok·Claude·Antigravity
 ```
 
 - 게임은 `GameRuntimeAgentQueue.TryEnqueue`로 일을 쌓고 답을 콜백으로 받음
-- 실행 파일은 게임에 붙어 일을 가져가 설정 파일에 적힌 AI 프로그램(Codex, Grok, Claude)에 보내고 답·실패·쓰는 중인 글을 대기 목록에 넣음
+- 실행 파일은 게임에 붙어 일을 가져가 설정 파일에 적힌 AI 프로그램(Codex, Grok, Claude, Antigravity)에 보내고 답·실패·쓰는 중인 글을 대기 목록에 넣음
 - Grok은 설정 파일에 `providers.grok`을 적으면 켬: [Grok을 쓸 때](EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)
 - Claude Code는 설정 파일에 `providers.claude`를 적으면 켬: [Claude를 쓸 때](EXTERNAL_AGENT_SESSIONS.md#claude를-쓸-때)
+- Antigravity CLI는 설정 파일에 `providers.antigravity`를 적으면 켬: [Antigravity를 쓸 때](EXTERNAL_AGENT_SESSIONS.md#antigravity를-쓸-때)
 - Unity에서는 `GameRuntimeAgentHost`가 실행 파일을 켜고 끔: [exe를 켜 두기](examples/unity/README.ko.md#exe를-켜-두기)
 - 설정 파일 견본: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- 자동 테스트는 가짜 AI 프로그램과 Unity PlayMode 테스트로 확인. Codex CLI 0.177.4와 Grok CLI 1.0.116은 플레이 중인 Unity 게임에 붙여 한 건씩 답을 받아 봄(대기 목록은 플레이 중에 붙였고 실행 파일은 손으로 켬). Claude Code 2.1.357은 가짜 게임 앞에서 손으로 붙여 답을 받아 봄. `GameRuntimeAgentHost`로 켜고 끄는 것은 실제 게임에서 아직 돌려 보지 않음
+- 자동 테스트는 가짜 AI 프로그램과 Unity PlayMode 테스트로 확인. Codex CLI 0.177.4와 Grok CLI 1.0.116은 플레이 중인 Unity 게임에 붙여 한 건씩 답을 받아 봄(대기 목록은 플레이 중에 붙였고 실행 파일은 손으로 켬). Claude Code 2.1.357과 Antigravity CLI 1.6.1은 가짜 게임 앞에서 손으로 붙여 답을 받아 봄. `GameRuntimeAgentHost`로 켜고 끄는 것은 실제 게임에서 아직 돌려 보지 않음
 - 게임과 이 저장소의 책임 경계, 설정 파일, 저장 구조: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP Client 설정

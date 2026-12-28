@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use super::failure::{self, GENERATION_FAILED};
 use super::game::{Game, GameError, Request};
 use super::lifetime::GameWatch;
-use super::settings::{self, Plan, Settings, CLAUDE, CODEX, GROK, PRIMARY};
+use super::settings::{self, Plan, Settings, ANTIGRAVITY, CLAUDE, CODEX, GROK, PRIMARY};
+use crate::provider::antigravity::{AntigravityOptions, AntigravitySession};
 use crate::provider::claude::{ClaudeOptions, ClaudeSession};
 use crate::provider::codex::{CodexOptions, CodexSession, RequestCheck, TextObserver};
 use crate::provider::grok::{GrokOptions, GrokSession};
@@ -34,8 +35,8 @@ const PENDING_LIMIT: u64 = 8;
 /// 게임 프로세스를 직접 볼 수 없을 때, 게임에 닿지 못한 채 이만큼 지나면 끝난 것으로 본다.
 const UNREACHABLE_LIMIT: Duration = Duration::from_secs(15);
 
-/// Grok의 작업 폴더를 두는 곳(상태 폴더 아래). 저장 범위가 바뀌어도 Grok 하나를 함께 쓰므로 범위 폴더 밖에 둔다.
-const GROK_TRANSPORT_FOLDER: &str = "connection";
+/// Grok과 Antigravity의 작업 폴더를 두는 곳(상태 폴더 아래). 저장 범위가 바뀌어도 프로그램 하나를 함께 쓰므로 범위 폴더 밖에 둔다.
+const TRANSPORT_FOLDER: &str = "connection";
 
 const KIND_UNKNOWN: &str = "kind_unknown";
 const OPTIONS_INVALID: &str = "options_invalid";
@@ -176,6 +177,8 @@ pub struct Pump {
     /// 켜 둔 Grok. 범위가 바뀌어도 끄지 않고 대화만 바꾼다.
     grok: Option<GrokSession>,
     claude: Option<ClaudeWorker>,
+    /// 켜 둔 Antigravity. 범위가 바뀌어도 끄지 않고 대화만 바꾼다.
+    antigravity: Option<AntigravitySession>,
     /// 처리는 끝났는데 게임에 닿지 못해 알리지 못한 결과. 그 일이 다시 보이면 다시 만들지 않고 이것을 보낸다.
     unreported: HashMap<String, Outcome>,
     /// 게임이 결과를 받지 않는 일. 대기 목록에서 사라질 때까지 건너뛴다.
@@ -184,7 +187,7 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(settings: Settings, state_root: PathBuf, game: Rc<Game>, watch: Rc<GameWatch>) -> Pump {
-        Pump { settings, state_root, game, watch, codex: None, grok: None, claude: None, unreported: HashMap::new(), skipped: HashSet::new() }
+        Pump { settings, state_root, game, watch, codex: None, grok: None, claude: None, antigravity: None, unreported: HashMap::new(), skipped: HashSet::new() }
     }
 
     /// 게임이 끝날 때까지 돈다. 끝난 까닭을 돌려준다.
@@ -225,6 +228,9 @@ impl Pump {
             session.close();
         }
         self.close_claude();
+        if let Some(mut session) = self.antigravity.take() {
+            session.close();
+        }
     }
 
     fn close_claude(&mut self) {
@@ -297,6 +303,7 @@ impl Pump {
             CODEX => self.answer_with_codex(request, &plan, &folder, seconds, seconds < allowed),
             GROK => self.answer_with_grok(request, &plan, &folder, seconds, seconds < allowed),
             CLAUDE => self.answer_with_claude(request, &plan, &folder, seconds, seconds < allowed),
+            ANTIGRAVITY => self.answer_with_antigravity(request, &plan, &folder, seconds, seconds < allowed),
             other => failed(OPTIONS_INVALID, format!("provider {other} is not available")),
         }
     }
@@ -408,6 +415,77 @@ impl Pump {
         }
     }
 
+    /// Antigravity에 턴을 보낸다. 범위가 앞의 요청과 다르면 Antigravity는 그대로 두고 대화만 그 범위의 것으로 바꾼다.
+    fn answer_with_antigravity(&mut self, request: &Request, plan: &Plan, folder: &Path, seconds: f64, deadline_limited: bool) -> Outcome {
+        let stop = Rc::new(Cell::new(Stop::None));
+        let check = open_check(self.game.clone(), self.watch.clone(), request.id.clone(), stop.clone());
+        let observer = progress_sender(self.game.clone(), request.id.clone());
+        let session = match self.antigravity_for(folder) {
+            Ok(session) => session,
+            Err(failure) => {
+                let (code, message) = failure::classify(&failure);
+                return failed(code, message);
+            }
+        };
+        session.set_timeout_seconds(seconds);
+        // 켜기·대화 열기처럼 턴 앞에 하는 일도 게임이 준 기한 안에서만 기다린다.
+        session.request_deadline_unix_ms = request.deadline_unix_ms;
+        session.request_wait_check = Some(check);
+        session.on_primary_text = Some(observer);
+        let (model, effort, schema) = (plan.model.as_str(), plan.reasoning_effort.as_str(), &plan.output_schema);
+        let generated = session.switch_scope(folder).and_then(|()| {
+            if plan.conversation == PRIMARY {
+                session.generate(&request.content, schema, model, effort)
+            } else {
+                session.generate_utility(&plan.conversation, &request.content, schema, model, effort)
+            }
+        });
+        session.request_wait_check = None;
+        session.on_primary_text = None;
+        session.request_deadline_unix_ms = 0;
+
+        match generated {
+            Ok(answer) => {
+                let mut meta = answer_meta(ANTIGRAVITY, plan, session.session_id());
+                meta.set("model", Val::str(session.last_requested_model()));
+                meta.set("confirmedModel", Val::str(session.last_confirmed_model()));
+                meta.set("confirmedReasoningEffort", Val::str(session.last_confirmed_reasoning_effort()));
+                done(answer, meta)
+            }
+            Err(failure) => {
+                let passed = failure.is_timeout() && remaining_request_timeout(request.deadline_unix_ms, seconds).is_err();
+                failure_outcome(stop.get(), &failure, deadline_limited || passed)
+            }
+        }
+    }
+
+    /// 켜 둘 Antigravity 세션. 처음 부를 때 그 범위 폴더로 만든다. Antigravity는 여기서 띄우지 않는다.
+    fn antigravity_for(&mut self, folder: &Path) -> Result<&mut AntigravitySession, Failure> {
+        if self.antigravity.is_none() {
+            let configured = self.settings.antigravity.as_ref().ok_or_else(|| Failure::Runtime("Antigravity is not configured.".to_string()))?;
+            let command = match &configured.command {
+                Some(command) => Some(
+                    find_program(command, std::env::var_os("PATH").as_deref(), std::env::var("PATHEXT").ok().as_deref())
+                        .ok_or_else(|| Failure::Os("The configured Antigravity CLI command was not found.".to_string()))?,
+                ),
+                None => None,
+            };
+            let mut options = AntigravityOptions {
+                command,
+                model: configured.model.clone(),
+                reasoning_effort: configured.reasoning_effort.clone(),
+                stateless_utility_channels: self.settings.stateless_conversations.clone(),
+                transport_root: Some(self.state_root.join(TRANSPORT_FOLDER)),
+                ..AntigravityOptions::default()
+            };
+            if let Some(system_prompt) = &configured.system_prompt {
+                options.system_prompt = system_prompt.clone();
+            }
+            self.antigravity = Some(AntigravitySession::new(folder, options)?);
+        }
+        self.antigravity.as_mut().ok_or_else(|| Failure::Runtime("Antigravity is not configured.".to_string()))
+    }
+
     /// 이 범위 폴더를 쓰는 Claude 세션. 범위가 바뀌면 앞의 것을 닫고 새로 만든다.
     /// Claude는 여기서 띄우지 않는다. 첫 턴을 보낼 때 뜬다.
     fn claude_for(&mut self, folder: &Path) -> Result<&mut ClaudeSession, Failure> {
@@ -455,7 +533,7 @@ impl Pump {
             };
             let mut options = GrokOptions {
                 command,
-                transport_root: Some(self.state_root.join(GROK_TRANSPORT_FOLDER)),
+                transport_root: Some(self.state_root.join(TRANSPORT_FOLDER)),
                 ..GrokOptions::default()
             };
             if let Some(system_prompt) = &configured.system_prompt {

@@ -19,7 +19,7 @@ The host owns transport and published tool argument validation. The game adapter
 | Part | Location | Purpose |
 |---|---|---|
 | MCP host | `rust/` → `game-runtime-mcp-host.exe` | The host between the AI client and the game. One executable, Windows x64, no Python |
-| `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex, Grok or Claude and returns the answers to the game. Since 0.7.0, no Python |
+| `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex, Grok, Claude or Antigravity and returns the answers to the game. Since 0.7.0, no Python |
 
 - Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`) and Python session adapters (`src/game_runtime_*_session.py`). Since then only the executable ships and the repository has no Python code. The old sources are at the `v0.6.0` tag.
 - The answers of the executable are checked against the frozen answers (`rust/tests/data/expected_records.txt`). `cargo test` does it.
@@ -182,19 +182,20 @@ target gate
 
 ## How a game hands work to an AI
 
-There is one way: the executable's `agent` mode (since 0.7.0). It needs the executable and one settings file, and works with Codex, Grok and Claude Code.
+There is one way: the executable's `agent` mode (since 0.7.0). It needs the executable and one settings file, and works with Codex, Grok, Claude Code and the Antigravity CLI.
 
 ```text
-game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex, Grok, Claude
+game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex, Grok, Claude, Antigravity
 ```
 
 - The game queues work with `GameRuntimeAgentQueue.TryEnqueue` and gets the answer in a callback.
-- The executable attaches to the game, takes the work, sends it to the AI program named in the settings file (Codex, Grok or Claude) and puts answers, failures and text in progress back into the queue.
+- The executable attaches to the game, takes the work, sends it to the AI program named in the settings file (Codex, Grok, Claude or Antigravity) and puts answers, failures and text in progress back into the queue.
 - Grok is used when the settings file lists `providers.grok`: [Using Grok](EXTERNAL_AGENT_SESSIONS.md#using-grok)
 - Claude Code is used when the settings file lists `providers.claude`: [Using Claude](EXTERNAL_AGENT_SESSIONS.md#using-claude)
+- The Antigravity CLI is used when the settings file lists `providers.antigravity`: [Using Antigravity](EXTERNAL_AGENT_SESSIONS.md#using-antigravity)
 - In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
 - Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- The automated tests use a fake AI program and Unity PlayMode tests. Codex CLI 0.177.4 and Grok CLI 1.0.116 each answered one request from a Unity game in play mode (the queue was attached during play and the executable was started by hand). Claude Code 2.1.357 was run by hand in front of a fake game and returned answers. Starting and ending the executable with `GameRuntimeAgentHost` has not been run with a real game yet.
+- The automated tests use a fake AI program and Unity PlayMode tests. Codex CLI 0.177.4 and Grok CLI 1.0.116 each answered one request from a Unity game in play mode (the queue was attached during play and the executable was started by hand). Claude Code 2.1.357 and Antigravity CLI 1.6.1 were run by hand in front of a fake game and returned answers. Starting and ending the executable with `GameRuntimeAgentHost` has not been run with a real game yet.
 - Who owns what, the settings file and the storage layout: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP registration

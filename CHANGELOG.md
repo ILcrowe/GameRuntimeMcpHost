@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 단일 실행 파일: `agent` 실행 방식이 Antigravity CLI(`agy`)를 받음. 설정 파일에 `providers.antigravity`(`command`, `model` 필수, `reasoningEffort`, `systemPrompt`)를 적으면 그 종류의 일을 켜 둔 Antigravity(`agy acp`)에 이어 보냄. Rust로 새로 씀(`rust/src/provider/antigravity.rs`)
+  - 프로세스 하나를 모든 대화 이름과 `Scope`가 함께 쓰고 대화만 바꿈
+  - Antigravity에는 도구를 빼고 켜는 인자가 없어, 모든 도구 호출을 거절하는 훅 파일(`.agents/hooks.json`) 하나만 둔 작업 폴더에서 켬. 그 폴더에 다른 것이 있으면 켜지 않음. 턴마다 도구 호출을 지켜보다 끝까지 돈 도구나 거절로 끝나지 않은 호출이 보이면 Antigravity를 끄고 답을 받지 않음(`generation_failed`)
+  - 지시문은 Antigravity의 기본 지시문 뒤에 덧붙음. 모델과 추론량은 대화마다 고르고, 모르는 이름이면 프롬프트를 보내기 전에 `model_rejected`로 닫음
+  - 본 대화의 ID는 첫 답이 제대로 나온 뒤에 저장하고 실행 파일을 다시 켜면 다시 불러(`session/load`) 이으며 모델·추론량을 다시 맞춤. 찾지 못하면 실패하고 ID는 남김. `stateless`는 일마다 대화를 열고 닫음. `seedHistory`·`forkThrough`는 Codex에만 있음
+  - 거둔 일·기한이 지난 일은 멈추라고 알리고(`session/cancel`), 멈췄다는 답이 3초 안에 오면 켜 둔 채 다음 일에 씀
+  - 로그인은 요청하지 않고 로그인 파일을 읽지 않음. 사용자가 Antigravity에 직접 등록한 MCP 서버·플러그인·사용자 훅은 끄지 못함
+  - 가짜 Provider CLI 테스트(`cargo test` 244건)와 Antigravity CLI 1.6.1(`gemini-4-hydrogen`, 추론량 `low`)에 가짜 게임 앞에서 손으로 붙여 확인. 한 턴 2.4~4.8초, 켜 둔 Antigravity의 메모리 190~240MB
+- `EXTERNAL_AGENT_SESSIONS.md`에 "Antigravity를 쓸 때"와 설정 칸을 더하고 `SECURITY.md`의 "Agent mode boundary"와 장애 표에 Antigravity 줄을 더함
 - 단일 실행 파일: `agent` 실행 방식이 Claude Code를 받음. 설정 파일에 `providers.claude`(`command`, `model` 필수, `reasoningEffort`, `systemPrompt`)를 적으면 그 종류의 일을 켜 둔 Claude(`claude -p --input-format stream-json --output-format stream-json`)에 이어 보냄. Python 구현 없이 Rust로 새로 씀(`rust/src/provider/claude.rs`)
   - Claude는 프로세스 하나가 대화 하나라 대화 이름마다 따로 켜 둠. 한꺼번에 네 개까지이고, 넘으면 가장 오래 쓰지 않은 것을 끄고 필요할 때 같은 대화를 이어서 다시 켬
   - 켤 때마다 도구를 끄고 사용자 설정의 MCP 서버·훅·스킬·플러그인·지시 파일을 싣지 않음(`--tools ""`, `--strict-mcp-config`, `--safe-mode`, `--disable-slash-commands`, `--permission-prompts none`). 턴마다 Claude가 알린 목록에서 도구와 MCP 서버가 비어 있는지 보고, 아니면 턴을 멈추고 답을 받지 않음(`generation_failed`)
