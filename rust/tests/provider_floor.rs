@@ -124,6 +124,23 @@ fn arguments_are_echoed_as_received() {
 }
 
 #[test]
+fn each_launch_follows_the_next_section_and_arguments_are_logged() {
+    let folder = Folder::new("launches");
+    let script = "send {\"method\":\"first\"}\nnext-launch\nlog-args\nsend {\"method\":\"second\"}\n";
+    let (code, lines, _) = finish(play(&folder, script), "");
+    assert_eq!((code, lines), (0, vec!["{\"method\":\"first\"}".to_string()]));
+    let (code, lines, _) = finish(play(&folder, script), "");
+    assert_eq!((code, lines), (0, vec!["{\"method\":\"second\"}".to_string()]));
+    let received = std::fs::read_to_string(folder.0.join("received.log")).unwrap();
+    assert!(received.starts_with("args [\""), "{received}");
+    assert!(received.trim_end().ends_with("received.log\"]"), "{received}");
+    // 대본의 부분보다 많이 띄우면 알린다.
+    let (code, _, stderr) = finish(play(&folder, script), "");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("no script section for launch 3"), "{stderr}");
+}
+
+#[test]
 fn missing_script_is_a_usage_error() {
     let output = Command::new(FAKE_AGENT).output().unwrap();
     assert_eq!(output.status.code(), Some(2));

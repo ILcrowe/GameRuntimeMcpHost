@@ -46,6 +46,11 @@ impl TempFolder {
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        // `.cmd`로 감싸 띄운 가짜 프로그램은 stdin이 닫힌 것을 보고 조금 뒤에 끝난다.
+        // 그때까지는 그 프로그램의 작업 폴더를 지울 수 없으므로 잠깐 되풀이한다.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::fs::remove_dir_all(&self.path).is_err() && PathBuf::from(&self.path).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

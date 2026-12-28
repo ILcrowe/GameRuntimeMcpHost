@@ -173,7 +173,7 @@ GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례�
 | `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
 | `manifest/` | Tool Manifest의 입력 검사 |
 | `mcp/` | MCP 메시지 처리. `image.rs`는 답에 든 PNG를 그림으로 붙인다 |
-| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`). 아직 실행 파일의 어느 기능도 부르지 않는다 |
+| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`), Codex를 띄워 두고 같은 대화에 턴을 이어 보내는 세션(`codex.rs`). 아직 실행 파일의 어느 기능도 부르지 않는다 |
 | `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
 | `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
 

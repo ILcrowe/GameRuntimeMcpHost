@@ -17,8 +17,11 @@
 //! | `sleep 밀리초` | 기다린다 |
 //! | `exit 코드` | 그 코드로 끝난다 |
 //! | `wait-eof` | stdin이 닫힐 때까지 받은 줄을 버리며 기다린다 |
+//! | `log-args` | 받은 명령줄 인자를 `--log` 파일에 `args ["a", "b"]` 한 줄로 적는다 |
+//! | `next-launch` | 여기서 대본을 나눈다. 첫 실행은 첫 부분을, 다시 띄우면 다음 부분을 따른다 |
 //!
 //! 대본이 끝나면 0으로 끝난다. `expect`를 기다리다 stdin이 닫히면 98로 끝난다.
+//! `next-launch`가 있는 대본은 몇 번째 실행인지를 `<대본 파일>.launches`에 적어 둔다. 부분보다 많이 띄우면 2로 끝난다.
 
 use std::io::{BufRead, Write};
 
@@ -48,10 +51,37 @@ fn main() {
             std::process::exit(USAGE);
         }
     };
-    std::process::exit(play(&script, log_path.as_deref()));
+    let script = match section_for_this_launch(&script, script_path) {
+        Ok(section) => section,
+        Err(message) => {
+            eprintln!("fake-agent: {message}");
+            std::process::exit(USAGE);
+        }
+    };
+    std::process::exit(play(&script, log_path.as_deref(), &arguments));
 }
 
-fn play(script: &str, log_path: Option<&str>) -> i32 {
+/// `next-launch`로 나뉜 대본에서 이번 실행이 따를 부분을 고른다. 나뉘지 않은 대본은 그대로다.
+fn section_for_this_launch(script: &str, script_path: &str) -> Result<String, String> {
+    let mut sections = vec![String::new()];
+    for line in script.lines() {
+        if line.trim() == "next-launch" {
+            sections.push(String::new());
+        } else if let Some(section) = sections.last_mut() {
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    if sections.len() == 1 {
+        return Ok(script.to_string());
+    }
+    let counter = format!("{script_path}.launches");
+    let launch: usize = std::fs::read_to_string(&counter).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
+    std::fs::write(&counter, (launch + 1).to_string()).map_err(|error| format!("cannot write {counter}: {error}"))?;
+    sections.into_iter().nth(launch).ok_or_else(|| format!("no script section for launch {}", launch + 1))
+}
+
+fn play(script: &str, log_path: Option<&str>, arguments: &[String]) -> i32 {
     let mut input = Input { log_path: log_path.map(str::to_string), last_id: String::from("null") };
     for step in script.lines() {
         let step = step.trim();
@@ -87,6 +117,10 @@ fn play(script: &str, log_path: Option<&str>) -> i32 {
             "sleep" => std::thread::sleep(std::time::Duration::from_millis(rest.parse().unwrap_or(0))),
             "exit" => return rest.parse().unwrap_or(0),
             "wait-eof" => while input.read().is_some() {},
+            "log-args" => {
+                let items: Vec<String> = arguments.iter().map(|argument| json_string(argument)).collect();
+                input.log(&format!("args [{}]", items.join(", ")));
+            }
             _ => {
                 eprintln!("fake-agent: unknown script step: {step}");
                 return USAGE;
@@ -110,11 +144,7 @@ impl Input {
             Ok(_) => {}
         }
         let line = line.trim_end_matches(['\r', '\n']).to_string();
-        if let Some(path) = &self.log_path {
-            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                let _ = writeln!(file, "{line}");
-            }
-        }
+        self.log(&line);
         // 요청(`method`가 있는 줄)의 id만 기억한다. 이쪽이 보낸 요청에 대한 답의 id는 `{id}`에 쓰지 않는다.
         if line.contains("\"method\":") {
             if let Some(id) = id_of(&line) {
@@ -122,6 +152,16 @@ impl Input {
             }
         }
         Some(line)
+    }
+}
+
+impl Input {
+    fn log(&self, line: &str) {
+        if let Some(path) = &self.log_path {
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(file, "{line}");
+            }
+        }
     }
 }
 

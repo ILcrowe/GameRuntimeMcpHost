@@ -3,6 +3,7 @@
 //! 0.6.0까지 Python으로 있던 세션 바닥(`src/game_runtime_agent_session.py`)을 옮긴 것이다.
 //! 주고받는 메시지의 뜻, 파일의 모양과 자리, 거절하는 조건, 오류 문장을 그 구현과 같게 둔다.
 
+pub(crate) mod codex;
 pub(crate) mod process;
 pub(crate) mod rpc;
 pub(crate) mod store;
