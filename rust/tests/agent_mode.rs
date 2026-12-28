@@ -466,8 +466,9 @@ const GROK_HOME: &str = "grok home";
 const GROK_PROMPT: &str = "Answer for the test game.";
 const GROK_HELLO: &str = "log-args\nexpect \"method\":\"initialize\"\nsend {\"id\":{id},\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n";
 
-/// `grok inspect --json`의 답. `hooks`에 무엇이 있으면 끼어드는 것이 있다는 뜻이다.
-fn grok_inventory(hooks: &str) -> String {
+/// `grok inspect --json`의 답. 사용자 홈의 훅과 플러그인은 늘 하나씩 있다고 답한다(있어도 켠다).
+/// `mcp_servers`에 무엇이 있으면 끼어드는 것이 있다는 뜻이다.
+fn grok_inventory(mcp_servers: &str) -> String {
     let mut cells = Vec::new();
     for vendor in ["claude", "cursor"] {
         for surface in ["skills", "rules", "agents", "mcps", "hooks", "sessions"] {
@@ -476,7 +477,7 @@ fn grok_inventory(hooks: &str) -> String {
     }
     cells.push("{\"vendor\":\"codex\",\"surface\":\"sessions\",\"enabled\":false}".to_string());
     format!(
-        "{{\"grokVersion\":\"1.0.46\",\"skills\":[],\"plugins\":[],\"hooks\":[{hooks}],\"projectInstructions\":[],\"mcpServers\":[],\
+        "{{\"grokVersion\":\"1.0.46\",\"skills\":[],\"plugins\":[{{\"name\":\"user-plugin\",\"enabled\":true}}],\"hooks\":[{{\"event\":\"session_start\"}}],\"projectInstructions\":[],\"mcpServers\":[{mcp_servers}],\
          \"agents\":[],\"lspServers\":[],\"externalCompat\":{{\"cells\":[{}]}}}}",
         cells.join(",")
     )
@@ -498,11 +499,11 @@ fn grok_prompt(id: &str, number: u32) -> String {
 
 /// 가짜 Grok(`grok.cmd`)을 쓰는 무대. 진짜 Grok처럼 켜기 전 점검(`… inspect --json`)과
 /// 켜 두는 실행(`… agent … stdio`)이 한 명령으로 들어오므로, 감싸개가 넷째 인자를 보고 대본을 가른다.
-fn grok_stage(label: &str, script: &str, hooks: &str) -> Stage {
+fn grok_stage(label: &str, script: &str, mcp_servers: &str) -> Stage {
     let folder = Folder::new(label);
     std::fs::create_dir_all(folder.file(GROK_HOME)).expect("grok home");
     let script_file = folder.write("script.txt", script);
-    let inspect_file = folder.write("inspect.txt", &format!("log-args\nsend {}\n", grok_inventory(hooks)));
+    let inspect_file = folder.write("inspect.txt", &format!("log-args\nsend {}\n", grok_inventory(mcp_servers)));
     let wrapper = format!(
         "@echo off\r\nif \"%~4\"==\"inspect\" goto inspect\r\n\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\nexit /b %errorlevel%\r\n\
          :inspect\r\n\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\nexit /b %errorlevel%\r\n",
@@ -637,7 +638,7 @@ fn grok_answers_only_after_proof_that_its_limits_hold() {
 
 #[test]
 fn grok_whose_settings_are_not_isolated_is_not_started() {
-    let stage = grok_stage("grok hook", &(GROK_HELLO.to_string() + END), "{\"name\":\"user-hook\"}");
+    let stage = grok_stage("grok mcp", &(GROK_HELLO.to_string() + END), "{\"name\":\"side-server\"}");
     stage.game.enqueue(request("req-1", "turn", "one"));
     let agent = stage.start_agent();
     stage.game.wait("the failure", |board| !board.failed.is_empty());

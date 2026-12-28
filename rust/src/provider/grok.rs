@@ -1446,11 +1446,12 @@ mod tests {
 
     #[test]
     fn failed_inspection_does_not_launch() {
-        let hooked = inventory_text().replace("\"hooks\":[]", "\"hooks\":[{\"name\":\"on-start\"}]");
+        let served = inventory_text().replace("\"mcpServers\":[]", "\"mcpServers\":[{\"name\":\"side\"}]");
+        assert_ne!(served, inventory_text());
         let cases = [
             ("exit 3\n".to_string(), "Grok 전용 실행 설정 점검에 실패했습니다. 진단 원문은 내보내지 않았습니다."),
             ("send not json\n".to_string(), "Grok 점검 결과를 해석하지 못했습니다."),
-            (format!("send {hooked}\n"), "Grok 실행 제한 실패: hooks=1"),
+            (format!("send {served}\n"), "Grok 실행 제한 실패: mcp=1"),
             (format!("send {}\nexit 1\n", inventory_text()), "Grok 전용 실행 설정 점검에 실패했습니다. 진단 원문은 내보내지 않았습니다."),
         ];
         for (number, (inspect, expected)) in cases.iter().enumerate() {

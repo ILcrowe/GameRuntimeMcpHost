@@ -142,8 +142,13 @@ fn is_exactly(value: Option<&Val>, flag: bool) -> bool {
     matches!(value, Some(Val::Bool(found)) if *found == flag)
 }
 
-/// Grok을 켜기 전에, 전용 설정 밖에서 끼어드는 것(플러그인·훅·프로젝트 지시·MCP·LSP·다른 도구의 설정)이
+/// Grok을 켜기 전에, 전용 설정 밖에서 끼어드는 것(프로젝트 지시·MCP·LSP·다른 도구의 설정)이
 /// 없는지 본다. 하나라도 켜져 있거나 목록이 빠져 있으면 켜지 않는다.
+///
+/// 사용자 Grok 홈의 훅과 플러그인은 있어도 켠다. 로그인이 든 홈에서 함께 읽히는 것이라 실행 한 번만
+/// 끌 길이 없고, 터미널 도구가 상태 알림 훅을 넣어 두는 PC에서는 Grok을 아예 쓸 수 없게 되기 때문이다.
+/// 플러그인의 스킬·도구가 모델에 가지 않았는지는 대화 폴더 확인(`verify_native_profile`)이 그대로 본다.
+/// 훅이 실행되는 것 자체는 막지 않는다.
 pub fn verify_runtime_inventory(raw: &Val) -> Result<Inventory, Failure> {
     const FIELDS: [&str; 7] = ["skills", "plugins", "hooks", "projectInstructions", "mcpServers", "agents", "lspServers"];
     let incomplete = || Failure::Runtime("Grok 실행 설정 목록이 불완전합니다.".to_string());
@@ -190,8 +195,6 @@ pub fn verify_runtime_inventory(raw: &Val) -> Result<Inventory, Failure> {
             .count()
     };
     let counts = [
-        ("plugins", active("plugins")),
-        ("hooks", items(raw, "hooks").len()),
         ("instructions", active("projectInstructions")),
         ("mcp", active("mcpServers")),
         ("lsp", items(raw, "lspServers").len()),
@@ -418,27 +421,38 @@ pub(crate) mod tests {
         assert_eq!(verify_runtime_inventory(&unnamed).unwrap().cli_version, "unknown");
     }
 
-    // tests/test_grok_runtime_profile.py: test_active_hook_plugin_mcp_instruction_or_lsp_blocks
+    // tests/test_grok_runtime_profile.py: test_active_mcp_instruction_or_lsp_blocks
     #[test]
-    fn active_hook_plugin_mcp_instruction_or_lsp_blocks() {
-        for (field, counted) in
-            [("plugins", "plugins"), ("hooks", "hooks"), ("mcpServers", "mcp"), ("projectInstructions", "instructions"), ("lspServers", "lsp")]
-        {
+    fn active_mcp_instruction_or_lsp_blocks() {
+        for (field, counted) in [("mcpServers", "mcp"), ("projectInstructions", "instructions"), ("lspServers", "lsp")] {
             let raw = with(&inventory(), |fields| fields.set(field, json("[{\"name\":\"active\"}]")));
             assert_eq!(message(verify_runtime_inventory(&raw)), format!("Grok 실행 제한 실패: {counted}=1"), "{field}");
         }
-        // 꺼 둔 플러그인과 MCP는 세지 않는다. 훅과 LSP는 꺼져 있다고 적혀 있어도 센다.
+        // 꺼 둔 MCP와 프로젝트 지시는 세지 않는다. LSP는 꺼져 있다고 적혀 있어도 센다.
         let off = "[{\"name\":\"a\",\"disabled\":true},{\"name\":\"b\",\"enabled\":false}]";
         let raw = with(&inventory(), |fields| {
-            fields.set("plugins", json(off));
             fields.set("mcpServers", json(off));
+            fields.set("projectInstructions", json(off));
         });
         verify_runtime_inventory(&raw).unwrap();
         let raw = with(&inventory(), |fields| {
-            fields.set("hooks", json(off));
+            fields.set("mcpServers", json("[{\"name\":\"side\"}]"));
             fields.set("lspServers", json("[{\"name\":\"c\",\"enabled\":false}]"));
         });
-        assert_eq!(message(verify_runtime_inventory(&raw)), "Grok 실행 제한 실패: hooks=2, lsp=1");
+        assert_eq!(message(verify_runtime_inventory(&raw)), "Grok 실행 제한 실패: mcp=1, lsp=1");
+    }
+
+    // tests/test_grok_runtime_profile.py: test_user_hooks_and_plugins_do_not_block
+    #[test]
+    fn user_hooks_and_plugins_do_not_block() {
+        let raw = with(&inventory(), |fields| {
+            fields.set("plugins", json("[{\"name\":\"user-plugin\",\"enabled\":true}]"));
+            fields.set("hooks", json("[{\"event\":\"session_start\"},{\"event\":\"stop\"}]"));
+        });
+        verify_runtime_inventory(&raw).unwrap();
+        // 목록 자체가 없거나 모양이 다르면 여전히 켜지 않는다.
+        let odd = with(&inventory(), |fields| fields.set("hooks", json("[1]")));
+        assert_eq!(message(verify_runtime_inventory(&odd)), "Grok 실행 설정 항목을 확인할 수 없습니다.");
     }
 
     // tests/test_grok_runtime_profile.py: test_missing_unknown_or_enabled_compatibility_blocks

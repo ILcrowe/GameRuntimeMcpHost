@@ -56,7 +56,12 @@ def runtime_environment(grok_home, user_home):
 
 
 def verify_runtime_inventory(raw):
-    """Verify non-profile discovery before starting ACP; never emit raw config."""
+    """Verify non-profile discovery before starting ACP; never emit raw config.
+
+    User-level hooks and plugins are counted but do not block: they live in the
+    signed-in Grok home and cannot be switched off for one run. The native
+    conversation record still proves that no skill or tool reached the model.
+    """
     fields = ("skills", "plugins", "hooks", "projectInstructions", "mcpServers", "agents", "lspServers")
     if not isinstance(raw, dict) or any(not isinstance(raw.get(key), list) for key in fields):
         raise RuntimeError("Grok 실행 설정 목록이 불완전합니다.")
@@ -77,8 +82,9 @@ def verify_runtime_inventory(raw):
     counts = {"plugins": sum(active(p) for p in raw["plugins"]), "hooks": len(raw["hooks"]),
               "instructions": sum(active(p) for p in raw["projectInstructions"]),
               "mcp": sum(active(p) for p in raw["mcpServers"]), "lsp": len(raw["lspServers"])}
-    if any(counts.values()):
-        raise RuntimeError("Grok 실행 제한 실패: " + ", ".join(f"{key}={value}" for key, value in counts.items() if value))
+    blocking = {key: counts[key] for key in ("instructions", "mcp", "lsp") if counts[key]}
+    if blocking:
+        raise RuntimeError("Grok 실행 제한 실패: " + ", ".join(f"{key}={value}" for key, value in blocking.items()))
     return {"discoveredSkills": len(raw["skills"]), "discoveredAgents": len(raw["agents"]),
             "externalComponents": counts, "compatibilityDisabled": True,
             "cliVersion": str(raw.get("grokVersion") or "unknown")}

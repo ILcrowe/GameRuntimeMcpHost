@@ -142,7 +142,7 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 
 설정 파일에 `providers.grok`을 적으면 그 종류의 일을 Grok에 보냅니다.
 
-- exe는 스킬·도구·MCP·프로젝트 지시를 모두 끈 전용 실행 설정으로 Grok을 켭니다. 켜기 전에 `grok inspect --json`으로 끼어드는 훅·플러그인·MCP 서버·프로젝트 지시가 없는지 보고, 있으면 켜지 않습니다.
+- exe는 스킬·도구·MCP·프로젝트 지시를 모두 끈 전용 실행 설정으로 Grok을 켭니다. 켜기 전에 `grok inspect --json`으로 끼어드는 MCP 서버·프로젝트 지시·LSP 서버가 없는지 보고, 있으면 켜지 않습니다. 사용자 Grok 홈에 있는 훅과 플러그인은 있어도 켭니다. 플러그인의 스킬·도구가 모델에 가지 않았는지는 아래의 대화 기록 확인이 보지만, 훅이 실행되는 것은 막지 않습니다.
 - 턴을 보내기 전과 답을 받은 뒤에, Grok이 남긴 그 대화의 기록에서 전용 설정이 실제로 적용됐는지 확인합니다. 확인되지 않으면 요청을 보내지 않고, 답이 와 있어도 버립니다(`generation_failed`).
 - Grok 로그인은 사용자가 미리 해 둡니다. exe는 로그인을 요청하지 않고 `auth.json`을 읽거나 복사하지 않습니다. 로그인이 들어 있는 Grok 홈은 환경 변수 `GAME_RUNTIME_GROK_SOURCE_HOME`, `GROK_HOME`, 사용자 폴더의 `.grok` 순서로 고릅니다.
 - Grok 하나를 켜 두고 같은 대화에 턴을 이어 보냅니다(`grok agent … stdio`). `Scope`가 바뀌어도 Grok은 끄지 않고 대화만 그 범위의 것으로 바꿉니다.
@@ -357,7 +357,7 @@ A failure message carries a one-line English summary and the end of the provider
 
 When the settings file lists `providers.grok`, work of that kind is sent to Grok.
 
-- The executable starts Grok with a dedicated runtime profile that turns off skills, tools, MCP and project instructions. Before starting, it runs `grok inspect --json` and does not start when a hook, plugin, MCP server or project instruction is active.
+- The executable starts Grok with a dedicated runtime profile that turns off skills, tools, MCP and project instructions. Before starting, it runs `grok inspect --json` and does not start when an MCP server, project instruction or LSP server is active. Hooks and plugins in the user's Grok home do not stop the start. The conversation-record check below still proves that no plugin skill or tool reached the model, but a hook is not kept from running.
 - Before a turn is sent and after the answer arrives, the executable checks in the record Grok left for that conversation that the dedicated profile was really applied. Without that proof the request is not sent, and an answer that already arrived is dropped (`generation_failed`).
 - The user signs in to Grok beforehand. The executable never asks Grok to sign in and never reads or copies `auth.json`. The Grok home that holds the sign-in is chosen from the environment variables `GAME_RUNTIME_GROK_SOURCE_HOME`, then `GROK_HOME`, then `.grok` in the user folder.
 - One Grok process is kept (`grok agent … stdio`) and turns continue the same conversation. When `Scope` changes, Grok keeps running and only the conversation is switched.

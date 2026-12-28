@@ -38,13 +38,23 @@ class RuntimeProfileTests(unittest.TestCase):
         self.assertEqual(result["discoveredSkills"], 1)
         self.assertEqual(result["externalComponents"], {"plugins": 0, "hooks": 0, "instructions": 0, "mcp": 0, "lsp": 0})
 
-    def test_active_hook_plugin_mcp_instruction_or_lsp_blocks(self):
-        for field in ("plugins", "hooks", "mcpServers", "projectInstructions", "lspServers"):
+    def test_active_mcp_instruction_or_lsp_blocks(self):
+        for field in ("mcpServers", "projectInstructions", "lspServers"):
             with self.subTest(field=field):
                 raw = inventory()
                 raw[field] = [{"name": "active"}]
                 with self.assertRaises(RuntimeError):
                     verify_runtime_inventory(raw)
+
+    def test_user_hooks_and_plugins_do_not_block(self):
+        raw = inventory()
+        raw["plugins"] = [{"name": "user-plugin", "enabled": True}]
+        raw["hooks"] = [{"event": "session_start"}, {"event": "stop"}]
+        result = verify_runtime_inventory(raw)
+        self.assertEqual(result["externalComponents"], {"plugins": 1, "hooks": 2, "instructions": 0, "mcp": 0, "lsp": 0})
+        raw["hooks"] = [1]
+        with self.assertRaises(RuntimeError):
+            verify_runtime_inventory(raw)
 
     def test_missing_unknown_or_enabled_compatibility_blocks(self):
         for value in (None, True):
