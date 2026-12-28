@@ -2,7 +2,7 @@
 //! 그리고 Grok이 실제로 그 제한대로 돌았는지 Grok이 남긴 대화 폴더에서 다시 읽어 보는 확인.
 //!
 //! Python `game_runtime_grok_session.py`의 설정 부분과 `game_runtime_grok_acp_session.py`의
-//! 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)과 사용자 동의를 받는 부분은 옮기지 않았다.
+//! 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)은 옮기지 않았다.
 
 use std::collections::HashSet;
 use std::os::windows::ffi::OsStrExt;

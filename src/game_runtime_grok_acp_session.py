@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from game_runtime_agent_session import JsonRpcStdioClient, extract_json_object, ProviderSessionDescriptor, AppendOnlyConversationStream, remaining_request_timeout, windows_process_command
-from game_runtime_grok_session import (GrokHeadlessSession, GrokConsentDenied,
+from game_runtime_grok_session import (GrokHeadlessSession,
     story_runtime_profile, story_runtime_environment, verify_story_runtime_inventory)
 
 
@@ -37,7 +37,6 @@ class GrokPersistentSession(GrokHeadlessSession):
         self.last_confirmed_reasoning_effort = ""
         self.request_deadline_unix_ms = None
         self.request_wait_check = None
-        self._active_prompt_session = None
         self.runtime_profile = story_runtime_profile(self.system_prompt)
         self.profile_path = self.workspace / "story-runtime-agent.md"
         self.private_user_home = self.workspace / "story-user-home"
@@ -45,11 +44,9 @@ class GrokPersistentSession(GrokHeadlessSession):
         self.native_profile_evidence = {}
 
     def _prepare_runtime_environment(self):
-        self.consent.require_setup(expected_scope=str(self.state_root))
         return story_runtime_environment(self.runtime_grok_home, self.private_user_home)
 
     def prepare_runtime_profile(self):
-        self.consent.require_setup(expected_scope=str(self.state_root))
         if not self.runtime_grok_home.is_dir() or not self.workspace.is_dir():
             raise ValueError("기존 Grok 인증 폴더와 게임 전용 작업 폴더가 필요합니다.")
         allowed = {self.profile_path.name, self.private_user_home.name}
@@ -73,14 +70,14 @@ class GrokPersistentSession(GrokHeadlessSession):
             inventory = verify_story_runtime_inventory(json.loads(completed.stdout))
         except json.JSONDecodeError as exc:
             raise RuntimeError("Grok 점검 결과를 해석하지 못했습니다.") from exc
-        self.consent.bind_runtime_profile(self.state_root, hashlib.sha256(text.encode("utf-8")).hexdigest())
+        self.runtime_profile_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         self.runtime_inventory = inventory
         return {**inventory, "runtimeSkillDiscoveryEnabled": False, "runtimeDefaultToolsInjected": False,
-                "runtimeLocalToolCount": 0, "profileSha256": self.consent.runtime_profile_digest,
+                "runtimeLocalToolCount": 0, "profileSha256": self.runtime_profile_digest,
                 "osSandboxVerified": False, "automaticCredentialCopy": False, "authenticationRequests": 0}
 
     def _verify_native_profile(self, session_id, *, require_tools=False):
-        # Inspect only this approved native conversation, never auth.json or
+        # Inspect only this native conversation, never auth.json or
         # another provider session. Unsupported/ignored profile fields fail closed.
         if not session_id or Path(session_id).name != session_id:
             raise RuntimeError("Grok 대화 ID를 확인할 수 없습니다.")
@@ -124,24 +121,16 @@ class GrokPersistentSession(GrokHeadlessSession):
             "sampledToolDefinitionsVerified": tools is not None,
             "nativeSkillDiscoveryEnabled": False, "nativePromptMatches": True}
 
-    def _require_start_consent(self, *, expected_scope=None):
-        self.consent.require_start(expected_scope=str(self.state_root) if expected_scope is None else expected_scope,
-                                   transport="acp")
+    def _require_verified_profile(self):
+        if not self.runtime_profile_digest:
+            raise RuntimeError("Grok 전용 실행 설정을 확인하기 전에는 요청을 보내지 않습니다.")
 
     def _rpc_request(self, method, params=None, **kwargs):
         if method == "authenticate":
             raise PermissionError("이 전송기는 인증을 자동으로 요청하지 않습니다.")
-        self._require_start_consent()
+        self._require_verified_profile()
         if method == "session/prompt":
             self._verify_native_profile((params or {}).get("sessionId"))
-        previous_check = kwargs.get("wait_check")
-
-        def check_consent():
-            self._require_start_consent()
-            if previous_check is not None:
-                previous_check()
-
-        kwargs["wait_check"] = check_consent
         result = self.rpc.request(method, params, **kwargs)
         if method == "session/prompt":
             self._verify_native_profile((params or {}).get("sessionId"), require_tools=True)
@@ -171,9 +160,7 @@ class GrokPersistentSession(GrokHeadlessSession):
         root = Path(scope_root).resolve()
         if root == self.state_root:
             return
-        self.consent.require_setup(expected_scope=str(root))
         self.start()
-        self._require_start_consent(expected_scope=str(root))
         descriptor = ProviderSessionDescriptor(root / "provider_sessions.json")
         session_id = descriptor.read_id(self.provider_name)
         if session_id and session_id not in self.loaded_session_ids:
@@ -199,7 +186,6 @@ class GrokPersistentSession(GrokHeadlessSession):
         if self.rpc is not None and self.rpc.is_running:
             return
         self.prepare_runtime_profile()
-        self._require_start_consent()
         if self.rpc is not None:
             self.rpc.close()
         self.utility_session_ids.clear()
@@ -345,12 +331,10 @@ class GrokPersistentSession(GrokHeadlessSession):
         self.last_confirmed_reasoning_effort = requested
 
     def _generate(self, prompt, output_schema, channel="", model=None, reasoning_effort=None):
-        self.consent.require_setup(expected_scope=str(self.state_root))
         self.last_requested_model = str(model or self.model or "").strip()
         self.last_confirmed_model = ""
         self.last_confirmed_reasoning_effort = ""
         self.start()
-        self._require_start_consent()
         if channel and channel not in self.utility_session_ids:
             self.utility_session_ids[channel] = self._new_session()
         session_id = self.utility_session_ids[channel] if channel else self.grok_session_id
@@ -371,7 +355,6 @@ class GrokPersistentSession(GrokHeadlessSession):
         started = time.monotonic()
         self.logger(f"ACP request pid={self.rpc.process.pid} session={session_id} channel={channel or 'story'}")
         try:
-            self._active_prompt_session = session_id
             result = self._rpc_request("session/prompt", {"sessionId": session_id,
                 # The game already selects bounded context. ACP's default large-input
                 # offload can drop its middle when this client cannot write/read files.
@@ -382,11 +365,6 @@ class GrokPersistentSession(GrokHeadlessSession):
             if result.get("stopReason") != "end_turn":
                 raise RuntimeError(f"Grok did not complete its response: {result.get('stopReason')}")
             generated = extract_json_object("".join(chunks))
-        except GrokConsentDenied:
-            # 취소된 새 요청은 수락하지 않으며 기존 프로세스와 공급자 세션 기록은 보존합니다.
-            if self._active_prompt_session is not None:
-                self.rpc.notify("session/cancel", {"sessionId": self._active_prompt_session})
-            raise
         except Exception:
             # Cancel before accepting another request on a potentially active turn.
             try:
@@ -395,8 +373,6 @@ class GrokPersistentSession(GrokHeadlessSession):
                 self.rpc.close()
                 self.rpc = None
             raise
-        finally:
-            self._active_prompt_session = None
         elapsed = round(time.monotonic() - started, 3)
         self.memory_stream.append("utility-turn" if channel else "turn", provider="grok", session_id=session_id,
             payload={"user": prompt, "assistant": generated, "channel": channel, "elapsedSeconds": elapsed})

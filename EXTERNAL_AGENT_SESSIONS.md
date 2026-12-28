@@ -177,7 +177,7 @@ exe는 스스로 다시 켜지지 않습니다. 끝난 뒤에 다시 켤지는 �
 
 Python으로 세션을 직접 다루는 게임을 위한 클래스입니다. `agent` 실행 방식의 Codex 쪽은 이 클래스를 Rust로 옮긴 것(`rust/src/provider/codex.rs`)이고, Codex에 보내는 요청과 오류 글이 같습니다. 다른 점은 하나입니다. 턴 도중 죽은 Codex가 인사 없이 다시 떠 있으면 Rust 쪽은 그 프로세스를 쓰지 않고 다시 띄워 인사한 뒤 저장된 대화를 잇습니다.
 
-Grok 쪽은 `GrokPersistentSession`을 옮긴 것(`rust/src/provider/grok.rs`)입니다. 다른 점은 둘입니다. 사용자 동의(`GrokSessionConsent`)를 받지 않고, 설정 파일에 `providers.grok`을 적은 것으로 켭니다. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않았습니다.
+Grok 쪽은 `GrokPersistentSession`을 옮긴 것(`rust/src/provider/grok.rs`)입니다. 다른 점은 하나입니다. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않았습니다.
 
 ```text
 게임별 Prompt / JSON Schema / 권위 검증
@@ -211,22 +211,20 @@ result = session.generate(
 
 #### Grok Build
 
-게임에서는 `GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)을 사용합니다. `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 세션 동의와 게임 전용 실행 프로필을 확인하기 전에는 시작하지 않으며, 지금은 Windows에서만 시작합니다. 사용자가 허락한 뒤, 상태 폴더를 범위로 적은 동의를 함께 넘깁니다.
+게임에서는 `GrokPersistentSession`(0.4, `game_runtime_grok_acp_session`)을 사용합니다. `grok agent ... stdio` ACP 자식 프로세스 하나를 유지하면서 저장 범위별 primary 대화를 이어갑니다. 게임 전용 실행 프로필을 확인하기 전에는 시작하지 않으며, 지금은 Windows에서만 시작합니다.
 
 ```python
 from pathlib import Path
 from game_runtime_grok_acp_session import GrokPersistentSession
-from game_runtime_grok_session import GrokSessionConsent
 
 state_root = Path("state/grok").resolve()
-consent = GrokSessionConsent("approved", state_root)  # 사용자가 허락한 뒤에만 만든다
-session = GrokPersistentSession(state_root, consent=consent)
+session = GrokPersistentSession(state_root)
 result = session.generate(prompt, output_schema=schema)
 ```
 
-동의를 넘기지 않았거나, 거절·취소했거나, 동의한 범위가 상태 폴더를 포함하지 않으면 `GrokConsentDenied`가 발생하고 연결·로그인·모델 요청을 시작하지 않습니다. `session.set_consent("cancelled")`는 응답을 기다리던 요청도 중단하고 다음 요청을 막습니다. 저장된 대화는 지우지 않습니다. utility 채널은 primary session ID를 덮어쓰지 않습니다.
+utility 채널은 primary session ID를 덮어쓰지 않습니다.
 
-`GrokHeadlessSession`(`game_runtime_grok_session`)은 위 클래스의 공통 기반입니다. `grok -p`를 요청마다 실행하는 headless 방식은 실행 프로필을 확인할 수 없어, 0.4부터는 동의를 넘겨도 단독 실행을 `GrokConsentDenied`로 거절합니다.
+`GrokHeadlessSession`(`game_runtime_grok_session`)은 위 클래스의 공통 기반입니다. `grok -p`를 요청마다 실행하는 headless 방식은 실행 프로필을 확인할 수 없어, 0.4부터 단독 실행을 거절합니다(`PermissionError`).
 
 Grok child는 기존 `GROK_HOME`의 캐시된 인증을 그대로 사용하며 `auth.json`을 조회·복사하지 않습니다. `USERPROFILE`은 작업 폴더 안의 전용 홈으로 돌리고, 다른 도구의 스킬·MCP·메모리 설정 상속은 환경 변수로 끕니다.
 
@@ -392,11 +390,11 @@ The executable never starts itself again. Whether to start it again is the game'
 
 ### Python session adapters
 
-Classes for games that drive sessions from Python. The Codex side of `agent` mode is a Rust port of the class below (`rust/src/provider/codex.rs`) with the same requests and error messages. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Grok side is a port of `GrokPersistentSession` (`rust/src/provider/grok.rs`). It differs in two places: it takes no session consent (`GrokSessionConsent`) and starts Grok when the settings file lists `providers.grok`, and the `grok -p` transport that starts Grok per request was not ported.
+Classes for games that drive sessions from Python. The Codex side of `agent` mode is a Rust port of the class below (`rust/src/provider/codex.rs`) with the same requests and error messages. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Grok side is a port of `GrokPersistentSession` (`rust/src/provider/grok.rs`). It differs in one place: the `grok -p` transport that starts Grok per request was not ported.
 
 - `CodexPersistentSession` keeps one Codex app-server process and one primary thread.
-- `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`GrokConsentDenied`), even with consent.
-- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after session consent and runtime-profile verification. Pass `consent=GrokSessionConsent("approved", state_root)` once the user has agreed; the scope must cover the state root. Launching is currently supported on Windows only.
+- `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`PermissionError`).
+- `GrokPersistentSession` (0.4, module `game_runtime_grok_acp_session`) keeps one Grok ACP child process alive and continues the save-scoped primary conversation; it starts only after runtime-profile verification. Launching is currently supported on Windows only.
 - Provider-native IDs are stored in `provider_sessions.json`.
 - Grok uses the existing cached authentication in `GROK_HOME` without inspecting or copying `auth.json`; `USERPROFILE` is redirected to a private workspace home and foreign skill/MCP/memory inheritance is disabled.
 - When the provider CLI is a `.cmd` or `.bat` file it runs through `cmd.exe`. Arguments are written so that `cmd.exe` passes them on unchanged instead of reading them as commands. An argument with a line break or NUL cannot be passed safely and is refused with `ValueError`. Prompts go over standard input for both Codex and Grok, so they are not affected.

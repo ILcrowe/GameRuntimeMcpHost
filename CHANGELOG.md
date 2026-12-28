@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Python Grok 세션에서 사용자 동의를 뺌. `GrokSessionConsent`, `GrokConsentDenied`, `consent=` 인자, `set_consent`가 없어졌으므로 `consent=`를 넘기던 코드는 그 인자를 지워야 함. 전용 실행 설정 점검과 적용 확인은 그대로이고, 점검 전에 보내는 요청은 `RuntimeError`로 거절. `GrokHeadlessSession`의 단독 실행 거절은 `PermissionError`로 바뀜
+- 실행 파일도 동의 파일 없이 설정 파일의 `providers.grok`만으로 Grok을 켬
 - Unity 견본 검사를 Rust 테스트로 옮김(`rust/tests/package_files.rs`, 17건). 견본 코드·명령 목록(`game-runtime.tools.json`, `runtime-input.tools.json`, `runtime-agent.tools.json`)·README가 서로 맞는지 보고, 입력·맡길 일 명령 목록으로 실행 파일을 가짜 게임 앞에서 돌려 인자가 그대로 가는지와 틀린 인자가 막히는지 봄. Python 판 `tests/unity_sample/`은 지움
 - `tests/test_packaging_contract.py`는 남김. `pyproject.toml`을 보는 검사라 그 파일과 함께 정리할 것
 - 테스트가 함께 쓰는 작은 JSON 읽기를 `rust/tests/support/json.rs`로 뺌(`agent_mode.rs`에 있던 것). `cargo test` 205건
@@ -13,7 +15,7 @@ All notable changes to this project are documented in this file.
 - 단일 실행 파일: `agent` 실행 방식이 Grok을 받음. 설정 파일에 `providers.grok`(`command`, `model`, `reasoningEffort`, `systemPrompt`. 모두 선택)을 적으면 그 종류의 일을 `grok agent … stdio`(ACP) 프로세스 하나에 이어 보냄. Python `GrokPersistentSession`을 Rust로 옮긴 것(`rust/src/provider/grok.rs`, `grok_profile.rs`)이고 Python은 필요 없음. 지금까지는 `providers.grok`이 있으면 시작하지 않았음
 - Grok은 스킬·도구·MCP·프로젝트 지시를 끈 전용 실행 설정으로만 켬. 켜기 전에 `grok inspect --json`으로 끼어드는 것이 없는지 보고, 턴을 보내기 전과 답을 받은 뒤에 Grok이 남긴 대화 기록에서 그 설정이 적용됐는지 확인. 확인되지 않으면 요청을 보내지 않고 온 답도 버림(`generation_failed`). 로그인은 요청하지 않고 `auth.json`을 읽지 않음
 - Grok에서는 저장 범위(`Scope`)가 바뀌어도 프로세스를 끄지 않고 대화만 바꿈. 작업 폴더는 `<상태 폴더>/connection/grok-workspace` 하나. `stateless`·`seedHistory`·`forkThrough`는 Codex에만 있어 Grok에 쓰면 거절. 쓰는 중인 글은 오지 않고, `meta`에 `turnId` 대신 `confirmedReasoningEffort`가 붙음
-- Python과 다른 곳: 사용자 동의(`GrokSessionConsent`)를 받지 않고 설정 파일의 `providers.grok`으로 켬. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않음. 대화 ID에 `..`·`:`가 있으면 거절. 턴 실패 뒤 멈춤 알림이 실패해도 원래 오류를 돌려줌
+- Python과 다른 곳: 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않음. 대화 ID에 `..`·`:`가 있으면 거절. 턴 실패 뒤 멈춤 알림이 실패해도 원래 오류를 돌려줌
 - Grok 쪽은 가짜 Provider CLI로만 확인(`cargo test` 189건). 진짜 Grok으로는 돌려 보지 않음
 - 실행 파일 크기 약 1.5 MB(1,484,800바이트)
 - `EXTERNAL_AGENT_SESSIONS.md`에 "Grok을 쓸 때", 설정 칸, 실패 코드, 저장 구조를 더하고 `SECURITY.md`의 "Agent mode boundary"와 장애 표에 Grok 줄을 더함

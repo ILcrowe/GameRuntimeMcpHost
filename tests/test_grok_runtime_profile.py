@@ -8,8 +8,7 @@ from urllib.parse import quote
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from game_runtime_grok_session import (GrokSessionConsent, GrokConsentDenied,
-    story_runtime_profile, verify_story_runtime_inventory)
+from game_runtime_grok_session import story_runtime_profile, verify_story_runtime_inventory
 from game_runtime_grok_acp_session import GrokPersistentSession
 
 
@@ -24,39 +23,15 @@ def inventory():
 
 
 class RuntimeProfileTests(unittest.TestCase):
-    def test_approval_alone_cannot_send_a_model_request(self):
+    def test_nothing_is_sent_before_the_dedicated_settings_are_checked(self):
         with tempfile.TemporaryDirectory() as root:
-            consent = GrokSessionConsent("approved", root)
-            consent.require_setup(expected_scope=root)
-            with self.assertRaises(GrokConsentDenied):
-                consent.require_start(expected_scope=root)
-
-    def test_denied_pending_and_cancelled_cannot_touch_profile_or_start_process(self):
-        for decision in ("pending", "denied", "cancelled"):
-            with self.subTest(decision=decision), tempfile.TemporaryDirectory() as root:
-                path = Path(root)
-                session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path,
-                    consent=GrokSessionConsent(decision, str(path / "state")), logger=lambda _: None)
-                with patch("game_runtime_grok_acp_session.subprocess.run") as run:
-                    with self.assertRaises(GrokConsentDenied):
-                        session.start()
-                    run.assert_not_called()
-                self.assertFalse(session.profile_path.exists())
-                self.assertFalse(session.private_user_home.exists())
-                session.close()
-
-    def test_actor_scope_is_contained_and_revocation_preserves_binding(self):
-        with tempfile.TemporaryDirectory() as root:
-            consent = GrokSessionConsent("approved", root)
-            actor = str(Path(root) / "npc-a")
-            consent.bind_runtime_profile(actor, "profile-hash")
-            consent.require_start(expected_scope=actor)
-            with self.assertRaises(GrokConsentDenied):
-                consent.require_start(expected_scope=str(Path(root).parent / "another-game"))
-            consent.set_decision("cancelled")
-            with self.assertRaises(GrokConsentDenied):
-                consent.require_start(expected_scope=actor)
-            self.assertEqual(consent.runtime_profile_digest, "profile-hash")
+            path = Path(root)
+            session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path, logger=lambda _: None)
+            session.rpc = Mock()
+            with self.assertRaises(RuntimeError):
+                session._rpc_request("session/new", {})
+            session.rpc.request.assert_not_called()
+            session.close()
 
     def test_environment_inventory_does_not_claim_zero_discovered_skills(self):
         result = verify_story_runtime_inventory(inventory())
@@ -86,7 +61,7 @@ class RuntimeProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
             session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path,
-                consent=GrokSessionConsent("approved", str(path / "state")), logger=lambda _: None)
+                logger=lambda _: None)
             (session.workspace / "private-source.cs").write_text("private", encoding="utf-8")
             with patch("game_runtime_grok_acp_session.subprocess.run") as run:
                 with self.assertRaises(ValueError):
@@ -98,7 +73,7 @@ class RuntimeProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
             session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path,
-                consent=GrokSessionConsent("approved", str(path / "state")), logger=lambda _: None)
+                logger=lambda _: None)
             folder = path / "sessions" / quote(str(session.workspace), safe="") / "native-id"
             folder.mkdir(parents=True)
             profile = story_runtime_profile()
@@ -132,7 +107,7 @@ class RuntimeProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
             session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path,
-                consent=GrokSessionConsent("approved", str(path / "state")), logger=lambda _: None)
+                logger=lambda _: None)
             folder = path / "sessions" / quote(str(session.workspace), safe="") / "fresh-id"
             folder.mkdir(parents=True)
             (folder / "system_prompt.txt").write_text(session.system_prompt, encoding="utf-8")
@@ -152,8 +127,8 @@ class RuntimeProfileTests(unittest.TestCase):
             with self.subTest(persist_tools=persist_tools), tempfile.TemporaryDirectory() as root:
                 path = Path(root)
                 session = GrokPersistentSession(path / "state", command="fake", source_grok_home=path,
-                    consent=GrokSessionConsent("approved", str(path / "state")), logger=lambda _: None)
-                session.consent.bind_runtime_profile(session.state_root, "test-profile")
+                    logger=lambda _: None)
+                session.runtime_profile_digest = "test-profile"
                 folder = path / "sessions" / quote(str(session.workspace), safe="") / "fresh-id"
                 folder.mkdir(parents=True)
                 (folder / "system_prompt.txt").write_text(session.system_prompt, encoding="utf-8")

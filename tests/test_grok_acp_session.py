@@ -6,21 +6,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from game_runtime_grok_acp_session import GrokPersistentSession as RealGrokPersistentSession
-from game_runtime_grok_session import GrokSessionConsent
 
 
 class GrokPersistentSession(RealGrokPersistentSession):
     """Transport-only fixture; real profile enforcement has its own tests."""
 
-    def __init__(self, state_root, **kwargs):
-        kwargs.setdefault("consent", GrokSessionConsent("approved", str(Path(state_root).resolve())))
-        super().__init__(state_root, **kwargs)
-
     def prepare_runtime_profile(self):
-        self.consent.bind_runtime_profile(self.state_root, "test-only-profile")
+        self.runtime_profile_digest = "test-only-profile"
 
     def _prepare_runtime_environment(self):
-        self._require_start_consent()
         return {}
 
     def _verify_native_profile(self, session_id, **kwargs):

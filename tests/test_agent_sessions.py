@@ -20,11 +20,7 @@ from game_runtime_agent_session import (
     batch_command_line,
     windows_process_command,
 )
-from game_runtime_grok_session import (
-    GrokConsentDenied,
-    GrokHeadlessSession,
-    GrokSessionConsent,
-)
+from game_runtime_grok_session import GrokHeadlessSession
 
 
 class _CapturingRpcClient(JsonRpcStdioClient):
@@ -59,23 +55,12 @@ class _QueueRunner:
 class _ProfiledHeadlessSession(GrokHeadlessSession):
     """Conversation-only fixture for the shared headless implementation.
 
-    The shipped class refuses to launch over the headless transport. As
-    GrokPersistentSession does, this fixture evaluates the same consent object for
-    the profiled transport; decision, scope and runtime-profile checks still run.
+    The shipped class refuses to launch over the headless transport. This
+    fixture lets it through so the shared conversation handling can be tested.
     """
 
-    def _require_start_consent(self, *, expected_scope=None):
-        self.consent.require_start(
-            expected_scope=str(self.state_root) if expected_scope is None else expected_scope,
-            transport="acp",
-        )
-
-
-def _approved_consent(state_root):
-    root = str(Path(state_root).resolve())
-    consent = GrokSessionConsent("approved", root)
-    consent.bind_runtime_profile(root, "test-only-profile")
-    return consent
+    def _require_verified_profile(self):
+        pass
 
 
 class AgentSessionPrimitiveTests(unittest.TestCase):
@@ -176,36 +161,30 @@ class GrokHeadlessSessionTests(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def test_shipped_headless_transport_never_launches(self):
-        for approved in (False, True):
-            with self.subTest(approved=approved), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                state = root / "state"
-                source_home = root / "source-grok"
-                source_home.mkdir()
-                runner = _QueueRunner([])
-                session = GrokHeadlessSession(
-                    state,
-                    command="grok",
-                    source_grok_home=source_home,
-                    consent=_approved_consent(state) if approved else None,
-                    process_runner=runner,
-                    logger=lambda _: None,
-                )
-                try:
-                    with self.assertRaises(GrokConsentDenied) as denied:
-                        session.generate("one", output_schema=self.schema)
-                    self.assertEqual(
-                        denied.exception.report["reason"],
-                        "runtime_profile_required" if approved else "consent_required",
-                    )
-                    with self.assertRaises(GrokConsentDenied):
-                        session.generate_utility("settings", "diag", output_schema=self.schema)
-                    self.assertEqual(runner.calls, [])
-                    self.assertEqual(session.session_id, "")
-                    self.assertFalse((state / "provider_sessions.json").exists())
-                    self.assertEqual(self._memory_records(state), [])
-                finally:
-                    session.close()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            state = root / "state"
+            source_home = root / "source-grok"
+            source_home.mkdir()
+            runner = _QueueRunner([])
+            session = GrokHeadlessSession(
+                state,
+                command="grok",
+                source_grok_home=source_home,
+                process_runner=runner,
+                logger=lambda _: None,
+            )
+            try:
+                with self.assertRaises(PermissionError):
+                    session.generate("one", output_schema=self.schema)
+                with self.assertRaises(PermissionError):
+                    session.generate_utility("settings", "diag", output_schema=self.schema)
+                self.assertEqual(runner.calls, [])
+                self.assertEqual(session.session_id, "")
+                self.assertFalse((state / "provider_sessions.json").exists())
+                self.assertEqual(self._memory_records(state), [])
+            finally:
+                session.close()
 
     def test_primary_session_is_persisted_and_resumed(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -223,7 +202,6 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                 root / "state",
                 command="grok",
                 source_grok_home=source_home,
-                consent=_approved_consent(root / "state"),
                 process_runner=runner,
                 logger=lambda _: None,
             )
@@ -277,12 +255,6 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                         ("turn", "session-a", "two", "second"),
                     ],
                 )
-
-                session.set_consent("cancelled")
-                with self.assertRaises(GrokConsentDenied):
-                    session.generate("three", output_schema=self.schema)
-                self.assertEqual(len(runner.calls), 2)
-                self.assertEqual(session.session_id, "session-a")
             finally:
                 session.close()
 
@@ -312,7 +284,6 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                 state,
                 command="grok",
                 source_grok_home=root / "source-grok",
-                consent=_approved_consent(state),
                 process_runner=runner,
                 logger=lambda _: None,
             )
@@ -346,7 +317,6 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                 root / "state",
                 command="grok",
                 source_grok_home=root / "source-grok",
-                consent=_approved_consent(root / "state"),
                 process_runner=runner,
                 logger=lambda _: None,
             )
@@ -438,7 +408,6 @@ class BatchCommandLineTests(unittest.TestCase):
                 root / "state",
                 command=str(shim),
                 source_grok_home=root,
-                consent=GrokSessionConsent("approved", (root / "state").resolve()),
                 process_runner=_QueueRunner([]),
                 logger=lambda _message: None,
             )
