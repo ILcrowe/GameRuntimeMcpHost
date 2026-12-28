@@ -642,6 +642,218 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         }
 
         [Serializable]
+        private sealed class AgentPendingItem
+        {
+            public string requestId;
+            public string kind;
+            public string content;
+            public string scope;
+            public long deadlineUnixMs;
+            public string options;
+        }
+
+        [Serializable]
+        private sealed class AgentPendingResult
+        {
+            public AgentPendingItem[] requests;
+            public int remaining;
+        }
+
+        [Serializable]
+        private sealed class AgentPendingResponse
+        {
+            public bool ok;
+            public AgentPendingResult result;
+            public RuntimeError error;
+        }
+
+        /// <summary>
+        /// 맡길 일의 저장 범위·기한·옵션, ID만 묻기, 쓰는 중인 글, 답의 덧붙임, 기한 지남 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentQueueCarriesScopeDeadlineProgressAndMeta()
+        {
+            var services = new GameObject("AgentRuntimeServices");
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-runtime-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19976;
+                bridge.MaxRequestBytes = 1048576;
+                yield return null;
+
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                const string pending = GameRuntimeAgentQueue.PendingCommand;
+                const string submit = GameRuntimeAgentQueue.SubmitCommand;
+                const string progress = GameRuntimeAgentQueue.ProgressCommand;
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
+                var progressList = new List<string>();
+                string json = null;
+
+                // 칸을 주지 않은 일: 기존 칸은 그대로, 새 칸은 빈 값
+                Assert.That(queue.TryEnqueue("gm", "옛 모양", replyList.Add,
+                    out string plainId, out string error), Is.True, error);
+                yield return PostRpc(descriptor, Rpc(pending), value => json = value);
+                StringAssert.Contains(
+                    $"{{\"requestId\":\"{plainId}\",\"kind\":\"gm\",\"content\":\"옛 모양\"," +
+                    "\"scope\":\"\",\"deadlineUnixMs\":0,\"options\":\"\"}",
+                    json);
+
+                // 세 칸이 그대로 실려 나감
+                const string options = "{\"model\":\"m1\",\"conversation\":\"main\"}";
+                long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Assert.That(queue.TryEnqueue(
+                    new GameRuntimeAgentQueue.AgentRequest
+                    {
+                        Kind = "gm",
+                        Content = "새 모양",
+                        Scope = "scenario/slot_1/run_a",
+                        TimeoutSeconds = 30f,
+                        Options = options,
+                        OnProgress = progressList.Add
+                    },
+                    replyList.Add, out string fullId, out error), Is.True, error);
+                long after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                yield return PostRpc(descriptor, Rpc(pending), value => json = value);
+                AgentPendingResponse listed = JsonUtility.FromJson<AgentPendingResponse>(json);
+                Assert.That(listed.ok, Is.True, json);
+                Assert.That(listed.result.requests.Length, Is.EqualTo(2));
+                Assert.That(listed.result.requests[0].requestId, Is.EqualTo(plainId));
+                AgentPendingItem item = listed.result.requests[1];
+                Assert.That(item.requestId, Is.EqualTo(fullId));
+                Assert.That(item.content, Is.EqualTo("새 모양"));
+                Assert.That(item.scope, Is.EqualTo("scenario/slot_1/run_a"));
+                Assert.That(item.options, Is.EqualTo(options));
+                Assert.That(item.deadlineUnixMs, Is.InRange(before + 30000, after + 30000));
+
+                // ID만 묻기
+                yield return PostRpc(descriptor, Rpc(pending, "\"idsOnly\":true"), value => json = value);
+                StringAssert.Contains($"\"requestIds\":[\"{plainId}\",\"{fullId}\"]", json);
+                StringAssert.DoesNotContain("새 모양", json);
+                StringAssert.DoesNotContain("\"requests\"", json);
+
+                // 쓰는 중인 글
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{fullId}\",\"text\":\"쓰는 \""), value => json = value);
+                StringAssert.Contains("\"accepted\":true", json);
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{fullId}\",\"text\":\"쓰는 중\""), value => json = value);
+                Assert.That(progressList, Is.EqualTo(new[] { "쓰는 ", "쓰는 중" }));
+
+                // 받을 곳을 주지 않은 일의 글은 받아 주고 버림
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{plainId}\",\"text\":\"글\""), value => json = value);
+                StringAssert.Contains("\"accepted\":true", json);
+                Assert.That(progressList.Count, Is.EqualTo(2));
+
+                // 글과 덧붙임의 크기 상한
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{fullId}\",\"text\":\"{new string('a', 200001)}\""),
+                    value => json = value);
+                StringAssert.Contains("invalid_request", json);
+                Assert.That(progressList.Count, Is.EqualTo(2));
+                yield return PostRpc(descriptor,
+                    Rpc(submit, $"\"requestId\":\"{fullId}\",\"result\":\"답\",\"meta\":\"{new string('m', 20001)}\""),
+                    value => json = value);
+                StringAssert.Contains("invalid_request", json);
+                Assert.That(replyList.Count, Is.EqualTo(0));
+                Assert.That(queue.PendingCount, Is.EqualTo(2));
+
+                // 답의 덧붙임
+                yield return PostRpc(descriptor,
+                    Rpc(submit, $"\"requestId\":\"{fullId}\",\"result\":\"답\",\"meta\":\"{{\\\"model\\\":\\\"m1\\\"}}\""),
+                    value => json = value);
+                StringAssert.Contains("\"accepted\":true", json);
+                Assert.That(replyList.Count, Is.EqualTo(1));
+                Assert.That(replyList[0].Result, Is.EqualTo("답"));
+                Assert.That(replyList[0].Meta, Is.EqualTo("{\"model\":\"m1\"}"));
+
+                // 닫힌 일의 글은 버림
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{fullId}\",\"text\":\"늦은 글\""), value => json = value);
+                StringAssert.Contains("request_not_found", json);
+                Assert.That(progressList.Count, Is.EqualTo(2));
+
+                // 덧붙임 없는 답
+                yield return PostRpc(descriptor,
+                    Rpc(submit, $"\"requestId\":\"{plainId}\",\"result\":\"답\""), value => json = value);
+                Assert.That(replyList.Count, Is.EqualTo(2));
+                Assert.That(replyList[1].Meta, Is.Empty);
+
+                // 글을 받다 예외가 나도 일은 열려 있음
+                Assert.That(queue.TryEnqueue(
+                    new GameRuntimeAgentQueue.AgentRequest
+                    {
+                        Kind = "gm",
+                        Content = "받다가 던지는 일",
+                        OnProgress = _ => throw new InvalidOperationException("progress")
+                    },
+                    replyList.Add, out string throwingId, out error), Is.True, error);
+                LogAssert.Expect(LogType.Exception,
+                    new System.Text.RegularExpressions.Regex("InvalidOperationException"));
+                yield return PostRpc(descriptor,
+                    Rpc(progress, $"\"requestId\":\"{throwingId}\",\"text\":\"글\""), value => json = value);
+                StringAssert.Contains("progress_handler_failed", json);
+                Assert.That(queue.PendingCount, Is.EqualTo(1));
+                Assert.That(queue.Cancel(throwingId), Is.True);
+
+                // 쌓을 때 거절되는 값
+                var bad = new GameRuntimeAgentQueue.AgentRequest { Kind = "gm", Content = "x" };
+                bad.Scope = new string('s', 261);
+                Assert.That(queue.TryEnqueue(bad, replyList.Add, out _, out error), Is.False);
+                StringAssert.Contains("scope", error);
+                bad.Scope = new string('s', 260);
+                bad.Options = new string('o', 200001);
+                Assert.That(queue.TryEnqueue(bad, replyList.Add, out _, out error), Is.False);
+                StringAssert.Contains("options", error);
+                bad.Options = string.Empty;
+                foreach (float timeout in new[] { -1f, float.NaN, float.PositiveInfinity })
+                {
+                    bad.TimeoutSeconds = timeout;
+                    Assert.That(queue.TryEnqueue(bad, replyList.Add, out _, out error), Is.False);
+                    StringAssert.Contains("timeoutSeconds", error);
+                }
+                Assert.That(queue.PendingCount, Is.EqualTo(0));
+
+                // 기한이 지나면 대기 목록이 스스로 닫음
+                Assert.That(queue.TryEnqueue(
+                    new GameRuntimeAgentQueue.AgentRequest
+                    {
+                        Kind = "gm",
+                        Content = "기한 있는 일",
+                        TimeoutSeconds = 0.3f
+                    },
+                    replyList.Add, out string timedId, out error), Is.True, error);
+                Assert.That(queue.TryEnqueue("gm", "기한 없는 일", replyList.Add,
+                    out string openId, out error), Is.True, error);
+                float waitStarted = Time.realtimeSinceStartup;
+                while (replyList.Count < 3 && Time.realtimeSinceStartup - waitStarted < 5f)
+                {
+                    yield return null;
+                }
+
+                Assert.That(replyList.Count, Is.EqualTo(3));
+                Assert.That(Time.realtimeSinceStartup - waitStarted, Is.GreaterThan(0.25f));
+                Assert.That(replyList[2].RequestId, Is.EqualTo(timedId));
+                Assert.That(replyList[2].Success, Is.False);
+                Assert.That(replyList[2].Code, Is.EqualTo(GameRuntimeAgentQueue.DeadlineCode));
+                yield return PostRpc(descriptor,
+                    Rpc(submit, $"\"requestId\":\"{timedId}\",\"result\":\"늦은 답\""), value => json = value);
+                StringAssert.Contains("request_not_found", json);
+                yield return PostRpc(descriptor, Rpc(pending, "\"idsOnly\":true"), value => json = value);
+                StringAssert.Contains($"\"requestIds\":[\"{openId}\"]", json);
+                Assert.That(queue.Cancel(openId), Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(services);
+            }
+            yield return null;
+        }
+
+        [Serializable]
         private sealed class DeferredValue
         {
             public string value;

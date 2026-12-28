@@ -170,12 +170,13 @@ An optional component that lets the game hand work to an AI and get the answer b
 ```text
 game code ─ TryEnqueue ─▶ queue ◀─ runtime_agent_pending ─ outside
 game code ◀─ onReply ──── queue ◀─ runtime_agent_submit · runtime_agent_fail ─ outside
+game code ◀─ OnProgress ─ queue ◀─ runtime_agent_progress ─ outside
 ```
 
 Setup:
 
-1. Add `GameRuntimeAgentQueue` to the bridge object. Without it the three commands are not registered and the bridge behaves as before. If a command name is already taken, the existing owner stays and this whole set is skipped.
-2. Add the three tools in `runtime-agent.tools.json` to the manifest the host reads. The host reads one manifest file, so merge the `tools` arrays into one file.
+1. Add `GameRuntimeAgentQueue` to the bridge object. Without it the four commands are not registered and the bridge behaves as before. If a command name is already taken, the existing owner stays and this whole set is skipped.
+2. Add the four tools in `runtime-agent.tools.json` to the manifest the host reads. The host reads one manifest file, so merge the `tools` arrays into one file.
 
 From game code:
 
@@ -201,20 +202,48 @@ void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
 ```
 
 - `kind` is a 1–64 character name for the sort of work. `content` is the string the AI reads. To exchange JSON, put JSON text in the string.
-- Each piece of work comes back to `onReply` exactly once: an answer, a reported failure, or a close (`agent_queue_closed`, when the component is disabled). Work withdrawn with `Cancel` does not come back.
+- Each piece of work comes back to `onReply` exactly once: an answer, a reported failure, a passed deadline (`deadline_exceeded`), or a close (`agent_queue_closed`, when the component is disabled). Work withdrawn with `Cancel` does not come back.
 - Defaults: 64 waiting pieces of work, 200,000 characters of content each. Change them in the Inspector or through the properties.
-- There is no time limit on waiting. When an answer is late, the game withdraws the work with `Cancel` and decides what to do instead.
+- Without a deadline there is no time limit on waiting. When an answer is late, the game withdraws the work with `Cancel` and decides what to do instead.
 - Call `TryEnqueue` and `Cancel` on the Unity main thread.
+
+Use `AgentRequest` when the work needs a storage scope, a deadline, options, or the text being written. With only `Kind` and `Content` set it behaves exactly like the short form above.
+
+```csharp
+var request = new GameRuntimeAgentQueue.AgentRequest
+{
+    Kind = "gm.scene",
+    Content = promptText,
+    Scope = "scenario/slot_1/run_a",
+    TimeoutSeconds = 120f,
+    Options = "{\"model\":\"…\"}",
+    OnProgress = textSoFar => preview.text = textSoFar
+};
+queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
+```
+
+| Field | Meaning | Limit |
+|---|---|---|
+| `Scope` | Storage scope that keeps conversations and records apart. The outside program interprets it | 260 characters |
+| `TimeoutSeconds` | Seconds to wait for an answer. After that the queue closes the work itself with `deadline_exceeded`, even if the outside program has stopped | 0 or more. 0 means no deadline |
+| `Options` | JSON text with options for this piece of work only. The queue does not read it and passes it on as is | 200,000 characters |
+| `OnProgress` | Called on the main thread each time text being written arrives. The text is everything written so far | |
+
+- If the answer came with `meta`, `reply.Meta` holds it as JSON text. Otherwise it is an empty string.
+- The deadline is measured in real time. It passes even when `Time.timeScale` is 0.
 
 | Tool | Example arguments | Behavior |
 |---|---|---|
-| `runtime_agent_pending` | `{}` or `{"limit":1}` | Returns open work, oldest first. 8 by default, 64 at most. Taking work does not remove it |
-| `runtime_agent_submit` | `{"requestId":"…","result":"…"}` | Puts the answer in and closes that work |
+| `runtime_agent_pending` | `{}`, `{"limit":1}`, `{"idsOnly":true}` | Returns open work, oldest first. 8 by default, 64 at most. Taking work does not remove it. With `idsOnly` it returns only the IDs of open work |
+| `runtime_agent_progress` | `{"requestId":"…","text":"…"}` | Reports the text being written (everything so far, up to 200,000 characters). The work stays open |
+| `runtime_agent_submit` | `{"requestId":"…","result":"…"}`, optionally with `"meta":"{…}"` | Puts the answer in and closes that work. `meta` is JSON text attached to the answer (up to 20,000 characters) |
 | `runtime_agent_fail` | `{"requestId":"…","code":"provider_failed","message":"…"}` | Reports that the work could not be done and closes it |
 
-- `runtime_agent_pending` answers with `{"requests":[{"requestId":"…","kind":"…","content":"…"}],"remaining":0}`. One answer carries at most 400,000 characters of content, and always the oldest piece. `remaining` counts what did not fit.
+- `runtime_agent_pending` answers with `{"requests":[{"requestId":"…","kind":"…","content":"…","scope":"…","deadlineUnixMs":0,"options":"…"}],"remaining":0}`. Fields the game did not set are an empty string and 0. `deadlineUnixMs` is the deadline in milliseconds since 1970 UTC. One answer carries at most 400,000 characters of content and options together, and always the oldest piece. `remaining` counts what did not fit.
+- With `idsOnly` the answer is `{"requestIds":["…"]}` and lists all open work. Use it to check that the work in progress is still open.
+- `runtime_agent_progress` for closed work gets `request_not_found`. If the game throws while receiving the text, the caller gets `progress_handler_failed` and the work stays open.
 - The same work can be taken more than once. The side that takes it should remember the `requestId` it is working on. Only the first close is accepted; later ones get `request_not_found`.
-- An answer must fit the bridge's request size limit (`MaxRequestBytes`, 65,536 bytes by default).
+- An answer and the text being written must fit the bridge's request size limit (`MaxRequestBytes`, 65,536 bytes by default).
 - `unknown_command` means the component is missing or its registration was skipped. If the game throws while handling an answer, the caller gets `reply_handler_failed` and the work stays closed.
 
 ## Boundaries

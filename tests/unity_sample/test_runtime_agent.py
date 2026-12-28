@@ -19,7 +19,8 @@ from parity.fake_runtime import FakeRuntime, ok_reply
 from parity.harness import HostProcess, base_env, call, native_executable, write_json
 
 MANIFEST = UNITY / "runtime-agent.tools.json"
-SUFFIXES = ("pending", "submit", "fail")
+SUFFIXES = ("pending", "submit", "fail", "progress")
+FIELD_TYPES = {"integer": "int", "boolean": "bool", "string": "string"}
 
 
 def tools() -> dict[str, dict]:
@@ -43,7 +44,7 @@ class RuntimeAgentManifestTests(unittest.TestCase):
         for tool in tools().values():
             for name, schema in tool["inputSchema"]["properties"].items():
                 with self.subTest(tool=tool["name"], field=name):
-                    kind = "int" if schema["type"] == "integer" else "string"
+                    kind = FIELD_TYPES[schema["type"]]
                     self.assertIn(f"public {kind} {name} =", source)
 
 
@@ -89,7 +90,11 @@ class RuntimeAgentHostTests(unittest.TestCase):
         for suffix, args, result in [
             ("pending", {}, pending),
             ("pending", {"limit": 64}, pending),
+            ("pending", {"idsOnly": True}, {"requestIds": ["a1"]}),
             ("submit", dict(requestId="a1", result='{"narration":"답"}'), {"accepted": True, "remaining": 0}),
+            ("submit", dict(requestId="a1", result="답", meta='{"model":"m1"}'), {"accepted": True, "remaining": 0}),
+            ("progress", dict(requestId="a1", text="쓰는 중"), {"accepted": True, "remaining": 1}),
+            ("progress", dict(requestId="a1", text=""), {"accepted": True, "remaining": 1}),
             ("fail", dict(requestId="a1", code="provider_failed"), {"accepted": True, "remaining": 0}),
             ("fail", dict(requestId="a1", code="provider_failed", message=""), {"accepted": True, "remaining": 0}),
         ]:
@@ -112,6 +117,13 @@ class RuntimeAgentHostTests(unittest.TestCase):
             ("pending", {"limit": 65}),
             ("pending", {"limit": "8"}),
             ("pending", {"kind": "gm"}),
+            ("pending", {"idsOnly": "true"}),
+            ("submit", dict(requestId="a1", result="답", meta={"model": "m1"})),
+            ("submit", dict(requestId="a1", result="답", meta="m" * 20001)),
+            ("progress", dict(requestId="a1")),
+            ("progress", dict(text="글")),
+            ("progress", dict(requestId="a1", text="a" * 200001)),
+            ("progress", dict(requestId="a1", text="글", result="답")),
             ("submit", dict(requestId="a1")),
             ("submit", dict(result="답")),
             ("submit", dict(requestId="", result="답")),

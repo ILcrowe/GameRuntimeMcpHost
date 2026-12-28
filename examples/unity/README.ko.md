@@ -198,12 +198,13 @@ game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game
 ```text
 게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ runtime_agent_pending ─ 바깥
 게임 코드 ◀─ onReply ──── 대기 목록 ◀─ runtime_agent_submit · runtime_agent_fail ─ 바깥
+게임 코드 ◀─ OnProgress ─ 대기 목록 ◀─ runtime_agent_progress ─ 바깥
 ```
 
 ### 붙이는 방법
 
-1. 브리지 오브젝트에 `GameRuntimeAgentQueue`를 추가합니다. 추가하지 않으면 세 명령은 등록되지 않고 브리지 동작도 그대로입니다. 등록 충돌이 있으면 기존 소유자를 유지하고 이 묶음 전체를 건너뜁니다.
-2. 호스트 명세에 `runtime-agent.tools.json`의 도구 세 개를 더합니다. 합치는 방법은 [기존 진단 도구와 함께 사용](#기존-진단-도구와-함께-사용)과 같습니다.
+1. 브리지 오브젝트에 `GameRuntimeAgentQueue`를 추가합니다. 추가하지 않으면 네 명령은 등록되지 않고 브리지 동작도 그대로입니다. 등록 충돌이 있으면 기존 소유자를 유지하고 이 묶음 전체를 건너뜁니다.
+2. 호스트 명세에 `runtime-agent.tools.json`의 도구 네 개를 더합니다. 합치는 방법은 [기존 진단 도구와 함께 사용](#기존-진단-도구와-함께-사용)과 같습니다.
 
 ### 게임 코드에서 맡기기
 
@@ -229,22 +230,50 @@ void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
 ```
 
 - `kind`는 일의 종류를 가르는 1~64자 이름이고 `content`는 AI가 읽을 문자열입니다. JSON으로 주고받으려면 JSON 글을 문자열로 넣습니다.
-- 맡긴 일은 답, 실패 보고, 닫힘(`agent_queue_closed`, 구성 요소가 꺼질 때) 가운데 하나로 한 번만 `onReply`에 돌아옵니다. `Cancel`로 거둔 일은 돌아오지 않습니다.
+- 맡긴 일은 답, 실패 보고, 기한 지남(`deadline_exceeded`), 닫힘(`agent_queue_closed`, 구성 요소가 꺼질 때) 가운데 하나로 한 번만 `onReply`에 돌아옵니다. `Cancel`로 거둔 일은 돌아오지 않습니다.
 - 기다릴 수 있는 일은 기본 64건, 내용은 한 건에 200,000자까지입니다. Inspector와 속성에서 바꿉니다.
-- 기다리는 시간 제한은 없습니다. 답이 늦을 때는 게임이 `Cancel`로 거두고 대신할 방법을 정합니다.
+- 기한을 주지 않으면 기다리는 시간 제한은 없습니다. 답이 늦을 때는 게임이 `Cancel`로 거두고 대신할 방법을 정합니다.
 - `TryEnqueue`와 `Cancel`은 Unity 메인 스레드에서 부릅니다.
+
+저장 범위, 기한, 옵션, 쓰는 중인 글이 필요하면 `AgentRequest`로 맡깁니다. `Kind`와 `Content`만 채우면 위의 짧은 모양과 똑같이 동작합니다.
+
+```csharp
+var request = new GameRuntimeAgentQueue.AgentRequest
+{
+    Kind = "gm.scene",
+    Content = promptText,
+    Scope = "scenario/slot_1/run_a",
+    TimeoutSeconds = 120f,
+    Options = "{\"model\":\"…\"}",
+    OnProgress = textSoFar => preview.text = textSoFar
+};
+queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
+```
+
+| 칸 | 뜻 | 제한 |
+|---|---|---|
+| `Scope` | 대화와 기록을 나눠 둘 저장 범위. 바깥 프로그램이 해석 | 260자 |
+| `TimeoutSeconds` | 답을 기다릴 시간(초). 지나면 대기 목록이 스스로 `deadline_exceeded`로 닫음. 바깥 프로그램이 멈춰 있어도 닫힘 | 0 이상. 0은 기한 없음 |
+| `Options` | 이 일에만 쓰는 옵션을 적은 JSON 글. 대기 목록은 내용을 읽지 않고 그대로 전달 | 200,000자 |
+| `OnProgress` | 답을 쓰는 중인 글이 올 때마다 메인 스레드에서 불림. 받는 글은 지금까지 쓴 전체 | |
+
+- 답에 덧붙임(`meta`)이 왔으면 `reply.Meta`에 JSON 글로 들어 있습니다. 없으면 빈 문자열입니다.
+- 기한은 실제 시간으로 잽니다. `Time.timeScale`을 0으로 두어도 지나갑니다.
 
 ### 바깥에서 부르는 도구
 
 | 도구 | 인자 예시 | 동작 |
 |---|---|---|
-| `runtime_agent_pending` | `{}` 또는 `{"limit":1}` | 닫히지 않은 일을 오래된 순서로 반환. 기본 8건, 최대 64건. 가져가도 목록에서 빠지지 않음 |
-| `runtime_agent_submit` | `{"requestId":"…","result":"…"}` | 답을 넣고 그 일을 닫음 |
+| `runtime_agent_pending` | `{}`, `{"limit":1}`, `{"idsOnly":true}` | 닫히지 않은 일을 오래된 순서로 반환. 기본 8건, 최대 64건. 가져가도 목록에서 빠지지 않음. `idsOnly`면 열려 있는 일의 ID만 반환 |
+| `runtime_agent_progress` | `{"requestId":"…","text":"…"}` | 쓰는 중인 글(지금까지 쓴 전체, 200,000자까지)을 알림. 일은 닫히지 않음 |
+| `runtime_agent_submit` | `{"requestId":"…","result":"…"}` 또는 `"meta":"{…}"` 추가 | 답을 넣고 그 일을 닫음. `meta`는 답에 덧붙이는 JSON 글(20,000자까지) |
 | `runtime_agent_fail` | `{"requestId":"…","code":"provider_failed","message":"…"}` | 해내지 못했다고 알리고 그 일을 닫음 |
 
-- `runtime_agent_pending`의 답은 `{"requests":[{"requestId":"…","kind":"…","content":"…"}],"remaining":0}` 모양입니다. 한 번의 답에 담는 내용은 400,000자까지이고 가장 오래된 한 건은 늘 담습니다. 담지 못한 건수가 `remaining`입니다.
+- `runtime_agent_pending`의 답은 `{"requests":[{"requestId":"…","kind":"…","content":"…","scope":"…","deadlineUnixMs":0,"options":"…"}],"remaining":0}` 모양입니다. 게임이 주지 않은 칸은 빈 문자열과 0입니다. `deadlineUnixMs`는 기한을 UTC 1970년부터의 밀리초로 적은 값입니다. 한 번의 답에 담는 내용과 옵션은 합쳐 400,000자까지이고 가장 오래된 한 건은 늘 담습니다. 담지 못한 건수가 `remaining`입니다.
+- `idsOnly`의 답은 `{"requestIds":["…"]}`이고 열려 있는 일을 모두 담습니다. 처리 중인 일이 아직 열려 있는지 확인할 때 씁니다.
+- 닫힌 일에 보낸 `runtime_agent_progress`는 `request_not_found`입니다. 게임이 글을 받다 예외를 내면 `progress_handler_failed`가 돌아오고 그 일은 열린 채로 남습니다.
 - 같은 일을 여러 번 가져갈 수 있습니다. 가져간 쪽이 처리 중인 `requestId`를 기억해 두 번 처리하지 않게 합니다. 먼저 닫은 쪽만 받아들여지고 그 뒤의 답은 `request_not_found`입니다.
-- 답의 길이는 브리지의 요청 크기 제한(`MaxRequestBytes`, 기본 65,536바이트) 안이어야 합니다.
+- 답과 쓰는 중인 글의 길이는 브리지의 요청 크기 제한(`MaxRequestBytes`, 기본 65,536바이트) 안이어야 합니다.
 - `unknown_command`이면 구성 요소 추가와 등록 충돌을 확인합니다. 게임이 답을 처리하다 예외를 내면 `reply_handler_failed`가 돌아오고 그 일은 닫힌 채로 남습니다.
 
 ## Codex MCP 등록

@@ -5,11 +5,12 @@
     {
       "name": "runtime_agent_pending",
       "command": "runtime.agent.pending",
-      "description": "게임이 AI에게 맡긴 일 가운데 아직 닫히지 않은 것을 오래된 순서로 돌려줍니다. 가져가도 목록에서 빠지지 않으며 runtime_agent_submit이나 runtime_agent_fail로 닫아야 빠집니다. remaining은 이번 답에 담지 못한 건수입니다.",
+      "description": "게임이 AI에게 맡긴 일 가운데 아직 닫히지 않은 것을 오래된 순서로 돌려줍니다. 가져가도 목록에서 빠지지 않으며 runtime_agent_submit이나 runtime_agent_fail로 닫아야 빠집니다. remaining은 이번 답에 담지 못한 건수입니다. 일마다 scope(저장 범위), deadlineUnixMs(기한, 없으면 0), options(이 일에만 쓰는 옵션 JSON 글)가 함께 옵니다. idsOnly가 참이면 내용 없이 열려 있는 일의 requestIds만 돌려줍니다.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 8}
+          "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 8},
+          "idsOnly": {"type": "boolean", "default": false}
         },
         "additionalProperties": false
       }
@@ -17,12 +18,13 @@
     {
       "name": "runtime_agent_submit",
       "command": "runtime.agent.submit",
-      "description": "맡은 일의 답을 게임에 넣고 그 일을 닫습니다. result는 게임이 정한 형식의 문자열입니다. 이미 닫혔거나 게임이 거둔 일이면 request_not_found 오류가 납니다.",
+      "description": "맡은 일의 답을 게임에 넣고 그 일을 닫습니다. result는 게임이 정한 형식의 문자열입니다. meta에는 답에 덧붙일 정보(쓰인 모델 등)를 JSON 글로 적을 수 있습니다. 이미 닫혔거나 게임이 거둔 일이면 request_not_found 오류가 납니다.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "requestId": {"type": "string", "minLength": 1, "maxLength": 64},
-          "result": {"type": "string", "minLength": 1}
+          "result": {"type": "string", "minLength": 1},
+          "meta": {"type": "string", "maxLength": 20000}
         },
         "required": ["requestId", "result"],
         "additionalProperties": false
@@ -40,6 +42,20 @@
           "message": {"type": "string", "maxLength": 2000}
         },
         "required": ["requestId", "code"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "runtime_agent_progress",
+      "command": "runtime.agent.progress",
+      "description": "맡은 일의 답을 쓰는 중일 때 지금까지 쓴 글 전체를 게임에 알립니다. 일은 닫히지 않습니다. 이미 닫혔거나 게임이 거둔 일이면 request_not_found 오류가 나므로 그 일을 그만두면 됩니다.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": {"type": "string", "minLength": 1, "maxLength": 64},
+          "text": {"type": "string", "maxLength": 200000}
+        },
+        "required": ["requestId", "text"],
         "additionalProperties": false
       }
     }
