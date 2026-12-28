@@ -765,14 +765,14 @@ mod tests {
         )
     }
 
-    fn narration(number: u32) -> String {
-        format!("{{\"narration\":\"response {number}\"}}")
+    fn answer_text(number: u32) -> String {
+        format!("{{\"answer\":\"response {number}\"}}")
     }
 
     /// 턴 하나: 시작을 받고, 답 글과 끝 알림을 보낸다. 답은 `response N`이다.
     fn turn(thread: &str, number: u32) -> String {
         let id = format!("turn-{number}");
-        turn_start(thread, &id) + &agent_message(&narration(number)) + &turn_completed(&id)
+        turn_start(thread, &id) + &agent_message(&answer_text(number)) + &turn_completed(&id)
     }
 
     fn schema() -> Dict {
@@ -1018,7 +1018,7 @@ mod tests {
         assert_eq!(
             text(&records[1]).split_once(",\"type\"").unwrap().1,
             ":\"utility-turn\",\"provider\":\"codex\",\"providerSessionId\":\"thr-utility-2\",\"payload\":\
-             {\"user\":\"climb\",\"assistant\":{\"narration\":\"response 2\"},\"turnId\":\"turn-2\",\"channel\":\"action-interpreter\"}}"
+             {\"user\":\"climb\",\"assistant\":{\"answer\":\"response 2\"},\"turnId\":\"turn-2\",\"channel\":\"action-interpreter\"}}"
         );
     }
 
@@ -1108,21 +1108,21 @@ mod tests {
         let script = HELLO.to_string()
             + &thread("thr-current")
             + "expect \"method\":\"turn/start\"\n"
-            + &delta("thr-current", "old-turn", "{\"narration\":\"STALE\"}")
-            + &delta("thr-current", "turn-1", "{\"narration\":\"current\"")
+            + &delta("thr-current", "old-turn", "{\"answer\":\"STALE\"}")
+            + &delta("thr-current", "turn-1", "{\"answer\":\"current\"")
             + "send {\"id\":{id},\"result\":{\"turn\":{\"id\":\"turn-1\"}}}\n"
             + &delta("thr-current", "old-turn", "LATE STALE")
             + &delta("other-thread", "turn-1", "FOREIGN")
             + "send {\"method\":\"item/reasoning/textDelta\",\"params\":{\"threadId\":\"thr-current\",\"turnId\":\"turn-1\",\"delta\":\"PRIVATE\"}}\n"
-            + &agent_message(&narration(1))
+            + &agent_message(&answer_text(1))
             + &turn_completed("turn-1")
             + END;
         let stage = Stage::new("codex preview", &script);
         let mut session = stage.session(CodexOptions::default());
         let seen = watch(&mut session);
         let result = session.generate("conversation", &schema(), "gpt-test", "low").unwrap();
-        assert_eq!(*seen.borrow(), ["{\"narration\":\"current\"", "{\"narration\":\"response 1\"}"]);
-        assert_eq!(text(&result), "{\"narration\":\"response 1\"}");
+        assert_eq!(*seen.borrow(), ["{\"answer\":\"current\"", "{\"answer\":\"response 1\"}"]);
+        assert_eq!(text(&result), "{\"answer\":\"response 1\"}");
     }
 
     // test_public_observer_excludes_utility_and_cannot_break_generation
@@ -1139,10 +1139,10 @@ mod tests {
         let mut session = stage.session(CodexOptions::default());
         let seen = watch(&mut session);
         session.generate("conversation", &schema(), "gpt-test", "low").unwrap();
-        assert_eq!(*seen.borrow(), ["{\"narration\":\"response 1\"}"]);
+        assert_eq!(*seen.borrow(), ["{\"answer\":\"response 1\"}"]);
         session.generate_utility("action-interpreter", "check", &schema(), "gpt-test", "low").unwrap();
         assert_eq!(seen.borrow().len(), 1);
-        assert_eq!(text(&session.generate("conversation again", &schema(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 3\"}");
+        assert_eq!(text(&session.generate("conversation again", &schema(), "gpt-test", "low").unwrap()), "{\"answer\":\"response 3\"}");
         assert_eq!(seen.borrow().len(), 2);
     }
 
@@ -1153,7 +1153,7 @@ mod tests {
         let stage = Stage::new("codex profile", &script);
         stage.store_id("thr-saved-conversation");
         let mut session = stage.session(CodexOptions {
-            base_instructions: Some("Game narrator".to_string()),
+            base_instructions: Some("Game instructions".to_string()),
             thread_config: dict([("skills.include_instructions", Val::Bool(false)), ("model_reasoning_effort", Val::str("high"))]),
             ..CodexOptions::default()
         });
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(opened.iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(), ["thread/resume", "thread/start"]);
         assert_eq!(field(&opened[0].1, "threadId"), "thr-saved-conversation");
         for (_, params) in &opened {
-            assert_eq!(field(params, "baseInstructions"), "Game narrator");
+            assert_eq!(field(params, "baseInstructions"), "Game instructions");
             assert_eq!(text(nested(params, "config").unwrap()), "{\"skills.include_instructions\":false,\"model_reasoning_effort\":\"low\"}");
             assert_eq!((field(params, "sandbox"), field(params, "approvalPolicy")), ("read-only".to_string(), "never".to_string()));
         }
@@ -1238,12 +1238,12 @@ mod tests {
         let script = HELLO.to_string()
             + &thread("thr-current")
             + &reply("turn/start", "\"model\":\"requested-model\"", "{\"turn\":{\"id\":\"turn-1\",\"model\":\"reported-model\"}}")
-            + &agent_message(&narration(1))
+            + &agent_message(&answer_text(1))
             + &turn_completed("turn-1")
             + &thread("thr-utility-2")
             + &turn("thr-utility-2", 2)
             + &turn_start("thr-current", "turn-3")
-            + &agent_message(&narration(3))
+            + &agent_message(&answer_text(3))
             + "send {\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"turn-3\",\"status\":\"completed\",\"model\":\"finished-model\"}}}\n"
             + END;
         let stage = Stage::new("codex model", &script);
@@ -1263,8 +1263,8 @@ mod tests {
     fn two_primary_turns_reuse_one_thread() {
         let stage = Stage::new("codex two turns", &(HELLO.to_string() + &thread("thr-current") + &turn("thr-current", 1) + &turn("thr-current", 2) + END));
         let mut session = stage.session(CodexOptions { timeout_seconds: 30, ..CodexOptions::default() });
-        assert_eq!(text(&session.generate("first", &schema(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 1\"}");
-        assert_eq!(text(&session.generate("second", &schema(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 2\"}");
+        assert_eq!(text(&session.generate("first", &schema(), "gpt-test", "low").unwrap()), "{\"answer\":\"response 1\"}");
+        assert_eq!(text(&session.generate("second", &schema(), "gpt-test", "low").unwrap()), "{\"answer\":\"response 2\"}");
         let starts = stage.params("thread/start");
         assert_eq!(starts.len(), 1);
         assert_eq!(field(&starts[0], "sandbox"), "read-only");
@@ -1282,7 +1282,7 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert!(text(&records[0]).ends_with(
             ",\"type\":\"turn\",\"provider\":\"codex\",\"providerSessionId\":\"thr-current\",\"payload\":\
-             {\"user\":\"first\",\"assistant\":{\"narration\":\"response 1\"},\"turnId\":\"turn-1\"}}"
+             {\"user\":\"first\",\"assistant\":{\"answer\":\"response 1\"},\"turnId\":\"turn-1\"}}"
         ));
     }
 
@@ -1362,7 +1362,7 @@ mod tests {
         let failure = session.generate("one", &Dict::new(), "gpt-test", "low").unwrap_err();
         assert!(failure.message().starts_with("codex-app-server exited with code 3"), "{failure:?}");
         assert_eq!(stage.params("turn/interrupt").len(), 1);
-        assert_eq!(text(&session.generate("two", &Dict::new(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 2\"}");
+        assert_eq!(text(&session.generate("two", &Dict::new(), "gpt-test", "low").unwrap()), "{\"answer\":\"response 2\"}");
         assert_eq!(stage.launches().len(), 3);
         assert_eq!(session.session_id(), "thr-current");
         let methods: Vec<String> = stage.calls().into_iter().map(|(method, _)| method).collect();

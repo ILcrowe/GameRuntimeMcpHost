@@ -1336,7 +1336,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 "send {\"id\":{id},\"result\":{\"thread\":{\"id\":\"thread-1\"}}}\n" +
                 "expect \"method\":\"turn/start\" && \"threadId\":\"thread-1\"\n" +
                 "send {\"id\":{id},\"result\":{\"turn\":{\"id\":\"turn-1\",\"model\":\"confirmed-model\"}}}\n" +
-                "send {\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"{\\\"narration\\\":\\\"게임에 돌아갈 답\\\"}\"}}}\n" +
+                "send {\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"{\\\"answer\\\":\\\"게임에 돌아갈 답\\\"}\"}}}\n" +
                 "send {\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"turn-1\",\"status\":\"completed\"}}}\n" +
                 "wait-eof\n",
                 new UTF8Encoding(false));
@@ -1379,7 +1379,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 Assert.That(replyList[0].Success, Is.True, $"{replyList[0].Code}: {replyList[0].Message}");
                 // exe는 AI의 답에서 JSON 객체 하나를 꺼내 그 글을 돌려줌
                 Assert.That(
-                    JsonUtility.FromJson<NarrationResult>(replyList[0].Result).narration,
+                    JsonUtility.FromJson<AnswerResult>(replyList[0].Result).answer,
                     Is.EqualTo("게임에 돌아갈 답"));
                 StringAssert.Contains("codex", replyList[0].Meta);
                 StringAssert.Contains("thread-1", replyList[0].Meta);
@@ -1416,9 +1416,9 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         }
 
         [Serializable]
-        private sealed class NarrationResult
+        private sealed class AnswerResult
         {
-            public string narration;
+            public string answer;
         }
 
         private static string RequireProgram(string variable)

@@ -282,14 +282,14 @@ fn interrupted(turn: &str) -> String {
     reply("turn/interrupt", &format!("\"turnId\":\"{turn}\""), "{}")
 }
 
-fn narration(number: u32) -> String {
-    format!("{{\"narration\":\"response {number}\"}}")
+fn answer_text(number: u32) -> String {
+    format!("{{\"answer\":\"response {number}\"}}")
 }
 
 /// 턴 하나: 시작을 받고, 답 글과 끝 알림을 보낸다. 답은 `response N`이다.
 fn turn(thread: &str, number: u32) -> String {
     let id = format!("turn-{number}");
-    turn_start(thread, &id) + &agent_message(&narration(number)) + &turn_completed(&id)
+    turn_start(thread, &id) + &agent_message(&answer_text(number)) + &turn_completed(&id)
 }
 
 // ---------------------------------------------------------------- 무대
@@ -492,7 +492,7 @@ fn grok_prompt(id: &str, number: u32) -> String {
         "expect \"method\":\"session/prompt\" && \"sessionId\":\"{id}\"\n\
          send {{\"method\":\"session/update\",\"params\":{{\"sessionId\":\"{id}\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"text\":{}}}}}}}}}\n\
          send {{\"id\":{{id}},\"result\":{{\"stopReason\":\"end_turn\"}}}}\n",
-        quote(&narration(number))
+        quote(&answer_text(number))
     )
 }
 
@@ -603,7 +603,7 @@ fn grok_answers_only_after_proof_that_its_limits_hold() {
         let board = stage.game.board();
         assert_eq!(board.failed.len(), 1, "{:?}\n{}", board.failed, stage.received());
         let (id, result, meta) = &board.submitted[0];
-        assert_eq!((id.as_str(), result.as_str()), ("req-2", narration(1).as_str()));
+        assert_eq!((id.as_str(), result.as_str()), ("req-2", answer_text(1).as_str()));
         let meta = parse(meta);
         assert_eq!((meta.get("provider").text(), meta.get("conversation").text(), meta.get("sessionId").text()), ("grok", "primary", "s1"));
     }
@@ -616,9 +616,9 @@ fn grok_answers_only_after_proof_that_its_limits_hold() {
     stage.game.wait("three answers", |board| board.submitted.len() == 3);
     {
         let board = stage.game.board();
-        assert_eq!(board.submitted[1].1, narration(2));
+        assert_eq!(board.submitted[1].1, answer_text(2));
         assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "s2");
-        assert_eq!(board.submitted[2].1, narration(3));
+        assert_eq!(board.submitted[2].1, answer_text(3));
         assert_eq!(parse(&board.submitted[2].2).get("conversation").text(), "notes");
         assert_eq!(board.failed.len(), 1);
     }
@@ -653,8 +653,8 @@ fn one_request_is_carried_to_the_end() {
     let script = HELLO.to_string()
         + &thread("thr-1")
         + &turn_start("thr-1", "turn-1")
-        + &delta("thr-1", "turn-1", "{\"narr")
-        + &agent_message(&narration(1))
+        + &delta("thr-1", "turn-1", "{\"ans")
+        + &agent_message(&answer_text(1))
         + &turn_completed("turn-1")
         + END;
     let stage = Stage::new("one", &script);
@@ -666,7 +666,7 @@ fn one_request_is_carried_to_the_end() {
     {
         let board = stage.game.board();
         let (id, result, meta) = &board.submitted[0];
-        assert_eq!((id.as_str(), result.as_str()), ("req-1", "{\"narration\":\"response 1\"}"));
+        assert_eq!((id.as_str(), result.as_str()), ("req-1", "{\"answer\":\"response 1\"}"));
         let meta = parse(meta);
         assert_eq!(meta.get("provider").text(), "codex");
         assert_eq!(meta.get("conversation").text(), "primary");
@@ -675,7 +675,7 @@ fn one_request_is_carried_to_the_end() {
         assert_eq!(meta.get("model").text(), "test-model");
         assert_eq!(meta.get("confirmedModel").text(), "confirmed-model");
         assert!(board.queue.is_empty() && board.failed.is_empty());
-        assert_eq!(board.progress, [("req-1".to_string(), "{\"narr".to_string())]);
+        assert_eq!(board.progress, [("req-1".to_string(), "{\"ans".to_string())]);
         assert_eq!(board.wrong_tokens, 0);
     }
 
@@ -715,7 +715,7 @@ fn three_requests_use_one_provider_process() {
     let answers: Vec<(String, String)> = stage.game.board().submitted.iter().map(|(id, result, _)| (id.clone(), result.clone())).collect();
     assert_eq!(
         answers,
-        [("req-1".to_string(), narration(1)), ("req-2".to_string(), narration(2)), ("req-3".to_string(), narration(3))],
+        [("req-1".to_string(), answer_text(1)), ("req-2".to_string(), answer_text(2)), ("req-3".to_string(), answer_text(3))],
         "requests are answered oldest first"
     );
     assert_eq!(stage.greetings(), 1, "the provider CLI is started once and kept");
@@ -900,7 +900,7 @@ fn approval_request_is_refused() {
         + "expect \"id\":\"srv-1\" && \"decision\":\"decline\"\n"
         + "send {\"id\":\"srv-2\",\"method\":\"item/fileChange/requestApproval\",\"params\":{}}\n"
         + "expect \"id\":\"srv-2\" && \"decision\":\"decline\"\n"
-        + &agent_message(&narration(1))
+        + &agent_message(&answer_text(1))
         + &turn_completed("turn-1")
         + END;
     let stage = Stage::new("approval", &script);
@@ -957,7 +957,7 @@ fn answer_is_sent_again_instead_of_made_again_when_the_game_was_unreachable() {
     {
         let board = stage.game.board();
         assert_eq!(board.submitted.len(), 1, "{:?}", board.failed);
-        assert_eq!(board.submitted[0].1, narration(1));
+        assert_eq!(board.submitted[0].1, answer_text(1));
         assert_eq!(board.submit_attempts, 3);
     }
     assert_eq!(stage.received().matches("\"method\":\"turn/start\"").count(), 1);

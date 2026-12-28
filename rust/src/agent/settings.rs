@@ -425,7 +425,7 @@ mod tests {
     fn load(text: &str) -> Result<Settings, String> {
         let folder = TempFolder::new("agent settings");
         std::fs::create_dir_all(Path::new(&folder.path).join("schemas")).unwrap();
-        folder.write("schemas/turn.schema.json", r#"{"type":"object","required":["narration"]}"#);
+        folder.write("schemas/turn.schema.json", r#"{"type":"object","required":["answer"]}"#);
         folder.write("list.json", "[1]");
         Settings::load(Path::new(&folder.write("agent.json", text)))
     }

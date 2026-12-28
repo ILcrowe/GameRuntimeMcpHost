@@ -65,7 +65,7 @@ class FakeRpc:
     def wait_for_notification(self, predicate, timeout, notification_handler=None):
         turn_id = f"turn-{self.turn_index}"
         response = {
-            "narration": f"response {self.turn_index}",
+            "answer": f"response {self.turn_index}",
             "firstTurn": {
                 "spokenText": "",
                 "innerMonologueText": "",
@@ -277,8 +277,8 @@ class CodexPersistentSessionTests(unittest.TestCase):
                 result = super().request(method, params, timeout, notification_handler)
                 if method == "turn/start":
                     self.thread = params["threadId"]
-                    self.send(notification_handler, "old-turn", '{"narration":"STALE"}')
-                    self.send(notification_handler, "turn-1", '{"narration":"current"')
+                    self.send(notification_handler, "old-turn", '{"answer":"STALE"}')
+                    self.send(notification_handler, "turn-1", '{"answer":"current"')
                 return result
 
             def send(self, handler, turn, text, thread=None):
@@ -298,7 +298,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             session.on_primary_text = seen.append
             result = session.generate("conversation", output_schema={"type": "object"},
                                       model="gpt-test", reasoning_effort="low")
-            self.assertEqual(seen[0], '{"narration":"current"')
+            self.assertEqual(seen[0], '{"answer":"current"')
             self.assertEqual(len(seen), 2)
             self.assertEqual(json.loads(seen[-1]), result)
             self.assertFalse(any(word in text for text in seen for word in ("STALE", "FOREIGN", "PRIVATE")))
@@ -312,20 +312,20 @@ class CodexPersistentSessionTests(unittest.TestCase):
             args = dict(output_schema={"type": "object"}, model="gpt-test", reasoning_effort="low")
             session.generate("conversation", **args)
             self.assertEqual(len(seen), 1)
-            self.assertEqual(json.loads(seen[0])["narration"], "response 1")
+            self.assertEqual(json.loads(seen[0])["answer"], "response 1")
             session.generate_utility("action-interpreter", "check", **args)
             self.assertEqual(len(seen), 1)
             def broken_display(text):
                 raise RuntimeError("display unavailable")
             session.on_primary_text = broken_display
-            self.assertEqual(session.generate("conversation again", **args)["narration"], "response 3")
+            self.assertEqual(session.generate("conversation again", **args)["answer"], "response 3")
             session.close()
 
     def test_optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(module, "JsonRpcStdioClient", FakeRpc):
             original = {"skills.include_instructions": False, "model_reasoning_effort": "high"}
             session = module.CodexPersistentSession(Path(temp), command="codex",
-                base_instructions="Game narrator", thread_config=original)
+                base_instructions="Game instructions", thread_config=original)
             original["skills.include_instructions"] = True
             session.descriptor.write_id("codex", "thr-saved-conversation")
             session.start("model", "low")
@@ -335,7 +335,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             self.assertEqual([method for method, _ in starts], ["thread/resume", "thread/start"])
             self.assertEqual(starts[0][1]["threadId"], "thr-saved-conversation")
             for _, params in starts:
-                self.assertEqual(params["baseInstructions"], "Game narrator")
+                self.assertEqual(params["baseInstructions"], "Game instructions")
                 self.assertFalse(params["config"]["skills.include_instructions"])
                 self.assertEqual(params["config"]["model_reasoning_effort"], "low")
                 self.assertEqual(params["sandbox"], "read-only")

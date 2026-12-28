@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file.
   - 오류 글: `Grok cannot restore the saved session.`, `Codex resumed a different thread; stored session was preserved`
   - Python 함수: `story_runtime_profile`·`story_runtime_environment`·`verify_story_runtime_inventory` → `runtime_profile`·`runtime_environment`·`verify_runtime_inventory`
   - 문서와 설정 견본의 일 종류 예시: `gm.scene`·`gm.summary` → `turn`·`summary`
+  - 테스트가 주고받는 가짜 답의 키: `narration` → `answer`(Rust·Python·Unity 테스트)
 - Python Grok 세션에서 사용자 동의를 뺌. `GrokSessionConsent`, `GrokConsentDenied`, `consent=` 인자, `set_consent`가 없어졌으므로 `consent=`를 넘기던 코드는 그 인자를 지워야 함. 전용 실행 설정 점검과 적용 확인은 그대로이고, 점검 전에 보내는 요청은 `RuntimeError`로 거절. `GrokHeadlessSession`의 단독 실행 거절은 `PermissionError`로 바뀜
 - 실행 파일도 동의 파일 없이 설정 파일의 `providers.grok`만으로 Grok을 켬
 - Unity 견본 검사를 Rust 테스트로 옮김(`rust/tests/package_files.rs`, 17건). 견본 코드·명령 목록(`game-runtime.tools.json`, `runtime-input.tools.json`, `runtime-agent.tools.json`)·README가 서로 맞는지 보고, 입력·맡길 일 명령 목록으로 실행 파일을 가짜 게임 앞에서 돌려 인자가 그대로 가는지와 틀린 인자가 막히는지 봄. Python 판 `tests/unity_sample/`은 지움

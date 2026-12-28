@@ -135,18 +135,18 @@ class AgentSessionPrimitiveTests(unittest.TestCase):
 class GrokHeadlessSessionTests(unittest.TestCase):
     schema = {
         "type": "object",
-        "properties": {"narration": {"type": "string"}},
-        "required": ["narration"],
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
         "additionalProperties": False,
     }
 
     @staticmethod
-    def _success(session_id, narration):
+    def _success(session_id, answer):
         return _Completed(
             stdout=json.dumps(
                 {
-                    "text": json.dumps({"narration": narration}),
-                    "structuredOutput": {"narration": narration},
+                    "text": json.dumps({"answer": answer}),
+                    "structuredOutput": {"answer": answer},
                     "stopReason": "end_turn",
                     "sessionId": session_id,
                     "requestId": "request-1",
@@ -208,11 +208,11 @@ class GrokHeadlessSessionTests(unittest.TestCase):
 
             try:
                 self.assertEqual(
-                    session.generate("one", output_schema=self.schema)["narration"],
+                    session.generate("one", output_schema=self.schema)["answer"],
                     "first",
                 )
                 self.assertEqual(
-                    session.generate("two", output_schema=self.schema)["narration"],
+                    session.generate("two", output_schema=self.schema)["answer"],
                     "second",
                 )
 
@@ -246,7 +246,7 @@ class GrokHeadlessSessionTests(unittest.TestCase):
                             record["type"],
                             record["providerSessionId"],
                             record["payload"]["user"],
-                            record["payload"]["assistant"]["narration"],
+                            record["payload"]["assistant"]["answer"],
                         )
                         for record in self._memory_records(root / "state")
                     ],
@@ -290,7 +290,7 @@ class GrokHeadlessSessionTests(unittest.TestCase):
 
             try:
                 result = session.generate("recover", output_schema=self.schema)
-                self.assertEqual(result["narration"], "recovered")
+                self.assertEqual(result["answer"], "recovered")
                 self.assertIn("--resume", runner.calls[0][0])
                 self.assertNotIn("--resume", runner.calls[1][0])
                 self.assertEqual(session.session_id, "replacement-session")
