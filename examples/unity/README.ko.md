@@ -195,7 +195,7 @@ game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game
 
 ## AI에게 맡길 일
 
-게임이 AI에게 일을 맡기고 답을 돌려받는 선택 기능입니다. 게임은 맡길 일을 쌓아 두기만 하고, 바깥(AI나 AI를 대신 부르는 프로그램)이 "할 일 있어?"를 물어 가져간 뒤 답을 넣습니다. 진행자(GM) 역할의 AI에게 장면 서술을 맡기는 경우가 한 예입니다. 맡길 내용, 답의 형식, 프롬프트는 게임이 정하고 이 기능은 나르는 일만 합니다.
+게임이 AI에게 일을 맡기고 답을 돌려받는 선택 기능입니다. 게임은 맡길 일을 쌓아 두기만 하고, 바깥(AI나 AI를 대신 부르는 프로그램)이 "할 일 있어?"를 물어 가져간 뒤 답을 넣습니다. 지금까지의 플레이를 요약하게 하거나 상대의 다음 수를 고르게 하는 경우가 한 예입니다. 맡길 내용, 답의 형식, 프롬프트는 게임이 정하고 이 기능은 나르는 일만 합니다.
 
 ```text
 게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ runtime_agent_pending ─ 바깥
@@ -215,7 +215,7 @@ game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game
 ```csharp
 GameRuntimeAgentQueue queue = GameRuntimeAgentQueue.Instance;
 if (queue != null &&
-    queue.TryEnqueue("gm.scene", promptText, OnAgentReply, out string requestId, out string error))
+    queue.TryEnqueue("turn", promptText, OnAgentReply, out string requestId, out string error))
 {
     // requestId를 기억해 두면 Cancel(requestId)로 거둘 수 있습니다.
 }
@@ -244,7 +244,7 @@ void OnAgentReply(GameRuntimeAgentQueue.AgentReply reply)
 ```csharp
 var request = new GameRuntimeAgentQueue.AgentRequest
 {
-    Kind = "gm.scene",
+    Kind = "turn",
     Content = promptText,
     Scope = "scenario/slot_1/run_a",
     TimeoutSeconds = 120f,
@@ -364,8 +364,8 @@ host.StateChanged += changed =>
     }
   },
   "kinds": {
-    "gm.scene": { "timeoutSeconds": 105 },
-    "gm.summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
+    "turn": { "timeoutSeconds": 105 },
+    "summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
   }
 }
 ```

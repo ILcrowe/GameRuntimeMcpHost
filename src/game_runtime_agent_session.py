@@ -312,7 +312,7 @@ class JsonRpcStdioClient:
         message: dict[str, Any],
         notification_handler: Callable[[dict[str, Any]], None] | None,
     ) -> None:
-        # Provider integrations are narrative/runtime workers. They must never block
+        # Provider integrations are runtime workers. They must never block
         # on shell, file, or user-input approvals requested by coding-agent protocols.
         if "method" in message and "id" in message:
             method = str(message.get("method") or "")

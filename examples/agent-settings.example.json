@@ -7,10 +7,10 @@
     }
   },
   "kinds": {
-    "gm.scene": {
+    "turn": {
       "timeoutSeconds": 105
     },
-    "gm.summary": {
+    "summary": {
       "conversation": "summary",
       "stateless": true,
       "timeoutSeconds": 60

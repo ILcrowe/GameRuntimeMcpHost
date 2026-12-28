@@ -157,7 +157,7 @@ class GrokHeadlessSessionTests(unittest.TestCase):
 
     @staticmethod
     def _memory_records(state_root):
-        path = Path(state_root) / "memory-stream" / "external-gm.jsonl"
+        path = Path(state_root) / "memory-stream" / "conversation.jsonl"
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def test_shipped_headless_transport_never_launches(self):

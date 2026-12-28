@@ -444,9 +444,9 @@ mod tests {
         let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/agent-settings.example.json");
         let settings = Settings::load(&example).unwrap_or_else(|problem| panic!("{}: {problem}", example.display()));
         assert!(settings.codex.is_some());
-        let scene = settings.kind("gm.scene").unwrap();
-        assert_eq!((scene.provider.as_str(), scene.conversation.as_str(), scene.timeout_seconds), ("codex", "primary", 105));
-        let summary = settings.kind("gm.summary").unwrap();
+        let turn = settings.kind("turn").unwrap();
+        assert_eq!((turn.provider.as_str(), turn.conversation.as_str(), turn.timeout_seconds), ("codex", "primary", 105));
+        let summary = settings.kind("summary").unwrap();
         assert_eq!((summary.conversation.as_str(), summary.timeout_seconds), ("summary", 60));
         assert_eq!(settings.stateless_conversations, ["summary"]);
     }
@@ -595,14 +595,14 @@ mod tests {
 
         let both = load(
             r#"{"providers":{"codex":{"model":"m","roleHistory":true},
-                "grok":{"command":"grok","model":"","reasoningEffort":"high","systemPrompt":"You are the game master."}},
+                "grok":{"command":"grok","model":"","reasoningEffort":"high","systemPrompt":"Answer for this game."}},
                 "defaultProvider":"codex",
                 "kinds":{"turn":{},"talk":{"provider":"grok"},"summary":{"conversation":"summary","stateless":true}}}"#,
         )
         .unwrap();
         let grok = both.grok.as_ref().unwrap();
         assert_eq!((grok.command.as_deref(), grok.reasoning_effort.as_str()), (Some("grok"), "high"));
-        assert_eq!(grok.system_prompt.as_deref(), Some("You are the game master."));
+        assert_eq!(grok.system_prompt.as_deref(), Some("Answer for this game."));
         assert_eq!(both.kind("turn").unwrap().provider, "codex");
         let talk = both.kind("talk").unwrap();
         assert_eq!(both.plan(talk, &options("")).unwrap().reasoning_effort, "high");
@@ -626,7 +626,7 @@ mod tests {
     fn scope_stays_inside_the_state_folder() {
         let root = Path::new("C:/state");
         assert_eq!(scope_folder(root, "").unwrap(), root.join("unscoped"));
-        assert_eq!(scope_folder(root, "story_1/slot_2/run-3.a").unwrap(), root.join("scopes").join("story_1").join("slot_2").join("run-3.a"));
+        assert_eq!(scope_folder(root, "scenario_1/slot_2/run-3.a").unwrap(), root.join("scopes").join("scenario_1").join("slot_2").join("run-3.a"));
         let refused = [
             "..", "a/../b", "/a", "a/", "a//b", "C:/a", "C:a", "a\\b", "\\\\server\\share", ".", "a/.", "a.", "a/b.", "nul", "a/NUL", "con.txt",
             "COM1", "lpt9.log", "a b", "가", "a*", "a?b", "a:b", "~/a", "%TEMP%",

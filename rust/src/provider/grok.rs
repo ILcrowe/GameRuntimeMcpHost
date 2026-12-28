@@ -184,7 +184,7 @@ impl GrokSession {
         let stripped = PyStr::from(options.system_prompt.as_str()).strip().to_string_lossy();
         let system_prompt = if stripped.is_empty() { grok_profile::DEFAULT_SYSTEM_PROMPT.to_string() } else { stripped };
         let descriptor = SessionIds::new(&state_root.join("provider_sessions.json"))?;
-        let memory_stream = ConversationStream::open(&state_root.join("memory-stream").join("external-gm.jsonl"), CONVERSATION_TAIL)?;
+        let memory_stream = ConversationStream::open(&state_root.join("memory-stream").join("conversation.jsonl"), CONVERSATION_TAIL)?;
         let state_root_text = os_text(&state_root);
         Ok(GrokSession {
             runtime_profile_digest: String::new(),
@@ -196,7 +196,7 @@ impl GrokSession {
             command,
             model: options.model.unwrap_or_default(),
             reasoning_effort: options.reasoning_effort.unwrap_or_default(),
-            runtime_profile: grok_profile::story_runtime_profile(&system_prompt),
+            runtime_profile: grok_profile::runtime_profile(&system_prompt),
             system_prompt,
             grok_session_id: descriptor.read_id(PROVIDER),
             descriptor,
@@ -264,7 +264,7 @@ impl GrokSession {
     }
 
     fn runtime_environment(&self) -> Vec<(String, String)> {
-        grok_profile::story_runtime_environment(&self.runtime_grok_home, &self.private_user_home)
+        grok_profile::runtime_environment(&self.runtime_grok_home, &self.private_user_home)
     }
 
     fn request_timeout(&self, maximum: f64) -> Result<f64, Failure> {
@@ -317,7 +317,7 @@ impl GrokSession {
             .ok()
             .and_then(|text| pyjson::loads(&PyStr::from(text)).ok())
             .ok_or_else(|| Failure::Runtime("Grok 점검 결과를 해석하지 못했습니다.".to_string()))?;
-        let inventory = grok_profile::verify_story_runtime_inventory(&listed)?;
+        let inventory = grok_profile::verify_runtime_inventory(&listed)?;
         self.runtime_profile_digest = grok_profile::sha256_hex(&text)?;
         self.runtime_inventory = Some(inventory);
         Ok(())
@@ -477,7 +477,7 @@ impl GrokSession {
             (
                 "_meta",
                 Val::Dict(dict([
-                    ("clientType", Val::str("storyllm-master")),
+                    ("clientType", Val::str("game-runtime-mcp-host")),
                     ("clientVersion", Val::str("1")),
                     ("startupHints", Val::Dict(start_hints)),
                     ("systemPromptOverride", Val::str(&self.system_prompt)),
@@ -495,7 +495,7 @@ impl GrokSession {
             self.migrate_saved_session(&state_root, &session_id)?;
             // 저장된 이야기를 말없이 빈 대화로 바꾸지 않는다.
             if !nested(&init, "agentCapabilities").and_then(|capabilities| capabilities.get("loadSession")).is_some_and(Val::truthy) {
-                return Err(Failure::Runtime("Grok cannot restore the saved story session.".to_string()));
+                return Err(Failure::Runtime("Grok cannot restore the saved session.".to_string()));
             }
             self.load_session(&session_id)?;
         }
@@ -521,7 +521,7 @@ impl GrokSession {
             session_id = self.new_session()?;
             descriptor.write_id(PROVIDER, &session_id)?;
         }
-        let stream = ConversationStream::open(&root.join("memory-stream").join("external-gm.jsonl"), CONVERSATION_TAIL)?;
+        let stream = ConversationStream::open(&root.join("memory-stream").join("conversation.jsonl"), CONVERSATION_TAIL)?;
         self.memory_stream.close();
         self.memory_stream = stream;
         self.state_root = root;
@@ -775,7 +775,7 @@ mod tests {
 
     use super::*;
     use crate::provider::grok_profile::tests::{inventory_text, write_native};
-    use crate::provider::grok_profile::{native_session_folder, resolved, story_runtime_profile, DEFAULT_SYSTEM_PROMPT};
+    use crate::provider::grok_profile::{native_session_folder, resolved, runtime_profile, DEFAULT_SYSTEM_PROMPT};
     use crate::provider::testkit::{fake_agent, TempFolder};
 
     const CAN_LOAD: &str = "{\"agentCapabilities\":{\"loadSession\":true}}";
@@ -911,7 +911,7 @@ mod tests {
         /// Grok이 이 대화를 전용 실행 설정으로 돌린 것처럼 대화 폴더를 만들어 둔다.
         /// `tools`가 `None`이면 아직 모델을 부르지 않은 대화다(도구 정의 기록이 없다).
         fn native(&self, session: &GrokSession, id: &str, tools: Option<&str>) {
-            write_native(&self.native_folder(session, id), tools, DEFAULT_SYSTEM_PROMPT, &story_runtime_profile(DEFAULT_SYSTEM_PROMPT));
+            write_native(&self.native_folder(session, id), tools, DEFAULT_SYSTEM_PROMPT, &runtime_profile(DEFAULT_SYSTEM_PROMPT));
         }
 
         fn log(&self, name: &str) -> Vec<String> {
@@ -959,7 +959,7 @@ mod tests {
         }
 
         fn memory(&self, scope: &Path) -> Vec<Dict> {
-            let records = std::fs::read_to_string(scope.join("memory-stream").join("external-gm.jsonl")).unwrap();
+            let records = std::fs::read_to_string(scope.join("memory-stream").join("conversation.jsonl")).unwrap();
             records
                 .lines()
                 .map(|line| match pyjson::loads(&PyStr::from(line)).unwrap() {
@@ -1116,9 +1116,9 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_model_change_keeps_story_and_forwards_unknown_id
+    // tests/test_grok_acp_session.py: test_model_change_keeps_conversation_and_forwards_unknown_id
     #[test]
-    fn model_change_keeps_story_and_forwards_unknown_id() {
+    fn model_change_keeps_conversation_and_forwards_unknown_id() {
         let script = hello(CAN_LOAD)
             + &reply("session/new", "", "{\"sessionId\":\"s1\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"old\"}]}")
             + &reply("session/set_config_option", "", "{\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"unlisted-new-model\"}]}")
@@ -1214,9 +1214,9 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_unsupported_selection_does_not_send_prompt_or_replace_story
+    // tests/test_grok_acp_session.py: test_unsupported_selection_does_not_send_prompt_or_replace_conversation
     #[test]
-    fn unsupported_selection_does_not_send_prompt_or_replace_story() {
+    fn unsupported_selection_does_not_send_prompt_or_replace_conversation() {
         let stage = Stage::new("grok model unsupported", &(hello(CAN_LOAD) + &new_session("s1") + &prompt("s1") + END));
         let mut session = staged(&stage, GrokOptions::default(), &["s1"]);
         session.start().unwrap();
@@ -1234,9 +1234,9 @@ mod tests {
     fn legacy_conversation_is_copied_without_overwriting_shared_history() {
         let folder = TempFolder::new("grok legacy copy");
         let root = PathBuf::from(&folder.path);
-        let old = root.join("story").join("grok-runtime-home").join("sessions").join("old-workspace").join("saved-id");
+        let old = root.join("conversation").join("grok-runtime-home").join("sessions").join("old-workspace").join("saved-id");
         std::fs::create_dir_all(old.join("nested")).unwrap();
-        std::fs::write(old.join("chat_history.jsonl"), "old story").unwrap();
+        std::fs::write(old.join("chat_history.jsonl"), "old conversation").unwrap();
         std::fs::write(old.join("nested").join("part.txt"), "deep").unwrap();
         let options = GrokOptions {
             command: Some("fake".to_string()),
@@ -1244,38 +1244,38 @@ mod tests {
             transport_root: Some(root.join("connection")),
             ..GrokOptions::default()
         };
-        let mut session = GrokSession::new(&root.join("story"), options).unwrap();
+        let mut session = GrokSession::new(&root.join("conversation"), options).unwrap();
         assert!(session.workspace.ends_with("connection\\grok-workspace"));
         // 작업 폴더를 범위 밖에 두면 범위 폴더 안에는 작업 폴더를 만들지 않는다.
-        assert!(!root.join("story").join("grok-workspace").exists());
+        assert!(!root.join("conversation").join("grok-workspace").exists());
 
-        let story = root.join("story");
-        session.migrate_saved_session(&story, "saved-id").unwrap();
+        let conversation = root.join("conversation");
+        session.migrate_saved_session(&conversation, "saved-id").unwrap();
         let copy = native_session_folder(&resolved(&root), &session.workspace_text, "saved-id");
-        assert_eq!(std::fs::read_to_string(copy.join("chat_history.jsonl")).unwrap(), "old story");
+        assert_eq!(std::fs::read_to_string(copy.join("chat_history.jsonl")).unwrap(), "old conversation");
         assert_eq!(std::fs::read_to_string(copy.join("nested").join("part.txt")).unwrap(), "deep");
         assert_eq!(std::fs::read_dir(root.join("sessions")).unwrap().count(), 1);
 
-        std::fs::write(copy.join("chat_history.jsonl"), "newer story").unwrap();
-        session.migrate_saved_session(&story, "saved-id").unwrap();
-        assert_eq!(std::fs::read_to_string(copy.join("chat_history.jsonl")).unwrap(), "newer story");
-        assert_eq!(std::fs::read_to_string(old.join("chat_history.jsonl")).unwrap(), "old story");
+        std::fs::write(copy.join("chat_history.jsonl"), "newer conversation").unwrap();
+        session.migrate_saved_session(&conversation, "saved-id").unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("chat_history.jsonl")).unwrap(), "newer conversation");
+        assert_eq!(std::fs::read_to_string(old.join("chat_history.jsonl")).unwrap(), "old conversation");
 
         // 옛 복사본이 둘이면 어느 것이 이어 갈 이야기인지 알 수 없다. 옛 것이 없으면 옮길 것이 없을 뿐이다.
-        let twin = root.join("story").join("grok-runtime-home").join("sessions").join("other-workspace").join("twin-id");
+        let twin = root.join("conversation").join("grok-runtime-home").join("sessions").join("other-workspace").join("twin-id");
         std::fs::create_dir_all(&twin).unwrap();
         std::fs::create_dir_all(old.parent().unwrap().join("twin-id")).unwrap();
-        assert_eq!(message_of(session.migrate_saved_session(&story, "twin-id")), "Multiple legacy copies of the saved Grok session exist.");
-        session.migrate_saved_session(&story, "never-saved").unwrap();
+        assert_eq!(message_of(session.migrate_saved_session(&conversation, "twin-id")), "Multiple legacy copies of the saved Grok session exist.");
+        session.migrate_saved_session(&conversation, "never-saved").unwrap();
         for bad in ["", "..", "a/b", "a\\b"] {
-            assert_eq!(message_of(session.migrate_saved_session(&story, bad)), "Invalid saved Grok session ID.", "{bad}");
+            assert_eq!(message_of(session.migrate_saved_session(&conversation, bad)), "Invalid saved Grok session ID.", "{bad}");
         }
         session.close();
     }
 
-    // tests/test_grok_acp_session.py: test_process_and_story_survive_multiple_turns_and_utility
+    // tests/test_grok_acp_session.py: test_process_and_conversation_survive_multiple_turns_and_utility
     #[test]
-    fn process_and_story_survive_multiple_turns_and_utility() {
+    fn process_and_conversation_survive_multiple_turns_and_utility() {
         let script = hello(CAN_LOAD)
             + &new_session("s1")
             + &prompt("s1")
@@ -1288,7 +1288,7 @@ mod tests {
             + &hello(CAN_LOAD)
             + &load("s1", "{}")
             + END;
-        let stage = Stage::new("grok story", &script);
+        let stage = Stage::new("grok conversation", &script);
         let mut session = staged(&stage, GrokOptions::default(), &["s1", "s2", "s3"]);
         session.generate("one", &schema(), "", "").unwrap();
         assert_eq!(session.session_id(), "s1");
@@ -1297,7 +1297,7 @@ mod tests {
         assert_eq!(stage.params("session/prompt").iter().map(|sent| field(sent, "sessionId")).collect::<Vec<_>>(), ["s1", "s2", "s1"]);
 
         // 다른 저장 범위로 바꿔도 Grok은 그대로다. 대화만 바뀐다.
-        let other = stage.state().join("story-b");
+        let other = stage.state().join("conversation-b");
         session.switch_scope(&other).unwrap();
         assert_eq!(session.session_id(), "s3");
         session.generate("elsewhere", &schema(), "", "").unwrap();
@@ -1330,11 +1330,11 @@ mod tests {
     }
 
     #[test]
-    fn saved_story_is_not_replaced_when_grok_cannot_load_or_returns_no_id() {
+    fn saved_conversation_is_not_replaced_when_grok_cannot_load_or_returns_no_id() {
         let stage = Stage::new("grok cannot load", &(hello("{}") + "wait-eof\nnext-launch\n" + &hello("{}") + &reply("session/new", "", "{}") + END));
         SessionIds::new(&stage.state().join("provider_sessions.json")).unwrap().write_id(PROVIDER, "saved").unwrap();
         let mut session = staged(&stage, GrokOptions::default(), &["saved"]);
-        assert_eq!(message_of(session.start()), "Grok cannot restore the saved story session.");
+        assert_eq!(message_of(session.start()), "Grok cannot restore the saved session.");
         assert!(session.rpc.is_none());
         assert_eq!(session.session_id(), "saved");
         assert_eq!(stage.count("session/new") + stage.count("session/load"), 0);
@@ -1369,14 +1369,14 @@ mod tests {
             text(greeting),
             format!(
                 "{{\"protocolVersion\":1,\"clientCapabilities\":{{\"fs\":{{\"readTextFile\":false,\"writeTextFile\":false}},\"terminal\":false}},\
-                 \"_meta\":{{\"clientType\":\"storyllm-master\",\"clientVersion\":\"1\",\"startupHints\":{{\"nonInteractive\":true,\"skipGitStatus\":true,\
+                 \"_meta\":{{\"clientType\":\"game-runtime-mcp-host\",\"clientVersion\":\"1\",\"startupHints\":{{\"nonInteractive\":true,\"skipGitStatus\":true,\
                  \"skipProjectLayout\":true}},\"systemPromptOverride\":{}}}}}",
                 quote(DEFAULT_SYSTEM_PROMPT)
             )
         );
         let opened = &stage.params("session/new")[0];
         assert_eq!(field(opened, "cwd"), session.workspace_text);
-        assert_eq!(text(nested(nested(opened, "_meta").unwrap(), "agentProfile").unwrap()), text(&story_runtime_profile(DEFAULT_SYSTEM_PROMPT)));
+        assert_eq!(text(nested(nested(opened, "_meta").unwrap(), "agentProfile").unwrap()), text(&runtime_profile(DEFAULT_SYSTEM_PROMPT)));
         assert_eq!(SessionIds::new(&stage.state().join("provider_sessions.json")).unwrap().read_id(PROVIDER), "s1");
         session.close();
     }
@@ -1418,7 +1418,7 @@ mod tests {
         let mut session = staged(&stage, GrokOptions::default(), &["s1"]);
         session.start().unwrap();
         // 파일은 Python이 쓰던 모양 그대로다(줄 끝 `\r\n`). 묶인 검증값은 `\n`으로 적은 글의 SHA-256이다.
-        let expected = grok_profile::profile_text(&story_runtime_profile(DEFAULT_SYSTEM_PROMPT));
+        let expected = grok_profile::profile_text(&runtime_profile(DEFAULT_SYSTEM_PROMPT));
         assert_eq!(std::fs::read_to_string(&session.profile_path).unwrap(), expected.replace('\n', "\r\n"));
         assert_eq!(session.runtime_profile_digest, grok_profile::sha256_hex(&expected).unwrap());
         assert_eq!(session.runtime_inventory().map(|inventory| inventory.discovered_skills), Some(1));

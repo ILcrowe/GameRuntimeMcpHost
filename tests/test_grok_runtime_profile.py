@@ -8,7 +8,7 @@ from urllib.parse import quote
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from game_runtime_grok_session import story_runtime_profile, verify_story_runtime_inventory
+from game_runtime_grok_session import runtime_profile, verify_runtime_inventory
 from game_runtime_grok_acp_session import GrokPersistentSession
 
 
@@ -34,7 +34,7 @@ class RuntimeProfileTests(unittest.TestCase):
             session.close()
 
     def test_environment_inventory_does_not_claim_zero_discovered_skills(self):
-        result = verify_story_runtime_inventory(inventory())
+        result = verify_runtime_inventory(inventory())
         self.assertEqual(result["discoveredSkills"], 1)
         self.assertEqual(result["externalComponents"], {"plugins": 0, "hooks": 0, "instructions": 0, "mcp": 0, "lsp": 0})
 
@@ -44,18 +44,18 @@ class RuntimeProfileTests(unittest.TestCase):
                 raw = inventory()
                 raw[field] = [{"name": "active"}]
                 with self.assertRaises(RuntimeError):
-                    verify_story_runtime_inventory(raw)
+                    verify_runtime_inventory(raw)
 
     def test_missing_unknown_or_enabled_compatibility_blocks(self):
         for value in (None, True):
             raw = inventory()
             raw["externalCompat"]["cells"][0]["enabled"] = value
             with self.assertRaises(RuntimeError):
-                verify_story_runtime_inventory(raw)
+                verify_runtime_inventory(raw)
         raw = inventory()
         raw["externalCompat"]["cells"].pop()
         with self.assertRaises(RuntimeError):
-            verify_story_runtime_inventory(raw)
+            verify_runtime_inventory(raw)
 
     def test_workspace_files_rejected_before_native_launch(self):
         with tempfile.TemporaryDirectory() as root:
@@ -76,7 +76,7 @@ class RuntimeProfileTests(unittest.TestCase):
                 logger=lambda _: None)
             folder = path / "sessions" / quote(str(session.workspace), safe="") / "native-id"
             folder.mkdir(parents=True)
-            profile = story_runtime_profile()
+            profile = runtime_profile()
             def write(tools=None, prompt=None, custom_profile=None):
                 (folder / "tool_definitions.json").write_text(json.dumps([] if tools is None else tools), encoding="utf-8")
                 (folder / "system_prompt.txt").write_text(session.system_prompt if prompt is None else prompt, encoding="utf-8")
@@ -111,7 +111,7 @@ class RuntimeProfileTests(unittest.TestCase):
             folder = path / "sessions" / quote(str(session.workspace), safe="") / "fresh-id"
             folder.mkdir(parents=True)
             (folder / "system_prompt.txt").write_text(session.system_prompt, encoding="utf-8")
-            (folder / "summary.json").write_text(json.dumps({"agentProfile": story_runtime_profile()}), encoding="utf-8")
+            (folder / "summary.json").write_text(json.dumps({"agentProfile": runtime_profile()}), encoding="utf-8")
             session._verify_native_profile("fresh-id")
             self.assertIsNone(session.native_profile_evidence["fresh-id"]["nativeToolDefinitionCount"])
             self.assertFalse(session.native_profile_evidence["fresh-id"]["sampledToolDefinitionsVerified"])
@@ -132,7 +132,7 @@ class RuntimeProfileTests(unittest.TestCase):
                 folder = path / "sessions" / quote(str(session.workspace), safe="") / "fresh-id"
                 folder.mkdir(parents=True)
                 (folder / "system_prompt.txt").write_text(session.system_prompt, encoding="utf-8")
-                (folder / "summary.json").write_text(json.dumps({"agentProfile": story_runtime_profile()}), encoding="utf-8")
+                (folder / "summary.json").write_text(json.dumps({"agentProfile": runtime_profile()}), encoding="utf-8")
                 def sampled(*args, **kwargs):
                     if persist_tools:
                         (folder / "tool_definitions.json").write_text("[]", encoding="utf-8")

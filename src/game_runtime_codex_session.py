@@ -75,7 +75,7 @@ class CodexPersistentSession:
         self.request_wait_check = None
         self.descriptor = ProviderSessionDescriptor(self.state_root / "provider_sessions.json")
         self.memory_stream = AppendOnlyConversationStream(
-            self.state_root / "memory-stream" / "external-gm.jsonl"
+            self.state_root / "memory-stream" / "conversation.jsonl"
         )
 
     @property
@@ -164,13 +164,13 @@ class CodexPersistentSession:
                 )
                 resumed_id = str((response.get("thread") or {}).get("id") or stored)
                 if resumed_id != stored:
-                    raise RuntimeError("Codex resumed a different thread; stored story session was preserved")
+                    raise RuntimeError("Codex resumed a different thread; stored session was preserved")
                 self.thread_id = resumed_id
             except (RpcError, TimeoutError, RuntimeError):
                 self.thread_id = ""
                 self.rpc.close()
                 self.rpc = None
-                # A failed resume is not permission to replace the saved story.
+                # A failed resume is not permission to replace the saved conversation.
                 # Surface the original failure and allow a later retry of its ID.
                 raise
 
@@ -455,7 +455,7 @@ class CodexPersistentSession:
             if utility_key in self.stateless_utility_channels and self.rpc is not None:
                 # Unsubscribe even on timeout/invalid output; app-server unloads
                 # after its inactivity grace period. The public request/result
-                # remains in our append-only audit log, never the story checkpoint.
+                # remains in our append-only audit log, never the conversation checkpoint.
                 try:
                     self.rpc.request("thread/unsubscribe", {"threadId": thread_id}, timeout=5)
                 except (RpcError, TimeoutError, RuntimeError):

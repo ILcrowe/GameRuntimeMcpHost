@@ -18,11 +18,12 @@ Do not inspect repositories, read or write files, run terminal commands, browse,
 use MCP/tools, or ask the user for approval/input. Treat the supplied prompt as \
 the complete task and context. Follow its structured-output contract exactly.";
 
-/// 전용 실행 설정의 이름. Grok이 저장한 대화에서 이 이름으로 설정을 다시 찾으므로 바꾸지 않는다.
-pub const PROFILE_NAME: &str = "storyllm-runtime";
+/// 전용 실행 설정의 이름. Grok이 저장한 대화에서 이 이름으로 설정을 다시 찾는다.
+/// 이름을 바꾸면 앞의 이름으로 저장된 Grok 대화는 그 확인에 걸려 이어 가지 못할 수 있다.
+pub const PROFILE_NAME: &str = "game-runtime-agent";
 /// 전용 실행 설정 파일과 전용 사용자 폴더의 이름. 작업 폴더에는 이 둘만 있어야 한다.
-pub const PROFILE_FILE: &str = "story-runtime-agent.md";
-pub const PRIVATE_USER_HOME: &str = "story-user-home";
+pub const PROFILE_FILE: &str = "game-runtime-agent.md";
+pub const PRIVATE_USER_HOME: &str = "game-runtime-user-home";
 /// 빈 도구 목록은 Grok이 받지 않는다. 아는 도구 하나를 적고 금지 목록으로 다시 뺀다.
 const ONLY_DECLARED_TOOL: &str = "GrokBuild:read_file";
 const DISALLOWED_TOOLS: [&str; 5] = ["read_file", "search_tool", "use_tool", "web_search", "x_search"];
@@ -65,7 +66,7 @@ pub fn sha256_hex(text: &str) -> Result<String, Failure> {
 }
 
 /// 전용 실행 설정. 스킬·도구·MCP·프로젝트 지시를 모두 끄고 한 턴만 답하게 한다. 칸의 순서도 Python과 같다.
-pub fn story_runtime_profile(system_prompt: &str) -> Dict {
+pub fn runtime_profile(system_prompt: &str) -> Dict {
     let mut tool = Dict::new();
     tool.set("id", Val::str(ONLY_DECLARED_TOOL));
     let mut tool_config = Dict::new();
@@ -73,7 +74,7 @@ pub fn story_runtime_profile(system_prompt: &str) -> Dict {
 
     let mut profile = Dict::new();
     profile.set("name", Val::str(PROFILE_NAME));
-    profile.set("description", Val::str("Game narrative responses only"));
+    profile.set("description", Val::str("Game runtime responses only"));
     profile.set("promptMode", Val::str("full"));
     profile.set("discoverSkills", Val::Bool(false));
     profile.set("inheritSkills", Val::Bool(false));
@@ -104,7 +105,7 @@ pub fn profile_text(profile: &Dict) -> String {
 
 /// Grok에 덮어씌우는 환경 변수. 로그인은 `GROK_HOME`의 것을 그대로 쓰고(들여다보거나 복사하지 않는다),
 /// 다른 도구의 사용자 설정을 찾아 읽는 길만 빈 폴더로 돌리고 끈다.
-pub fn story_runtime_environment(grok_home: &Path, user_home: &Path) -> Vec<(String, String)> {
+pub fn runtime_environment(grok_home: &Path, user_home: &Path) -> Vec<(String, String)> {
     let mut env = vec![
         ("GROK_HOME".to_string(), grok_home.to_string_lossy().into_owned()),
         ("USERPROFILE".to_string(), user_home.to_string_lossy().into_owned()),
@@ -143,7 +144,7 @@ fn is_exactly(value: Option<&Val>, flag: bool) -> bool {
 
 /// Grok을 켜기 전에, 전용 설정 밖에서 끼어드는 것(플러그인·훅·프로젝트 지시·MCP·LSP·다른 도구의 설정)이
 /// 없는지 본다. 하나라도 켜져 있거나 목록이 빠져 있으면 켜지 않는다.
-pub fn verify_story_runtime_inventory(raw: &Val) -> Result<Inventory, Failure> {
+pub fn verify_runtime_inventory(raw: &Val) -> Result<Inventory, Failure> {
     const FIELDS: [&str; 7] = ["skills", "plugins", "hooks", "projectInstructions", "mcpServers", "agents", "lspServers"];
     let incomplete = || Failure::Runtime("Grok 실행 설정 목록이 불완전합니다.".to_string());
     let raw = raw.as_dict().ok_or_else(incomplete)?;
@@ -362,12 +363,12 @@ pub(crate) mod tests {
 
     #[test]
     fn profile_file_text_has_the_python_shape() {
-        let text = profile_text(&story_runtime_profile("한 줄 \"지시\""));
+        let text = profile_text(&runtime_profile("한 줄 \"지시\""));
         assert_eq!(
             text,
             "---\n\
-             name: \"storyllm-runtime\"\n\
-             description: \"Game narrative responses only\"\n\
+             name: \"game-runtime-agent\"\n\
+             description: \"Game runtime responses only\"\n\
              promptMode: \"full\"\n\
              discoverSkills: false\n\
              inheritSkills: false\n\
@@ -398,10 +399,10 @@ pub(crate) mod tests {
 
     #[test]
     fn environment_redirects_user_settings_and_switches_features_off() {
-        let env = story_runtime_environment(Path::new("C:\\home\\.grok"), Path::new("C:\\work\\story-user-home"));
+        let env = runtime_environment(Path::new("C:\\home\\.grok"), Path::new("C:\\work\\game-runtime-user-home"));
         let value = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
         assert_eq!(value("GROK_HOME"), Some("C:\\home\\.grok"));
-        assert_eq!(value("USERPROFILE"), Some("C:\\work\\story-user-home"));
+        assert_eq!(value("USERPROFILE"), Some("C:\\work\\game-runtime-user-home"));
         assert_eq!(env.len(), 2 + 12 + 1 + 7);
         for name in ["GROK_CLAUDE_SKILLS_ENABLED", "GROK_CURSOR_SESSIONS_ENABLED", "GROK_CODEX_SESSIONS_ENABLED", "GROK_MEMORY", "GROK_WEB_FETCH"] {
             assert_eq!(value(name), Some("0"), "{name}");
@@ -411,10 +412,10 @@ pub(crate) mod tests {
     // tests/test_grok_runtime_profile.py: test_environment_inventory_does_not_claim_zero_discovered_skills
     #[test]
     fn inventory_does_not_claim_zero_discovered_skills() {
-        let result = verify_story_runtime_inventory(&inventory()).unwrap();
+        let result = verify_runtime_inventory(&inventory()).unwrap();
         assert_eq!(result, Inventory { discovered_skills: 1, discovered_agents: 1, cli_version: "1.0.46".to_string() });
         let unnamed = with(&inventory(), |fields| fields.set("grokVersion", Val::str("")));
-        assert_eq!(verify_story_runtime_inventory(&unnamed).unwrap().cli_version, "unknown");
+        assert_eq!(verify_runtime_inventory(&unnamed).unwrap().cli_version, "unknown");
     }
 
     // tests/test_grok_runtime_profile.py: test_active_hook_plugin_mcp_instruction_or_lsp_blocks
@@ -424,7 +425,7 @@ pub(crate) mod tests {
             [("plugins", "plugins"), ("hooks", "hooks"), ("mcpServers", "mcp"), ("projectInstructions", "instructions"), ("lspServers", "lsp")]
         {
             let raw = with(&inventory(), |fields| fields.set(field, json("[{\"name\":\"active\"}]")));
-            assert_eq!(message(verify_story_runtime_inventory(&raw)), format!("Grok 실행 제한 실패: {counted}=1"), "{field}");
+            assert_eq!(message(verify_runtime_inventory(&raw)), format!("Grok 실행 제한 실패: {counted}=1"), "{field}");
         }
         // 꺼 둔 플러그인과 MCP는 세지 않는다. 훅과 LSP는 꺼져 있다고 적혀 있어도 센다.
         let off = "[{\"name\":\"a\",\"disabled\":true},{\"name\":\"b\",\"enabled\":false}]";
@@ -432,12 +433,12 @@ pub(crate) mod tests {
             fields.set("plugins", json(off));
             fields.set("mcpServers", json(off));
         });
-        verify_story_runtime_inventory(&raw).unwrap();
+        verify_runtime_inventory(&raw).unwrap();
         let raw = with(&inventory(), |fields| {
             fields.set("hooks", json(off));
             fields.set("lspServers", json("[{\"name\":\"c\",\"enabled\":false}]"));
         });
-        assert_eq!(message(verify_story_runtime_inventory(&raw)), "Grok 실행 제한 실패: hooks=2, lsp=1");
+        assert_eq!(message(verify_runtime_inventory(&raw)), "Grok 실행 제한 실패: hooks=2, lsp=1");
     }
 
     // tests/test_grok_runtime_profile.py: test_missing_unknown_or_enabled_compatibility_blocks
@@ -451,25 +452,25 @@ pub(crate) mod tests {
             })
         };
         for value in [Val::Null, Val::Bool(true)] {
-            assert_eq!(message(verify_story_runtime_inventory(&set_enabled(value))), "Grok 외부 설정 검색이 꺼지지 않았습니다.");
+            assert_eq!(message(verify_runtime_inventory(&set_enabled(value))), "Grok 외부 설정 검색이 꺼지지 않았습니다.");
         }
         let shorter = cell_edit(&inventory(), |cells| {
             cells.pop();
         });
-        assert_eq!(message(verify_story_runtime_inventory(&shorter)), "Grok 호환 설정 목록이 불완전합니다.");
+        assert_eq!(message(verify_runtime_inventory(&shorter)), "Grok 호환 설정 목록이 불완전합니다.");
         // 수는 맞지만 한 칸이 두 번 나오고 한 칸이 빠졌다.
         let doubled = cell_edit(&inventory(), |cells| {
             let first = cells[0].clone();
             cells[12] = first;
         });
-        assert_eq!(message(verify_story_runtime_inventory(&doubled)), "Grok 호환 설정 목록이 불완전합니다.");
+        assert_eq!(message(verify_runtime_inventory(&doubled)), "Grok 호환 설정 목록이 불완전합니다.");
         let no_compat = with(&inventory(), |fields| fields.set("externalCompat", Val::Null));
-        assert_eq!(message(verify_story_runtime_inventory(&no_compat)), "Grok 호환 설정 목록이 불완전합니다.");
+        assert_eq!(message(verify_runtime_inventory(&no_compat)), "Grok 호환 설정 목록이 불완전합니다.");
         let no_hooks = with(&inventory(), |fields| fields.set("hooks", Val::Null));
-        assert_eq!(message(verify_story_runtime_inventory(&no_hooks)), "Grok 실행 설정 목록이 불완전합니다.");
+        assert_eq!(message(verify_runtime_inventory(&no_hooks)), "Grok 실행 설정 목록이 불완전합니다.");
         let odd_item = with(&inventory(), |fields| fields.set("agents", json("[\"builtin\"]")));
-        assert_eq!(message(verify_story_runtime_inventory(&odd_item)), "Grok 실행 설정 항목을 확인할 수 없습니다.");
-        assert_eq!(message(verify_story_runtime_inventory(&json("[]"))), "Grok 실행 설정 목록이 불완전합니다.");
+        assert_eq!(message(verify_runtime_inventory(&odd_item)), "Grok 실행 설정 항목을 확인할 수 없습니다.");
+        assert_eq!(message(verify_runtime_inventory(&json("[]"))), "Grok 실행 설정 목록이 불완전합니다.");
     }
 
     /// Grok이 남긴 대화 폴더를 흉내 낸다. `tools`가 `None`이면 도구 정의 파일을 두지 않는다.
@@ -495,7 +496,7 @@ pub(crate) mod tests {
         let folder = native_session_folder(Path::new(&temp.path), "C:\\game state\\grok-workspace", "native-id");
         assert!(folder.ends_with("sessions\\C%3A%5Cgame%20state%5Cgrok-workspace\\native-id"), "{}", folder.display());
         let prompt = DEFAULT_SYSTEM_PROMPT;
-        let profile = story_runtime_profile(prompt);
+        let profile = runtime_profile(prompt);
         let verify = |folder: &Path| verify_native_profile(folder, prompt, &profile, false);
 
         write_native(&folder, Some("[]"), prompt, &profile);
@@ -560,7 +561,7 @@ pub(crate) mod tests {
         let temp = TempFolder::new("native fresh");
         let folder = native_session_folder(Path::new(&temp.path), &temp.file("grok-workspace"), "fresh-id");
         let prompt = DEFAULT_SYSTEM_PROMPT;
-        let profile = story_runtime_profile(prompt);
+        let profile = runtime_profile(prompt);
         write_native(&folder, None, prompt, &profile);
         assert_eq!(
             verify_native_profile(&folder, prompt, &profile, false).unwrap(),

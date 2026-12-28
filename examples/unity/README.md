@@ -166,7 +166,7 @@ runtime_status
 
 ## Work handed to an AI
 
-An optional component that lets the game hand work to an AI and get the answer back. The game only queues the work. The outside (an AI, or a program that calls one for it) asks "is there anything to do?", takes the work, and puts the answer in. Asking an AI game master to narrate a scene is one example. The game decides what the work says, what the answer looks like, and the prompt; this component only carries them.
+An optional component that lets the game hand work to an AI and get the answer back. The game only queues the work. The outside (an AI, or a program that calls one for it) asks "is there anything to do?", takes the work, and puts the answer in. Asking an AI to summarize the play so far or to pick an opponent's next move is one example. The game decides what the work says, what the answer looks like, and the prompt; this component only carries them.
 
 ```text
 game code ─ TryEnqueue ─▶ queue ◀─ runtime_agent_pending ─ outside
@@ -186,7 +186,7 @@ From game code:
 ```csharp
 GameRuntimeAgentQueue queue = GameRuntimeAgentQueue.Instance;
 if (queue != null &&
-    queue.TryEnqueue("gm.scene", promptText, OnAgentReply, out string requestId, out string error))
+    queue.TryEnqueue("turn", promptText, OnAgentReply, out string requestId, out string error))
 {
     // Keep requestId to withdraw the work later with Cancel(requestId).
 }
@@ -215,7 +215,7 @@ Use `AgentRequest` when the work needs a storage scope, a deadline, options, or 
 ```csharp
 var request = new GameRuntimeAgentQueue.AgentRequest
 {
-    Kind = "gm.scene",
+    Kind = "turn",
     Content = promptText,
     Scope = "scenario/slot_1/run_a",
     TimeoutSeconds = 120f,
@@ -322,8 +322,8 @@ Settings file:
     }
   },
   "kinds": {
-    "gm.scene": { "timeoutSeconds": 105 },
-    "gm.summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
+    "turn": { "timeoutSeconds": 105 },
+    "summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
   }
 }
 ```

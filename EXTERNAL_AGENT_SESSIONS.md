@@ -58,8 +58,8 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
     }
   },
   "kinds": {
-    "gm.scene": { "timeoutSeconds": 105 },
-    "gm.summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
+    "turn": { "timeoutSeconds": 105 },
+    "summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
   }
 }
 ```
@@ -132,10 +132,10 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 ```json
 {
   "providers": {
-    "grok": { "command": "grok", "systemPrompt": "You are the game master of this story." }
+    "grok": { "command": "grok", "systemPrompt": "Answer only what this game asks for." }
   },
   "kinds": {
-    "gm.scene": { "timeoutSeconds": 150 }
+    "turn": { "timeoutSeconds": 150 }
   }
 }
 ```
@@ -157,7 +157,7 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 ├─ connection/grok-workspace/       # Grok의 작업 폴더와 전용 실행 설정. 모든 Scope가 함께 씁니다
 ├─ unscoped/                        # Scope를 주지 않은 일
 │  ├─ provider_sessions.json        # AI 프로그램의 대화 ID
-│  ├─ memory-stream/external-gm.jsonl   # 대화 기록(맡긴 내용과 답)
+│  ├─ memory-stream/conversation.jsonl   # 대화 기록(맡긴 내용과 답)
 │  └─ codex-workspace/              # Codex의 작업 폴더
 └─ scopes/<Scope>/                  # Scope마다 같은 구조
 ```
@@ -233,7 +233,7 @@ Grok child는 기존 `GROK_HOME`의 캐시된 인증을 그대로 사용하며 `
 ```text
 state-root/
 ├─ provider_sessions.json
-├─ memory-stream/external-gm.jsonl
+├─ memory-stream/conversation.jsonl
 ├─ codex-workspace/            # Codex 사용 시
 ├─ grok-workspace/             # Grok 사용 시
 └─ grok-runtime-home/          # 0.3 격리 홈(0.4에서는 새로 쓰지 않음)
@@ -347,10 +347,10 @@ A failure message carries a one-line English summary and the end of the provider
 ```json
 {
   "providers": {
-    "grok": { "command": "grok", "systemPrompt": "You are the game master of this story." }
+    "grok": { "command": "grok", "systemPrompt": "Answer only what this game asks for." }
   },
   "kinds": {
-    "gm.scene": { "timeoutSeconds": 150 }
+    "turn": { "timeoutSeconds": 150 }
   }
 }
 ```
@@ -372,7 +372,7 @@ When the settings file lists `providers.grok`, work of that kind is sent to Grok
 ├─ connection/grok-workspace/       # Grok working folder and dedicated profile, shared by every Scope
 ├─ unscoped/                        # work without a Scope
 │  ├─ provider_sessions.json        # the provider's conversation IDs
-│  ├─ memory-stream/external-gm.jsonl   # conversation log (requests and answers)
+│  ├─ memory-stream/conversation.jsonl   # conversation log (requests and answers)
 │  └─ codex-workspace/              # Codex working folder
 └─ scopes/<Scope>/                  # the same layout per Scope
 ```

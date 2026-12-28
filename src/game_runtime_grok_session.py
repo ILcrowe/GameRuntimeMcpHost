@@ -26,10 +26,10 @@ DEFAULT_SYSTEM_PROMPT = (
     "the complete task and context. Follow its structured-output contract exactly."
 )
 
-def story_runtime_profile(system_prompt=DEFAULT_SYSTEM_PROMPT):
+def runtime_profile(system_prompt=DEFAULT_SYSTEM_PROMPT):
     # Empty toolConfig is rejected by Grok. Declare one known tool, then remove it.
     # An empty `tools` allowlist means inherit all and must not stand in for this clamp.
-    return {"name": "storyllm-runtime", "description": "Game narrative responses only",
+    return {"name": "game-runtime-agent", "description": "Game runtime responses only",
             "promptMode": "full", "discoverSkills": False, "inheritSkills": False,
             "skills": [], "agentsMd": False, "injectDefaultTools": False,
             "toolConfig": {"tools": [{"id": "GrokBuild:read_file"}]},
@@ -38,7 +38,7 @@ def story_runtime_profile(system_prompt=DEFAULT_SYSTEM_PROMPT):
             "promptBody": system_prompt}
 
 
-def story_runtime_environment(grok_home, user_home):
+def runtime_environment(grok_home, user_home):
     if os.name != "nt":
         raise RuntimeError("스킬 없는 Grok 실행은 현재 검증된 Windows 실행 경로에서 지원합니다.")
     env = os.environ.copy()
@@ -55,7 +55,7 @@ def story_runtime_environment(grok_home, user_home):
     return env
 
 
-def verify_story_runtime_inventory(raw):
+def verify_runtime_inventory(raw):
     """Verify non-profile discovery before starting ACP; never emit raw config."""
     fields = ("skills", "plugins", "hooks", "projectInstructions", "mcpServers", "agents", "lspServers")
     if not isinstance(raw, dict) or any(not isinstance(raw.get(key), list) for key in fields):
@@ -139,7 +139,7 @@ class GrokHeadlessSession:
         self.logger = logger or (lambda message: print(f"[Grok Headless] {message}", flush=True))
         self.descriptor = ProviderSessionDescriptor(self.state_root / "provider_sessions.json")
         self.memory_stream = AppendOnlyConversationStream(
-            self.state_root / "memory-stream" / "external-gm.jsonl"
+            self.state_root / "memory-stream" / "conversation.jsonl"
         )
         self.grok_session_id = self.descriptor.read_id(self.provider_name)
         self.utility_session_ids: dict[str, str] = {}

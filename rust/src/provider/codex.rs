@@ -246,7 +246,7 @@ impl CodexSession {
         let stateless_channels =
             options.stateless_utility_channels.iter().map(|channel| PyStr::from(channel.as_str()).strip().lower().to_string_lossy()).collect();
         let descriptor = SessionIds::new(&state_root.join("provider_sessions.json"))?;
-        let memory_stream = ConversationStream::open(&state_root.join("memory-stream").join("external-gm.jsonl"), CONVERSATION_TAIL)?;
+        let memory_stream = ConversationStream::open(&state_root.join("memory-stream").join("conversation.jsonl"), CONVERSATION_TAIL)?;
         Ok(CodexSession {
             workspace_text: os_text(&workspace),
             workspace,
@@ -416,7 +416,7 @@ impl CodexSession {
         let response = call(&mut self.rpc, "thread/resume", params, self.waits.thread)?;
         let resumed = nested_text(&response, "thread", "id");
         if !resumed.is_empty() && !resumed.eq_str(stored) {
-            return Err(Failure::Runtime("Codex resumed a different thread; stored story session was preserved".to_string()));
+            return Err(Failure::Runtime("Codex resumed a different thread; stored session was preserved".to_string()));
         }
         Ok(())
     }
@@ -849,7 +849,7 @@ mod tests {
         }
 
         fn memory(&self) -> Vec<Dict> {
-            let file = self.state().join("memory-stream").join("external-gm.jsonl");
+            let file = self.state().join("memory-stream").join("conversation.jsonl");
             let records = std::fs::read_to_string(file).unwrap();
             records
                 .lines()
@@ -876,9 +876,9 @@ mod tests {
     #[test]
     fn closed_game_request_interrupts_exact_turn_and_does_not_commit_memory() {
         let script = HELLO.to_string()
-            + &thread("story-thread")
-            + &turn_start("story-thread", "turn-1")
-            + &reply("turn/interrupt", "\"threadId\":\"story-thread\" && \"turnId\":\"turn-1\"", "{}")
+            + &thread("conversation-thread")
+            + &turn_start("conversation-thread", "turn-1")
+            + &reply("turn/interrupt", "\"threadId\":\"conversation-thread\" && \"turnId\":\"turn-1\"", "{}")
             + END;
         let stage = Stage::new("codex closed", &script);
         let mut session = stage.session(CodexOptions::default());
@@ -893,7 +893,7 @@ mod tests {
         let failure = session.generate("prompt", &Dict::new(), "fake", "low").unwrap_err();
         assert_eq!(failure.message(), "game request closed");
         let (method, params) = stage.calls().pop().unwrap();
-        assert_eq!((method.as_str(), text(&params).as_str()), ("turn/interrupt", "{\"threadId\":\"story-thread\",\"turnId\":\"turn-1\"}"));
+        assert_eq!((method.as_str(), text(&params).as_str()), ("turn/interrupt", "{\"threadId\":\"conversation-thread\",\"turnId\":\"turn-1\"}"));
         assert_eq!(session.last_completed_turn_id(), "");
         assert!(stage.memory().is_empty());
     }
@@ -984,9 +984,9 @@ mod tests {
         assert!(stage.log().is_empty());
     }
 
-    // test_stateless_interpreter_does_not_accumulate_history_or_replace_story
+    // test_stateless_interpreter_does_not_accumulate_history_or_replace_conversation
     #[test]
-    fn stateless_interpreter_does_not_accumulate_history_or_replace_story() {
+    fn stateless_interpreter_does_not_accumulate_history_or_replace_conversation() {
         let mut script = HELLO.to_string() + &thread("thr-current") + &turn("thr-current", 1);
         for number in 2..=4 {
             let id = format!("thr-utility-{number}");
@@ -996,7 +996,7 @@ mod tests {
         let stage = Stage::new("codex stateless", &script);
         let mut session =
             stage.session(CodexOptions { stateless_utility_channels: vec!["action-interpreter".to_string()], ..CodexOptions::default() });
-        session.generate("saved story", &schema(), "gpt-test", "low").unwrap();
+        session.generate("saved conversation", &schema(), "gpt-test", "low").unwrap();
         for action in ["climb", "talk", "climb again"] {
             session.generate_utility("action-interpreter", action, &schema(), "gpt-test", "low").unwrap();
         }
@@ -1055,7 +1055,7 @@ mod tests {
             + END;
         let stage = Stage::new("codex fork", &script);
         let mut session = stage.session(CodexOptions::default());
-        session.generate("saved story", &schema(), "gpt-test", "low").unwrap();
+        session.generate("saved conversation", &schema(), "gpt-test", "low").unwrap();
         assert_eq!(session.last_completed_turn_id(), "turn-1");
         let source = session.session_id().to_string();
         session.generate_utility("action-interpreter", "check", &schema(), "gpt-test", "low").unwrap();
@@ -1077,11 +1077,11 @@ mod tests {
             + &reply("config/read", "\"includeLayers\":false", "{\"config\":{\"mcp_servers\":{\"editor-tools\":{\"command\":\"private-path\"}}}}")
             + "next-launch\nlog-args\n"
             + HELLO
-            + &resume("saved-story", "saved-story")
+            + &resume("saved-conversation", "saved-conversation")
             + &thread("thr-utility-2")
             + END;
         let stage = Stage::new("codex mcp", &script);
-        stage.store_id("saved-story");
+        stage.store_id("saved-conversation");
         let mut session = stage.session(CodexOptions { disable_mcp_servers: true, ..CodexOptions::default() });
         session.start("gpt-test", "low").unwrap();
         session.get_utility_thread("action-interpreter", "gpt-test", "low").unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
         let stage = Stage::new("codex preview", &script);
         let mut session = stage.session(CodexOptions::default());
         let seen = watch(&mut session);
-        let result = session.generate("story", &schema(), "gpt-test", "low").unwrap();
+        let result = session.generate("conversation", &schema(), "gpt-test", "low").unwrap();
         assert_eq!(*seen.borrow(), ["{\"narration\":\"current\"", "{\"narration\":\"response 1\"}"]);
         assert_eq!(text(&result), "{\"narration\":\"response 1\"}");
     }
@@ -1138,20 +1138,20 @@ mod tests {
         let stage = Stage::new("codex observer", &script);
         let mut session = stage.session(CodexOptions::default());
         let seen = watch(&mut session);
-        session.generate("story", &schema(), "gpt-test", "low").unwrap();
+        session.generate("conversation", &schema(), "gpt-test", "low").unwrap();
         assert_eq!(*seen.borrow(), ["{\"narration\":\"response 1\"}"]);
         session.generate_utility("action-interpreter", "check", &schema(), "gpt-test", "low").unwrap();
         assert_eq!(seen.borrow().len(), 1);
-        assert_eq!(text(&session.generate("story again", &schema(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 3\"}");
+        assert_eq!(text(&session.generate("conversation again", &schema(), "gpt-test", "low").unwrap()), "{\"narration\":\"response 3\"}");
         assert_eq!(seen.borrow().len(), 2);
     }
 
     // test_optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults
     #[test]
     fn optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults() {
-        let script = HELLO.to_string() + &resume("thr-saved-story", "thr-saved-story") + &thread("thr-utility-2") + END;
+        let script = HELLO.to_string() + &resume("thr-saved-conversation", "thr-saved-conversation") + &thread("thr-utility-2") + END;
         let stage = Stage::new("codex profile", &script);
-        stage.store_id("thr-saved-story");
+        stage.store_id("thr-saved-conversation");
         let mut session = stage.session(CodexOptions {
             base_instructions: Some("Game narrator".to_string()),
             thread_config: dict([("skills.include_instructions", Val::Bool(false)), ("model_reasoning_effort", Val::str("high"))]),
@@ -1161,7 +1161,7 @@ mod tests {
         session.get_utility_thread("action-interpreter", "model", "low").unwrap();
         let opened: Vec<(String, Dict)> = stage.calls().into_iter().filter(|(method, _)| method.starts_with("thread/")).collect();
         assert_eq!(opened.iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(), ["thread/resume", "thread/start"]);
-        assert_eq!(field(&opened[0].1, "threadId"), "thr-saved-story");
+        assert_eq!(field(&opened[0].1, "threadId"), "thr-saved-conversation");
         for (_, params) in &opened {
             assert_eq!(field(params, "baseInstructions"), "Game narrator");
             assert_eq!(text(nested(params, "config").unwrap()), "{\"skills.include_instructions\":false,\"model_reasoning_effort\":\"low\"}");
@@ -1182,9 +1182,9 @@ mod tests {
         assert!(plain.workspace_text.ends_with("\\state\\default\\codex-workspace"), "{}", plain.workspace_text);
     }
 
-    // test_failed_resume_preserves_story_and_retry_uses_same_id
+    // test_failed_resume_preserves_conversation_and_retry_uses_same_id
     #[test]
-    fn failed_resume_preserves_story_and_retry_uses_same_id() {
+    fn failed_resume_preserves_conversation_and_retry_uses_same_id() {
         let failures = [
             ("send {\"id\":{id},\"error\":{\"code\":-32602,\"message\":\"model unavailable\"}}\n", "thread/resume failed (-32602): model unavailable"),
             ("wait-eof\n", "codex-app-server produced no JSON-RPC message"),
@@ -1196,11 +1196,11 @@ mod tests {
                 + answer
                 + "next-launch\n"
                 + HELLO
-                + &resume("thr-saved-story", "thr-saved-story")
-                + &turn("thr-saved-story", 1)
+                + &resume("thr-saved-conversation", "thr-saved-conversation")
+                + &turn("thr-saved-conversation", 1)
                 + END;
             let stage = Stage::new("codex resume fail", &script);
-            stage.store_id("thr-saved-story");
+            stage.store_id("thr-saved-conversation");
             let mut session = stage.session(CodexOptions::default());
             // 답이 없거나 프로그램이 죽은 경우는 기다리는 시간이 다 되어야 알 수 있다. 테스트에서는 짧게 둔다.
             session.waits.thread = 1.0;
@@ -1210,25 +1210,25 @@ mod tests {
             assert!(stage.params("thread/start").is_empty());
             assert!(session.rpc.is_none());
             assert_eq!(session.session_id(), "");
-            assert_eq!(stage.stored_id(), "thr-saved-story");
+            assert_eq!(stage.stored_id(), "thr-saved-conversation");
 
             session.waits = WAITS;
             session.generate("retry", &Dict::new(), "valid-model", "low").unwrap();
-            assert_eq!(session.session_id(), "thr-saved-story");
+            assert_eq!(session.session_id(), "thr-saved-conversation");
             assert!(stage.params("thread/start").is_empty());
-            assert_eq!(stage.thread_ids("thread/resume"), ["thr-saved-story", "thr-saved-story"], "{message}");
+            assert_eq!(stage.thread_ids("thread/resume"), ["thr-saved-conversation", "thr-saved-conversation"], "{message}");
         }
     }
 
     // test_resume_cannot_replace_saved_id
     #[test]
     fn resume_cannot_replace_saved_id() {
-        let stage = Stage::new("codex resume other", &(HELLO.to_string() + &resume("thr-saved-story", "thr-unrelated") + END));
-        stage.store_id("thr-saved-story");
+        let stage = Stage::new("codex resume other", &(HELLO.to_string() + &resume("thr-saved-conversation", "thr-unrelated") + END));
+        stage.store_id("thr-saved-conversation");
         let mut session = stage.session(CodexOptions::default());
         let failure = session.start("model", "low").unwrap_err();
-        assert!(matches!(&failure, Failure::Runtime(message) if message == "Codex resumed a different thread; stored story session was preserved"), "{failure:?}");
-        assert_eq!(stage.stored_id(), "thr-saved-story");
+        assert!(matches!(&failure, Failure::Runtime(message) if message == "Codex resumed a different thread; stored session was preserved"), "{failure:?}");
+        assert_eq!(stage.stored_id(), "thr-saved-conversation");
         assert!(session.rpc.is_none());
     }
 

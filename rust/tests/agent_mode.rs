@@ -463,7 +463,7 @@ fn end(stage: &Stage, agent: Agent) -> Finished {
 // ---------------------------------------------------------------- 가짜 Grok
 
 const GROK_HOME: &str = "grok home";
-const GROK_PROMPT: &str = "You are the test game master.";
+const GROK_PROMPT: &str = "Answer for the test game.";
 const GROK_HELLO: &str = "log-args\nexpect \"method\":\"initialize\"\nsend {\"id\":{id},\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n";
 
 /// `grok inspect --json`의 답. `hooks`에 무엇이 있으면 끼어드는 것이 있다는 뜻이다.
@@ -530,7 +530,7 @@ fn percent_quote(text: &str) -> String {
 
 impl Stage {
     fn grok_profile_file(&self) -> PathBuf {
-        self.state_root.join("connection").join("grok-workspace").join("story-runtime-agent.md")
+        self.state_root.join("connection").join("grok-workspace").join("game-runtime-agent.md")
     }
 
     fn log_lines(&self, name: &str, start: &str) -> Vec<String> {
@@ -659,7 +659,7 @@ fn one_request_is_carried_to_the_end() {
         + END;
     let stage = Stage::new("one", &script);
     let content = "문을 연다. \"누구세요?\"\n둘째 줄";
-    stage.game.enqueue(Queued { scope: "story_1/slot_2".to_string(), ..request("req-1", "turn", content) });
+    stage.game.enqueue(Queued { scope: "scenario_1/slot_2".to_string(), ..request("req-1", "turn", content) });
     let agent = stage.start_agent();
     stage.game.wait("the answer", |board| !board.submitted.is_empty());
 
@@ -692,10 +692,10 @@ fn one_request_is_carried_to_the_end() {
     assert_eq!(opened.get("params").get("approvalPolicy").text(), "never");
 
     // 범위마다 따로 쓰는 폴더에 작업 폴더와 대화 기록이 생긴다.
-    let scope = stage.state_root.join("scopes").join("story_1").join("slot_2");
+    let scope = stage.state_root.join("scopes").join("scenario_1").join("slot_2");
     assert!(opened.get("params").get("cwd").text().ends_with("codex-workspace"));
     assert!(scope.join("codex-workspace").is_dir());
-    assert!(std::fs::read_to_string(scope.join("memory-stream").join("external-gm.jsonl")).expect("conversation log").contains("response 1"));
+    assert!(std::fs::read_to_string(scope.join("memory-stream").join("conversation.jsonl")).expect("conversation log").contains("response 1"));
 
     let finished = end(&stage, agent);
     assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=ok ms="), "{}", finished.stderr);
@@ -738,7 +738,7 @@ fn stateless_conversation_opens_a_throwaway_thread() {
     stage.game.wait("the answer", |board| !board.submitted.is_empty());
     let meta = parse(&stage.game.board().submitted[0].2);
     assert_eq!(meta.get("conversation").text(), "summary");
-    assert_eq!(meta.get("turnId"), &Json::Null, "a side conversation does not move the story checkpoint");
+    assert_eq!(meta.get("turnId"), &Json::Null, "a side conversation does not move the conversation checkpoint");
     end(&stage, agent);
     assert!(stage.received().contains("thread/unsubscribe"));
 }

@@ -133,12 +133,12 @@ class CodexPersistentSessionTests(unittest.TestCase):
                         raise RuntimeError("game request closed")
                 session.request_wait_check = check
                 with self.assertRaisesRegex(RuntimeError, "game request closed"):
-                    session._generate_on_thread("story-thread", "prompt", output_schema={},
+                    session._generate_on_thread("conversation-thread", "prompt", output_schema={},
                         model="fake", reasoning_effort="low", event_type="turn")
                 self.assertEqual(session.rpc.calls[-1], ("turn/interrupt",
-                    {"threadId": "story-thread", "turnId": "turn-1"}))
+                    {"threadId": "conversation-thread", "turnId": "turn-1"}))
                 self.assertEqual(session.last_completed_turn_id, "")
-                self.assertEqual((Path(folder) / "memory-stream" / "external-gm.jsonl").read_text(), "")
+                self.assertEqual((Path(folder) / "memory-stream" / "conversation.jsonl").read_text(), "")
             finally:
                 session.close()
 
@@ -198,12 +198,12 @@ class CodexPersistentSessionTests(unittest.TestCase):
             self.assertIsNone(session.rpc)
             session.close()
 
-    def test_stateless_interpreter_does_not_accumulate_history_or_replace_story(self):
+    def test_stateless_interpreter_does_not_accumulate_history_or_replace_conversation(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(module, "JsonRpcStdioClient", FakeRpc):
             session = module.CodexPersistentSession(Path(temp), command="codex",
                 stateless_utility_channels=("action-interpreter",))
             settings = dict(output_schema={"type": "object"}, model="gpt-test", reasoning_effort="low")
-            session.generate("saved story", **settings)
+            session.generate("saved conversation", **settings)
             source, checkpoint = session.thread_id, session.last_completed_turn_id
             for action in ("climb", "talk", "climb again"):
                 session.generate_utility("action-interpreter", action, **settings)
@@ -223,7 +223,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             turns = [params for method, params in calls if method == "turn/start"]
             self.assertEqual(turns[-2]["threadId"], turns[-1]["threadId"])
             session.close()
-            records = [json.loads(line) for line in (Path(temp)/"memory-stream"/"external-gm.jsonl").read_text().splitlines()]
+            records = [json.loads(line) for line in (Path(temp)/"memory-stream"/"conversation.jsonl").read_text().splitlines()]
             self.assertEqual(len(records), 6)
 
     def test_stateless_interpreter_released_after_generation_failure(self):
@@ -243,7 +243,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(module, "JsonRpcStdioClient", FakeRpc):
             session = module.CodexPersistentSession(Path(temp), command="codex")
             settings = dict(model="gpt-test", reasoning_effort="low")
-            session.generate("saved story", output_schema={"type": "object"}, **settings)
+            session.generate("saved conversation", output_schema={"type": "object"}, **settings)
             self.assertEqual(session.last_completed_turn_id, "turn-1")
             source = session.thread_id
             session.generate_utility("action-interpreter", "check", output_schema={"type": "object"}, **settings)
@@ -261,7 +261,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
     def test_opt_in_mcp_isolation_applies_to_primary_resume_and_utility(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(module, "JsonRpcStdioClient", FakeRpc):
             session = module.CodexPersistentSession(Path(temp), command="codex", disable_mcp_servers=True)
-            session.descriptor.write_id("codex", "saved-story")
+            session.descriptor.write_id("codex", "saved-conversation")
             session.start("gpt-test", "low")
             session._get_utility_thread("action-interpreter", model="gpt-test", reasoning_effort="low")
             self.assertIn("features.plugins=false", session.rpc.command)
@@ -296,7 +296,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             session = module.CodexPersistentSession(Path(temp), command="codex")
             seen = []
             session.on_primary_text = seen.append
-            result = session.generate("story", output_schema={"type": "object"},
+            result = session.generate("conversation", output_schema={"type": "object"},
                                       model="gpt-test", reasoning_effort="low")
             self.assertEqual(seen[0], '{"narration":"current"')
             self.assertEqual(len(seen), 2)
@@ -310,7 +310,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             seen = []
             session.on_primary_text = seen.append
             args = dict(output_schema={"type": "object"}, model="gpt-test", reasoning_effort="low")
-            session.generate("story", **args)
+            session.generate("conversation", **args)
             self.assertEqual(len(seen), 1)
             self.assertEqual(json.loads(seen[0])["narration"], "response 1")
             session.generate_utility("action-interpreter", "check", **args)
@@ -318,7 +318,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             def broken_display(text):
                 raise RuntimeError("display unavailable")
             session.on_primary_text = broken_display
-            self.assertEqual(session.generate("story again", **args)["narration"], "response 3")
+            self.assertEqual(session.generate("conversation again", **args)["narration"], "response 3")
             session.close()
 
     def test_optional_inference_profile_applies_to_resume_and_utility_without_changing_defaults(self):
@@ -327,13 +327,13 @@ class CodexPersistentSessionTests(unittest.TestCase):
             session = module.CodexPersistentSession(Path(temp), command="codex",
                 base_instructions="Game narrator", thread_config=original)
             original["skills.include_instructions"] = True
-            session.descriptor.write_id("codex", "thr-saved-story")
+            session.descriptor.write_id("codex", "thr-saved-conversation")
             session.start("model", "low")
             session._get_utility_thread("action-interpreter", model="model", reasoning_effort="low")
             starts = [(method, params) for method, params in session.rpc.calls
                       if method in ("thread/resume", "thread/start")]
             self.assertEqual([method for method, _ in starts], ["thread/resume", "thread/start"])
-            self.assertEqual(starts[0][1]["threadId"], "thr-saved-story")
+            self.assertEqual(starts[0][1]["threadId"], "thr-saved-conversation")
             for _, params in starts:
                 self.assertEqual(params["baseInstructions"], "Game narrator")
                 self.assertFalse(params["config"]["skills.include_instructions"])
@@ -346,7 +346,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             self.assertEqual(params["config"], {"model_reasoning_effort": "low"})
             default.close()
 
-    def test_failed_resume_preserves_story_and_retry_uses_same_id(self):
+    def test_failed_resume_preserves_conversation_and_retry_uses_same_id(self):
         for error in (
             module.RpcError("thread/resume", {"code": -32602, "message": "model unavailable"}),
             TimeoutError("resume timed out"),
@@ -356,7 +356,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
                 module, "JsonRpcStdioClient", FakeRpc
             ):
                 session = module.CodexPersistentSession(Path(temp), command="codex")
-                session.descriptor.write_id("codex", "thr-saved-story")
+                session.descriptor.write_id("codex", "thr-saved-conversation")
                 original = FakeRpc.request
                 def reject_resume(rpc, method, *args, **kwargs):
                     if method == "thread/resume":
@@ -371,16 +371,16 @@ class CodexPersistentSessionTests(unittest.TestCase):
                 self.assertFalse(failed_rpc.is_running)
                 self.assertIsNone(session.rpc)
                 self.assertEqual(session.session_id, "")
-                self.assertEqual(session.descriptor.read_id("codex"), "thr-saved-story")
+                self.assertEqual(session.descriptor.read_id("codex"), "thr-saved-conversation")
                 session.generate("retry", output_schema={}, model="valid-model", reasoning_effort="low")
-                self.assertEqual(session.session_id, "thr-saved-story")
+                self.assertEqual(session.session_id, "thr-saved-conversation")
                 self.assertNotIn("thread/start", [method for method, _ in session.rpc.calls])
                 session.close()
 
     def test_resume_cannot_replace_saved_id(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(module, "JsonRpcStdioClient", FakeRpc):
             session = module.CodexPersistentSession(Path(temp), command="codex")
-            session.descriptor.write_id("codex", "thr-saved-story")
+            session.descriptor.write_id("codex", "thr-saved-conversation")
             original = FakeRpc.request
             def wrong_thread(rpc, method, *args, **kwargs):
                 if method == "thread/resume":
@@ -389,7 +389,7 @@ class CodexPersistentSessionTests(unittest.TestCase):
             with patch.object(FakeRpc, "request", wrong_thread):
                 with self.assertRaisesRegex(RuntimeError, "different thread"):
                     session.start("model", "low")
-            self.assertEqual(session.descriptor.read_id("codex"), "thr-saved-story")
+            self.assertEqual(session.descriptor.read_id("codex"), "thr-saved-conversation")
             self.assertIsNone(session.rpc)
             session.close()
 

@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from game_runtime_agent_session import JsonRpcStdioClient, extract_json_object, ProviderSessionDescriptor, AppendOnlyConversationStream, remaining_request_timeout, windows_process_command
 from game_runtime_grok_session import (GrokHeadlessSession,
-    story_runtime_profile, story_runtime_environment, verify_story_runtime_inventory)
+    runtime_profile, runtime_environment, verify_runtime_inventory)
 
 
 class GrokPersistentSession(GrokHeadlessSession):
@@ -37,14 +37,14 @@ class GrokPersistentSession(GrokHeadlessSession):
         self.last_confirmed_reasoning_effort = ""
         self.request_deadline_unix_ms = None
         self.request_wait_check = None
-        self.runtime_profile = story_runtime_profile(self.system_prompt)
-        self.profile_path = self.workspace / "story-runtime-agent.md"
-        self.private_user_home = self.workspace / "story-user-home"
+        self.runtime_profile = runtime_profile(self.system_prompt)
+        self.profile_path = self.workspace / "game-runtime-agent.md"
+        self.private_user_home = self.workspace / "game-runtime-user-home"
         self.runtime_inventory = None
         self.native_profile_evidence = {}
 
     def _prepare_runtime_environment(self):
-        return story_runtime_environment(self.runtime_grok_home, self.private_user_home)
+        return runtime_environment(self.runtime_grok_home, self.private_user_home)
 
     def prepare_runtime_profile(self):
         if not self.runtime_grok_home.is_dir() or not self.workspace.is_dir():
@@ -67,7 +67,7 @@ class GrokPersistentSession(GrokHeadlessSession):
         if completed.returncode:
             raise RuntimeError("Grok 전용 실행 설정 점검에 실패했습니다. 진단 원문은 내보내지 않았습니다.")
         try:
-            inventory = verify_story_runtime_inventory(json.loads(completed.stdout))
+            inventory = verify_runtime_inventory(json.loads(completed.stdout))
         except json.JSONDecodeError as exc:
             raise RuntimeError("Grok 점검 결과를 해석하지 못했습니다.") from exc
         self.runtime_profile_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -96,7 +96,7 @@ class GrokPersistentSession(GrokHeadlessSession):
         profiles = []
         def collect(value):
             if isinstance(value, dict):
-                if value.get("name") == "storyllm-runtime" and "discoverSkills" in value:
+                if value.get("name") == "game-runtime-agent" and "discoverSkills" in value:
                     profiles.append(value)
                 for child in value.values():
                     collect(child)
@@ -156,7 +156,7 @@ class GrokPersistentSession(GrokHeadlessSession):
             self.logger(f"Preserved legacy conversation in shared runtime home: {session_id}")
 
     def switch_scope(self, scope_root):
-        """Select another story without terminating the connected ACP process."""
+        """Select another conversation without terminating the connected ACP process."""
         root = Path(scope_root).resolve()
         if root == self.state_root:
             return
@@ -172,7 +172,7 @@ class GrokPersistentSession(GrokHeadlessSession):
         if not session_id:
             session_id = self._new_session()
             descriptor.write_id(self.provider_name, session_id)
-        stream = AppendOnlyConversationStream(root / "memory-stream" / "external-gm.jsonl")
+        stream = AppendOnlyConversationStream(root / "memory-stream" / "conversation.jsonl")
         self.memory_stream.close()
         self.memory_stream = stream
         self.state_root = root
@@ -180,7 +180,7 @@ class GrokPersistentSession(GrokHeadlessSession):
         self.grok_session_id = session_id
         self.loaded_session_ids.add(session_id)
         self.utility_session_ids.clear()
-        self.logger(f"Story selected pid={self.rpc.process.pid} session={session_id}")
+        self.logger(f"Conversation selected pid={self.rpc.process.pid} session={session_id}")
 
     def start(self):
         if self.rpc is not None and self.rpc.is_running:
@@ -204,16 +204,16 @@ class GrokPersistentSession(GrokHeadlessSession):
             init = self._rpc_request("initialize", {
                 "protocolVersion": 1,
                 "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
-                "_meta": {"clientType": "storyllm-master", "clientVersion": "1",
+                "_meta": {"clientType": "game-runtime-mcp-host", "clientVersion": "1",
                           "startupHints": {"nonInteractive": True, "skipGitStatus": True, "skipProjectLayout": True},
                           "systemPromptOverride": self.system_prompt},
             }, timeout=self._request_timeout(30))
             # authMethods 광고만으로 인증을 요청하지 않습니다. 이 단계의 자동 authenticate는 제거됐습니다.
             if self.grok_session_id:
                 self._migrate_saved_session(self.state_root, self.grok_session_id)
-                # Never silently replace a saved story with an empty conversation.
+                # Never silently replace a saved conversation with an empty conversation.
                 if not (init.get("agentCapabilities") or {}).get("loadSession"):
-                    raise RuntimeError("Grok cannot restore the saved story session.")
+                    raise RuntimeError("Grok cannot restore the saved session.")
                 loaded = self._rpc_request("session/load", {"sessionId": self.grok_session_id,
                     "cwd": str(self.workspace), "mcpServers": [], "_meta": {"agentProfile": self.runtime_profile}}, timeout=self._request_timeout(30))
                 self._capture_model_options(self.grok_session_id, loaded)
@@ -353,7 +353,7 @@ class GrokPersistentSession(GrokHeadlessSession):
                     chunks.append(content["text"])
 
         started = time.monotonic()
-        self.logger(f"ACP request pid={self.rpc.process.pid} session={session_id} channel={channel or 'story'}")
+        self.logger(f"ACP request pid={self.rpc.process.pid} session={session_id} channel={channel or 'primary'}")
         try:
             result = self._rpc_request("session/prompt", {"sessionId": session_id,
                 # The game already selects bounded context. ACP's default large-input

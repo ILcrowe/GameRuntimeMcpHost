@@ -86,18 +86,18 @@ class PersistentSessionTests(unittest.TestCase):
                     self.assertFalse(any(m == "session/prompt" for m, _ in rpc.calls))
                     self.assertEqual(session.last_confirmed_reasoning_effort, "")
                 else:
-                    story = session.session_id
+                    conversation = session.session_id
                     session.generate("one", output_schema={})
                     session.generate_utility("action-interpreter", "two", output_schema={})
                     session.generate("three", output_schema={})
-                    self.assertEqual(session.session_id, story)
+                    self.assertEqual(session.session_id, conversation)
                     self.assertEqual(session.last_confirmed_reasoning_effort, "low")
                     changes = [p for m, p in rpc.calls if m == "session/set_model"]
                     self.assertEqual(len(changes), 2)
                     self.assertNotEqual(changes[0]["sessionId"], changes[1]["sessionId"])
                     session.generate("restore default", output_schema={}, reasoning_effort="default")
                     self.assertEqual(session.last_confirmed_reasoning_effort, "high")
-                    self.assertEqual(session.session_id, story)
+                    self.assertEqual(session.session_id, conversation)
                 session.close()
 
     @patch("game_runtime_grok_acp_session.JsonRpcStdioClient", FakeRpc)
@@ -152,13 +152,13 @@ class PersistentSessionTests(unittest.TestCase):
             session.close()
 
     @patch("game_runtime_grok_acp_session.JsonRpcStdioClient", FakeRpc)
-    def test_model_change_keeps_story_and_forwards_unknown_id(self):
+    def test_model_change_keeps_conversation_and_forwards_unknown_id(self):
         with tempfile.TemporaryDirectory() as root:
             session = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             session.start()
-            story = session.session_id
+            conversation = session.session_id
             rpc = session.rpc
-            session._capture_model_options(story, {"configOptions": [{"id": "model", "currentValue": "old"}]})
+            session._capture_model_options(conversation, {"configOptions": [{"id": "model", "currentValue": "old"}]})
             original_request = rpc.request
             def request(method, params, **kwargs):
                 if method == "session/set_config_option":
@@ -169,9 +169,9 @@ class PersistentSessionTests(unittest.TestCase):
             session.generate("one", output_schema={"type": "object"}, model="unlisted-new-model")
             session.generate("two", output_schema={"type": "object"}, model="unlisted-new-model")
             self.assertIs(session.rpc, rpc)
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             changes = [p for m, p in rpc.calls if m == "session/set_config_option"]
-            self.assertEqual(changes, [{"sessionId": story, "configId": "model", "value": {"value": "unlisted-new-model"}}])
+            self.assertEqual(changes, [{"sessionId": conversation, "configId": "model", "value": {"value": "unlisted-new-model"}}])
             self.assertEqual(session.last_confirmed_model, "unlisted-new-model")
             session.close()
 
@@ -180,16 +180,16 @@ class PersistentSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             session = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             session.start()
-            story = session.session_id
+            conversation = session.session_id
             rpc = session.rpc
-            session._capture_model_options(story, {"configOptions": [{"id": "model", "currentValue": "old"}]})
+            session._capture_model_options(conversation, {"configOptions": [{"id": "model", "currentValue": "old"}]})
             session.generate("one", output_schema={}, model="custom-id")
             self.assertEqual(session.last_requested_model, "custom-id")
             self.assertEqual(session.last_confirmed_model, "")
             session.generate("two", output_schema={}, model="another-id")
             self.assertEqual(session.last_confirmed_model, "")
             self.assertIs(session.rpc, rpc)
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             changes = [p["value"]["value"] for m, p in rpc.calls if m == "session/set_config_option"]
             self.assertEqual(changes, ["custom-id", "another-id"])
             session.close()
@@ -199,9 +199,9 @@ class PersistentSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             session = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             session.start()
-            story = session.session_id
+            conversation = session.session_id
             rpc = session.rpc
-            session._capture_model_options(story, {"models": {"currentModelId": "grok-4.7", "availableModels": []}})
+            session._capture_model_options(conversation, {"models": {"currentModelId": "grok-4.7", "availableModels": []}})
             original = rpc.request
             def request(method, params, **kwargs):
                 if method == "session/set_model":
@@ -212,10 +212,10 @@ class PersistentSessionTests(unittest.TestCase):
             session.generate("one", output_schema={}, model="future-model")
             session.generate("two", output_schema={}, model="future-model")
             self.assertEqual(session.last_confirmed_model, "future-model")
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             self.assertIs(session.rpc, rpc)
             self.assertEqual([p for m, p in rpc.calls if m == "session/set_model"],
-                             [{"sessionId": story, "modelId": "future-model"}])
+                             [{"sessionId": conversation, "modelId": "future-model"}])
             def reject(method, params, **kwargs):
                 if method == "session/set_model":
                     raise RuntimeError("session/set_model failed (-32602): Invalid params")
@@ -224,20 +224,20 @@ class PersistentSessionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Invalid params"):
                 session.generate("bad", output_schema={}, model="invalid-id")
             self.assertEqual(session.last_confirmed_model, "")
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             session.generate("restored", output_schema={}, model="future-model")
             self.assertEqual(session.last_confirmed_model, "future-model")
             session.close()
 
     @patch("game_runtime_grok_acp_session.JsonRpcStdioClient", FakeRpc)
-    def test_unsupported_selection_does_not_send_prompt_or_replace_story(self):
+    def test_unsupported_selection_does_not_send_prompt_or_replace_conversation(self):
         with tempfile.TemporaryDirectory() as root:
             session = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             session.start()
-            story = session.session_id
+            conversation = session.session_id
             with self.assertRaisesRegex(RuntimeError, "does not advertise"):
                 session.generate("one", output_schema={}, model="unlisted")
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             self.assertFalse(any(m == "session/prompt" for m, _ in session.rpc.calls))
             session.generate("default", output_schema={})
             session.close()
@@ -245,49 +245,49 @@ class PersistentSessionTests(unittest.TestCase):
     def test_legacy_conversation_is_copied_without_overwriting_shared_history(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            old = root / "story" / "grok-runtime-home" / "sessions" / "old-workspace" / "saved-id"
+            old = root / "conversation" / "grok-runtime-home" / "sessions" / "old-workspace" / "saved-id"
             old.mkdir(parents=True)
-            (old / "chat_history.jsonl").write_text("old story", encoding="utf-8")
-            session = GrokPersistentSession(root / "story", transport_root=root / "connection",
+            (old / "chat_history.jsonl").write_text("old conversation", encoding="utf-8")
+            session = GrokPersistentSession(root / "conversation", transport_root=root / "connection",
                 command="fake", source_grok_home=root, logger=lambda _: None)
-            session._migrate_saved_session(root / "story", "saved-id")
+            session._migrate_saved_session(root / "conversation", "saved-id")
             copies = list((session.runtime_grok_home / "sessions").glob("*/saved-id/chat_history.jsonl"))
             self.assertEqual(len(copies), 1)
-            self.assertEqual(copies[0].read_text(), "old story")
-            copies[0].write_text("newer story", encoding="utf-8")
-            session._migrate_saved_session(root / "story", "saved-id")
-            self.assertEqual(copies[0].read_text(), "newer story")
-            self.assertEqual((old / "chat_history.jsonl").read_text(), "old story")
+            self.assertEqual(copies[0].read_text(), "old conversation")
+            copies[0].write_text("newer conversation", encoding="utf-8")
+            session._migrate_saved_session(root / "conversation", "saved-id")
+            self.assertEqual(copies[0].read_text(), "newer conversation")
+            self.assertEqual((old / "chat_history.jsonl").read_text(), "old conversation")
             session.close()
 
     @patch("game_runtime_grok_acp_session.JsonRpcStdioClient", FakeRpc)
-    def test_process_and_story_survive_multiple_turns_and_utility(self):
+    def test_process_and_conversation_survive_multiple_turns_and_utility(self):
         FakeRpc.instances.clear()
         with tempfile.TemporaryDirectory() as root:
             session = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             schema = {"type": "object"}
             session.generate("one", output_schema=schema)
-            story = session.session_id
+            conversation = session.session_id
             session.generate_utility("diagnostic", "ping", output_schema=schema)
             session.generate("two", output_schema=schema)
             self.assertEqual(len(FakeRpc.instances), 1)
             prompts = [p for m, p in session.rpc.calls if m == "session/prompt"]
-            self.assertEqual(prompts[0]["sessionId"], story)
-            self.assertEqual(prompts[2]["sessionId"], story)
-            self.assertNotEqual(prompts[1]["sessionId"], story)
+            self.assertEqual(prompts[0]["sessionId"], conversation)
+            self.assertEqual(prompts[2]["sessionId"], conversation)
+            self.assertNotEqual(prompts[1]["sessionId"], conversation)
             rpc = session.rpc
-            session.switch_scope(Path(root) / "story-b")
-            other_story = session.session_id
-            self.assertNotEqual(other_story, story)
+            session.switch_scope(Path(root) / "conversation-b")
+            other_conversation = session.session_id
+            self.assertNotEqual(other_conversation, conversation)
             self.assertIs(session.rpc, rpc)
             session.switch_scope(Path(root))
-            self.assertEqual(session.session_id, story)
+            self.assertEqual(session.session_id, conversation)
             self.assertIs(session.rpc, rpc)
             self.assertEqual(len(FakeRpc.instances), 1)
             session.close()
             restored = GrokPersistentSession(Path(root), command="fake", source_grok_home=Path(root), logger=lambda _: None)
             restored.start()
-            self.assertEqual(restored.session_id, story)
+            self.assertEqual(restored.session_id, conversation)
             self.assertTrue(any(m == "session/load" for m, _ in restored.rpc.calls))
             self.assertFalse(any(m == "session/new" for m, _ in restored.rpc.calls))
             restored.close()
