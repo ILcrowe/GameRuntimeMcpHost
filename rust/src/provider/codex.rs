@@ -469,15 +469,19 @@ impl CodexSession {
         if let Some(check) = self.request_wait_check.as_mut() {
             check()?;
         }
-        let params = dict([
+        let mut params = dict([
             ("threadId", Val::str(thread_id)),
             ("input", Val::List(vec![Val::Dict(dict([("type", Val::str("text")), ("text", Val::str(prompt))]))])),
             ("model", Val::str(model)),
             ("effort", Val::str(reasoning_effort)),
             ("approvalPolicy", Val::str("never")),
             ("sandboxPolicy", Val::Dict(dict([("type", Val::str("readOnly")), ("networkAccess", Val::Bool(false))]))),
-            ("outputSchema", Val::Dict(output_schema.clone())),
         ]);
+        // 답 형식을 정하지 않은 일에는 칸을 보내지 않는다. 빈 객체를 보내면 Codex가 턴을 거절한다
+        // (`schema must be a JSON Schema of 'type: "object"'`).
+        if !output_schema.is_empty() {
+            params.set("outputSchema", Val::Dict(output_schema.clone()));
+        }
         let response = rpc.request(
             "turn/start",
             Some(Val::Dict(params)),
@@ -1363,6 +1367,9 @@ mod tests {
         assert!(failure.message().starts_with("codex-app-server exited with code 3"), "{failure:?}");
         assert_eq!(stage.params("turn/interrupt").len(), 1);
         assert_eq!(text(&session.generate("two", &Dict::new(), "gpt-test", "low").unwrap()), "{\"answer\":\"response 2\"}");
+        // 답 형식을 정하지 않은 일에는 `outputSchema` 칸을 보내지 않는다. 빈 객체는 진짜 Codex가 거절한다.
+        let turns = stage.params("turn/start");
+        assert!(turns.len() == 2 && turns.iter().all(|params| params.get("outputSchema").is_none()), "{turns:?}");
         assert_eq!(stage.launches().len(), 3);
         assert_eq!(session.session_id(), "thr-current");
         let methods: Vec<String> = stage.calls().into_iter().map(|(method, _)| method).collect();
