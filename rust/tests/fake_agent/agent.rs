@@ -17,6 +17,7 @@
 //! | `sleep 밀리초` | 기다린다 |
 //! | `exit 코드` | 그 코드로 끝난다 |
 //! | `wait-eof` | stdin이 닫힐 때까지 받은 줄을 버리며 기다린다 |
+//! | `write 파일 => 글` | 파일에 글을 쓴다. 폴더가 없으면 만든다 |
 //! | `log-args` | 받은 명령줄 인자를 `--log` 파일에 `args ["a", "b"]` 한 줄로 적는다 |
 //! | `next-launch` | 여기서 대본을 나눈다. 첫 실행은 첫 부분을, 다시 띄우면 다음 부분을 따른다 |
 //!
@@ -117,6 +118,19 @@ fn play(script: &str, log_path: Option<&str>, arguments: &[String]) -> i32 {
             "sleep" => std::thread::sleep(std::time::Duration::from_millis(rest.parse().unwrap_or(0))),
             "exit" => return rest.parse().unwrap_or(0),
             "wait-eof" => while input.read().is_some() {},
+            "write" => {
+                let Some((file, text)) = rest.split_once(" => ") else {
+                    eprintln!("fake-agent: write needs `file => text`: {step}");
+                    return USAGE;
+                };
+                if let Some(parent) = std::path::Path::new(file).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(error) = std::fs::write(file, text) {
+                    eprintln!("fake-agent: cannot write {file}: {error}");
+                    return USAGE;
+                }
+            }
             "log-args" => {
                 let items: Vec<String> = arguments.iter().map(|argument| json_string(argument)).collect();
                 input.log(&format!("args [{}]", items.join(", ")));

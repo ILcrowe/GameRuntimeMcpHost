@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 단일 실행 파일: `agent` 실행 방식이 Grok을 받음. 설정 파일에 `providers.grok`(`command`, `model`, `reasoningEffort`, `systemPrompt`. 모두 선택)을 적으면 그 종류의 일을 `grok agent … stdio`(ACP) 프로세스 하나에 이어 보냄. Python `GrokPersistentSession`을 Rust로 옮긴 것(`rust/src/provider/grok.rs`, `grok_profile.rs`)이고 Python은 필요 없음. 지금까지는 `providers.grok`이 있으면 시작하지 않았음
+- Grok은 플레이어가 허락한 기록이 있어야 켬. 게임이 상태 폴더에 `grok-consent.json`(`schema`, `decision`, `scope`)을 쓰고, 실행 파일은 요청을 보내기 전과 답을 기다리는 동안 다시 읽음. 파일이 없거나 모양이 다르면 Grok 설정 파일을 만들지 않고 Grok도 켜지 않으며 그 일을 새 실패 코드 `provider_consent_required`로 닫음. 메시지 끝의 괄호에 까닭(`consent_required`·`consent_denied`·`consent_cancelled`·`consent_scope_mismatch`)이 있음
+- Grok은 스킬·도구·MCP·프로젝트 지시를 끈 전용 실행 설정으로만 켬. 켜기 전에 `grok inspect --json`으로 끼어드는 것이 없는지 보고, 턴을 보내기 전과 답을 받은 뒤에 Grok이 남긴 대화 기록에서 그 설정이 적용됐는지 확인. 확인되지 않으면 요청을 보내지 않고 온 답도 버림(`generation_failed`). 로그인은 요청하지 않고 `auth.json`을 읽지 않음
+- Grok에서는 저장 범위(`Scope`)가 바뀌어도 프로세스를 끄지 않고 대화만 바꿈. 작업 폴더는 `<상태 폴더>/connection/grok-workspace` 하나. `stateless`·`seedHistory`·`forkThrough`는 Codex에만 있어 Grok에 쓰면 거절. 쓰는 중인 글은 오지 않고, `meta`에 `turnId` 대신 `confirmedReasoningEffort`가 붙음
+- Python과 다른 곳: 동의를 객체가 아니라 파일로 받음. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않음. 대화 ID에 `..`·`:`가 있으면 거절. 턴 실패 뒤 멈춤 알림이 실패해도 원래 오류를 돌려줌
+- Grok 쪽은 가짜 Provider CLI로만 확인(`cargo test` 189건). 진짜 Grok으로는 돌려 보지 않음
+- 실행 파일 크기 약 1.5 MB(1,484,800바이트)
+- `EXTERNAL_AGENT_SESSIONS.md`에 "Grok을 쓸 때", 설정 칸, 실패 코드, 저장 구조를 더하고 `SECURITY.md`의 "Agent mode boundary"와 장애 표에 Grok 줄을 더함
 - Unity Bridge: 실행 파일을 켜 두는 선택 구성 요소 `GameRuntimeAgentHost` 추가(Windows). 브리지가 세션을 연 뒤 실행 파일을 `agent` 방식으로 창 없이 켜고, 구성 요소가 꺼지면 끝냄. Inspector 칸은 `Start On Enable`, `Host Executable Path`(기본 `game-runtime-mcp-host.exe`, 상대 경로는 편집기에서 프로젝트 폴더·빌드에서 게임 실행 파일 폴더 기준), `Settings File Path`(기본 `agent-settings.json`), `State Folder Path`(비우면 `persistentDataPath/game-runtime-agent`), `Stop Wait Seconds`(기본 3). 상태는 `State`(`Off`·`Starting`·`Running`·`Ended`)·`StateReason`·`ExitCode`·`LastHostMessage`와 `StateChanged` 알림으로 알리고, 스스로 다시 켜지 않음(`Restart()`는 게임이 부름). 실행 파일이나 설정 파일이 없으면 켜지 않고 `host_missing`·`settings_missing`으로 적음
 - `GameRuntimeAgentHost`는 IL2CPP 빌드에서도 쓸 수 있도록 `System.Diagnostics.Process` 대신 Windows 함수로 실행 파일을 띄우고, 빈 장치(NUL)와 알림 통로 두 손잡이만 물려줌. 확인은 Unity 편집기의 PlayMode 테스트(6000.3·6000.5·6000.7)까지이고 IL2CPP 빌드에서는 아직 돌려 보지 않음
 - `agent` 방식 설정 파일 견본 `examples/agent-settings.example.json` 추가. 견본이 실제 설정 읽기를 통과하는지 `cargo test`가 확인

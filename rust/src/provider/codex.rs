@@ -97,7 +97,7 @@ pub struct CodexSession {
     memory_stream: ConversationStream,
 }
 
-fn dict<const N: usize>(pairs: [(&str, Val); N]) -> Dict {
+pub(super) fn dict<const N: usize>(pairs: [(&str, Val); N]) -> Dict {
     let mut fields = Dict::new();
     for (key, value) in pairs {
         fields.set(key, value);
@@ -114,20 +114,20 @@ fn merged(mut first: Dict, rest: &Dict) -> Dict {
 }
 
 /// `str((response.get(outer) or {}).get(inner) or "")`.
-fn nested_text(response: &Dict, outer: &str, inner: &str) -> PyStr {
+pub(super) fn nested_text(response: &Dict, outer: &str, inner: &str) -> PyStr {
     nested(response, outer).and_then(|fields| fields.get(inner)).filter(|value| value.truthy()).map_or_else(PyStr::new, Val::py_str)
 }
 
 /// `response.get(key) or {}`에서 객체인 것만.
-fn nested<'a>(response: &'a Dict, key: &str) -> Option<&'a Dict> {
+pub(super) fn nested<'a>(response: &'a Dict, key: &str) -> Option<&'a Dict> {
     response.get(key).and_then(Val::as_dict)
 }
 
-fn os_text(path: &Path) -> String {
+pub(super) fn os_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn make_folder(path: &Path) -> Result<(), Failure> {
+pub(super) fn make_folder(path: &Path) -> Result<(), Failure> {
     std::fs::create_dir_all(path).map_err(|error| Failure::os(&error))
 }
 

@@ -1,7 +1,7 @@
 //! `agent` 실행 방식을 진짜 실행 파일로 본다.
 //!
 //! 게임은 이 파일 안의 가짜 HTTP 서버(대기 목록 흉내)이고, AI 프로그램은 가짜 프로그램(`tests/fake_agent`)이다.
-//! 진짜 Codex는 띄우지 않는다. `SECURITY.md`의 "Agent mode failure scenarios" 가운데 실행 파일이 맡는 줄마다
+//! 진짜 Codex와 Grok은 띄우지 않는다. `SECURITY.md`의 "Agent mode failure scenarios" 가운데 실행 파일이 맡는 줄마다
 //! 여기에 테스트가 있다.
 
 use std::io::{Read, Write};
@@ -507,12 +507,16 @@ impl Stage {
     }
 
     fn with_command(folder: Folder, command: &Path) -> Stage {
-        let game = FakeGame::start();
         let settings = format!(
             "{{\"providers\":{{\"codex\":{{\"command\":{},\"model\":\"test-model\",\"disableMcpServers\":false,\"roleHistory\":true}}}},\"kinds\":{KINDS}}}",
             quote(&command.display().to_string())
         );
-        let agent_file = folder.write("agent.json", &settings);
+        Stage::with_settings(folder, &settings)
+    }
+
+    fn with_settings(folder: Folder, settings: &str) -> Stage {
+        let game = FakeGame::start();
+        let agent_file = folder.write("agent.json", settings);
         // 프로세스 번호 0은 "게임 프로세스를 보지 않는다"는 뜻이다.
         let session_file = folder.write("session.json", &game.descriptor(0));
         let state_root = folder.file("state");
@@ -528,6 +532,8 @@ impl Stage {
             .arg(&self.agent_file)
             .arg("--state-root")
             .arg(&self.state_root)
+            // Grok 세션이 이 PC의 진짜 Grok 홈을 고르지 않게 한다. 가짜 Grok 무대만 이 폴더를 만든다.
+            .env("GAME_RUNTIME_GROK_SOURCE_HOME", self.folder.file(GROK_HOME))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -611,7 +617,224 @@ fn end(stage: &Stage, agent: Agent) -> Finished {
     finished
 }
 
+// ---------------------------------------------------------------- 가짜 Grok
+
+const GROK_HOME: &str = "grok home";
+const GROK_PROMPT: &str = "You are the test game master.";
+const GROK_HELLO: &str = "log-args\nexpect \"method\":\"initialize\"\nsend {\"id\":{id},\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n";
+
+/// `grok inspect --json`의 답. `hooks`에 무엇이 있으면 끼어드는 것이 있다는 뜻이다.
+fn grok_inventory(hooks: &str) -> String {
+    let mut cells = Vec::new();
+    for vendor in ["claude", "cursor"] {
+        for surface in ["skills", "rules", "agents", "mcps", "hooks", "sessions"] {
+            cells.push(format!("{{\"vendor\":\"{vendor}\",\"surface\":\"{surface}\",\"enabled\":false}}"));
+        }
+    }
+    cells.push("{\"vendor\":\"codex\",\"surface\":\"sessions\",\"enabled\":false}".to_string());
+    format!(
+        "{{\"grokVersion\":\"1.0.46\",\"skills\":[],\"plugins\":[],\"hooks\":[{hooks}],\"projectInstructions\":[],\"mcpServers\":[],\
+         \"agents\":[],\"lspServers\":[],\"externalCompat\":{{\"cells\":[{}]}}}}",
+        cells.join(",")
+    )
+}
+
+fn grok_new_session(id: &str) -> String {
+    reply("session/new", "", &format!("{{\"sessionId\":\"{id}\"}}"))
+}
+
+/// 프롬프트 하나: 받고, 답 글을 보내고, 끝났다고 답한다. 답은 `response N`이다.
+fn grok_prompt(id: &str, number: u32) -> String {
+    format!(
+        "expect \"method\":\"session/prompt\" && \"sessionId\":\"{id}\"\n\
+         send {{\"method\":\"session/update\",\"params\":{{\"sessionId\":\"{id}\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"text\":{}}}}}}}}}\n\
+         send {{\"id\":{{id}},\"result\":{{\"stopReason\":\"end_turn\"}}}}\n",
+        quote(&narration(number))
+    )
+}
+
+/// 가짜 Grok(`grok.cmd`)을 쓰는 무대. 진짜 Grok처럼 켜기 전 점검(`… inspect --json`)과
+/// 켜 두는 실행(`… agent … stdio`)이 한 명령으로 들어오므로, 감싸개가 넷째 인자를 보고 대본을 가른다.
+fn grok_stage(label: &str, script: &str, hooks: &str) -> Stage {
+    let folder = Folder::new(label);
+    std::fs::create_dir_all(folder.file(GROK_HOME)).expect("grok home");
+    let script_file = folder.write("script.txt", script);
+    let inspect_file = folder.write("inspect.txt", &format!("log-args\nsend {}\n", grok_inventory(hooks)));
+    let wrapper = format!(
+        "@echo off\r\nif \"%~4\"==\"inspect\" goto inspect\r\n\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\nexit /b %errorlevel%\r\n\
+         :inspect\r\n\"{FAKE_AGENT}\" \"{}\" --log \"{}\" %*\r\nexit /b %errorlevel%\r\n",
+        script_file.display(),
+        folder.file("received.log").display(),
+        inspect_file.display(),
+        folder.file("inspect.log").display(),
+    );
+    let command = folder.write("grok.cmd", &wrapper);
+    let settings = format!(
+        "{{\"providers\":{{\"grok\":{{\"command\":{},\"systemPrompt\":{}}}}},\
+         \"kinds\":{{\"turn\":{{\"timeoutSeconds\":10}},\"note\":{{\"conversation\":\"notes\",\"timeoutSeconds\":10}}}}}}",
+        quote(&command.display().to_string()),
+        quote(GROK_PROMPT)
+    );
+    Stage::with_settings(folder, &settings)
+}
+
+/// `urllib.parse.quote(text, safe="")`. Grok이 대화 폴더 이름에 쓰는 방식이다.
+fn percent_quote(text: &str) -> String {
+    text.bytes()
+        .map(|byte| if byte.is_ascii_alphanumeric() || b"_.-~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") })
+        .collect()
+}
+
+impl Stage {
+    /// 플레이어의 답을 게임이 적어 두는 파일.
+    fn write_grok_consent(&self, decision: &str) {
+        let text = format!(
+            "{{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"{decision}\",\"scope\":{}}}",
+            quote(&self.state_root.display().to_string())
+        );
+        std::fs::create_dir_all(&self.state_root).expect("state folder");
+        std::fs::write(self.state_root.join("grok-consent.json"), text).expect("consent file");
+    }
+
+    fn grok_profile_file(&self) -> PathBuf {
+        self.state_root.join("connection").join("grok-workspace").join("story-runtime-agent.md")
+    }
+
+    fn log_lines(&self, name: &str, start: &str) -> Vec<String> {
+        std::fs::read_to_string(self.folder.file(name)).unwrap_or_default().lines().filter(|line| line.starts_with(start)).map(str::to_string).collect()
+    }
+
+    /// 진짜 Grok이 하는 일을 흉내 낸다: 받은 전용 실행 설정대로 대화를 돌렸다고 대화 폴더에 적어 둔다.
+    /// 적는 내용은 실행 파일이 쓴 설정 파일에서 읽고, 폴더 자리는 점검 때 받은 작업 폴더(`--cwd`)에서 얻는다.
+    fn write_grok_conversation_folders(&self, ids: &[&str]) {
+        let profile = std::fs::read_to_string(self.grok_profile_file()).expect("profile file").replace("\r\n", "\n");
+        let mut parts = profile.splitn(3, "---\n");
+        let (_, header, body) = (parts.next(), parts.next().expect("profile header"), parts.next().expect("profile body"));
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        let mut fields: Vec<String> = header
+            .lines()
+            .map(|line| {
+                let (key, value) = line.split_once(": ").expect("profile line");
+                format!("{}:{value}", quote(key))
+            })
+            .collect();
+        fields.push(format!("\"promptBody\":{}", quote(body)));
+        let summary = format!("{{\"agentProfile\":{{{}}}}}", fields.join(","));
+
+        let inspected = parse(self.log_lines("inspect.log", "args ")[0].trim_start_matches("args "));
+        let Json::List(arguments) = inspected else { panic!("inspect arguments") };
+        let workspace = arguments[arguments.iter().position(|argument| argument.text() == "--cwd").expect("--cwd") + 1].text().to_string();
+        for id in ids {
+            let folder = self.folder.file(GROK_HOME).join("sessions").join(percent_quote(&workspace)).join(id);
+            std::fs::create_dir_all(&folder).expect("conversation folder");
+            std::fs::write(folder.join("tool_definitions.json"), "[]").expect("tool definitions");
+            std::fs::write(folder.join("system_prompt.txt"), body).expect("system prompt");
+            std::fs::write(folder.join("summary.json"), &summary).expect("summary");
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 테스트
+
+#[test]
+fn grok_waits_for_consent_and_for_proof_that_its_limits_hold() {
+    let script = GROK_HELLO.to_string()
+        + &grok_new_session("s1")
+        + END
+        + "next-launch\n"
+        + GROK_HELLO
+        + &grok_new_session("s1")
+        + &grok_prompt("s1", 1)
+        + &grok_new_session("s2")
+        + &grok_prompt("s2", 2)
+        + &grok_new_session("s3")
+        + &grok_prompt("s3", 3)
+        + END;
+    let stage = grok_stage("grok", &script, "");
+    let agent = stage.start_agent();
+
+    // 1. 플레이어가 허락하지 않았으면 설정 파일도 만들지 않고 Grok도 켜지 않는다.
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    stage.game.wait("the consent failure", |board| board.failed.len() == 1);
+    {
+        let board = stage.game.board();
+        assert_eq!(board.failed[0].1, "provider_consent_required");
+        assert!(board.failed[0].2.ends_with("(consent_required)"), "{}", board.failed[0].2);
+    }
+    assert!(!stage.grok_profile_file().exists());
+    assert!(stage.log_lines("inspect.log", "").is_empty() && stage.received().is_empty());
+
+    // 2. 허락한 뒤에는 켠다. 그래도 Grok이 새 대화를 전용 설정대로 열었다는 기록이 없으면 요청을 보내지 않는다.
+    stage.write_grok_consent("approved");
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the unverified failure", |board| board.failed.len() == 2);
+    assert_eq!(stage.game.board().failed[1].1, "generation_failed");
+    assert!(stage.grok_profile_file().is_file());
+    assert_eq!(stage.log_lines("received.log", "args ").len(), 1);
+    assert!(!stage.received().contains("session/prompt") && !stage.received().contains("authenticate"), "{}", stage.received());
+
+    // 3. 기록이 있으면 답을 받는다. 앞에서 확인하지 못한 대화는 저장하지 않았으므로 새로 연다.
+    stage.write_grok_conversation_folders(&["s1", "s2", "s3"]);
+    stage.game.enqueue(request("req-3", "turn", "three"));
+    stage.game.wait("the answer", |board| board.submitted.len() == 1 || board.failed.len() == 3);
+    {
+        let board = stage.game.board();
+        assert_eq!(board.failed.len(), 2, "{:?}\n{}", board.failed, stage.received());
+        let (id, result, meta) = &board.submitted[0];
+        assert_eq!((id.as_str(), result.as_str()), ("req-3", narration(1).as_str()));
+        let meta = parse(meta);
+        assert_eq!((meta.get("provider").text(), meta.get("conversation").text(), meta.get("sessionId").text()), ("grok", "primary", "s1"));
+    }
+    let prompt_line = stage.received().lines().find(|line| line.contains("\"method\":\"session/prompt\"")).expect("session/prompt").to_string();
+    assert!(prompt_line.contains("three"), "{prompt_line}");
+
+    // 4. 저장 범위가 바뀌면 Grok은 그대로 두고 대화만 바꾼다. 보조 대화도 같은 Grok에서 돈다.
+    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-4", "turn", "four") });
+    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-5", "note", "five") });
+    stage.game.wait("three answers", |board| board.submitted.len() == 3);
+    {
+        let board = stage.game.board();
+        assert_eq!(board.submitted[1].1, narration(2));
+        assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "s2");
+        assert_eq!(board.submitted[2].1, narration(3));
+        assert_eq!(parse(&board.submitted[2].2).get("conversation").text(), "notes");
+        assert_eq!(board.failed.len(), 2);
+    }
+    assert_eq!(stage.log_lines("received.log", "args ").len(), 2, "the scope change must not start Grok again");
+    assert!(stage.state_root.join("unscoped").join("provider_sessions.json").is_file());
+    assert!(stage.state_root.join("scopes").join("run-b").join("provider_sessions.json").is_file());
+    // 작업 폴더는 범위 폴더 밖에 하나만 있다.
+    assert!(!stage.state_root.join("scopes").join("run-b").join("grok-workspace").exists());
+
+    // 5. 허락을 거두면 새 요청만 막는다.
+    stage.write_grok_consent("cancelled");
+    stage.game.enqueue(request("req-6", "turn", "six"));
+    stage.game.wait("the withdrawn failure", |board| board.failed.len() == 3);
+    {
+        let board = stage.game.board();
+        assert_eq!(board.failed[2].1, "provider_consent_required");
+        assert!(board.failed[2].2.ends_with("(consent_cancelled)"), "{}", board.failed[2].2);
+    }
+    assert_eq!(stage.received().matches("\"method\":\"session/prompt\"").count(), 3);
+
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=provider_consent_required ms="), "{}", finished.stderr);
+    assert!(finished.stderr.contains("agent: request=req-3 kind=turn code=ok ms="), "{}", finished.stderr);
+}
+
+#[test]
+fn grok_whose_settings_are_not_isolated_is_not_started() {
+    let stage = grok_stage("grok hook", &(GROK_HELLO.to_string() + END), "{\"name\":\"user-hook\"}");
+    stage.write_grok_consent("approved");
+    stage.game.enqueue(request("req-1", "turn", "one"));
+    let agent = stage.start_agent();
+    stage.game.wait("the failure", |board| !board.failed.is_empty());
+    assert_eq!(stage.game.board().failed[0].1, "generation_failed");
+    // 점검은 돌았고, 켜 두는 실행은 없었다.
+    assert_eq!(stage.log_lines("inspect.log", "args ").len(), 1);
+    assert!(stage.received().is_empty(), "{}", stage.received());
+    end(&stage, agent);
+}
 
 #[test]
 fn one_request_is_carried_to_the_end() {
@@ -1034,6 +1257,10 @@ fn wrong_settings_stop_the_start() {
         ("{\"providers\":{\"codex\":{\"model\":\"m\",\"sandbox\":\"off\"}},\"kinds\":{\"turn\":{}}}", "unknown name: sandbox"),
         ("{\"providers\":{\"codex\":{}},\"kinds\":{\"turn\":{}}}", "providers.codex.model is required"),
         ("not json", "not valid JSON"),
+        (
+            "{\"providers\":{\"grok\":{}},\"kinds\":{\"summary\":{\"conversation\":\"summary\",\"stateless\":true}}}",
+            "not available for the grok provider",
+        ),
     ];
     for (text, expected) in cases {
         std::fs::write(&stage.agent_file, text).expect("write settings");

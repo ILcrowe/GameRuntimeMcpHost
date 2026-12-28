@@ -19,7 +19,7 @@ Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권
 | 부품 | 위치 | 용도 |
 |---|---|---|
 | MCP Host | `rust/` → `game-runtime-mcp-host.exe` | AI Client와 게임 사이의 Host. 실행 파일 하나, Windows x64, Python 불필요 |
-| `agent` 실행 방식 | 같은 실행 파일 (`game-runtime-mcp-host.exe agent …`) | 게임이 쌓아 둔 일을 Codex에 보내고 답을 게임에 돌려주는 쪽. 0.7.0부터, Python 불필요 |
+| `agent` 실행 방식 | 같은 실행 파일 (`game-runtime-mcp-host.exe agent …`) | 게임이 쌓아 둔 일을 Codex나 Grok에 보내고 답을 게임에 돌려주는 쪽. 0.7.0부터, Python 불필요 |
 | 외부 Agent Session Adapter | `src/game_runtime_*_session.py` | 게임 쪽 Python 스크립트가 Codex·Grok을 직접 부를 때 쓰는 쪽. Python 3.10+ 필요 |
 
 - 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)가 함께 있었다. 그 뒤로 MCP Host는 실행 파일만 제공한다. Python Host의 소스는 `v0.6.0` 태그에 있다
@@ -237,20 +237,21 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 
 | 길 | 필요한 것 | 붙는 AI 프로그램 |
 |---|---|---|
-| `agent` 실행 방식 (0.7.0부터) | 실행 파일과 설정 파일 하나 | Codex |
+| `agent` 실행 방식 (0.7.0부터) | 실행 파일과 설정 파일 하나 | Codex, Grok |
 | 외부 Agent Session Adapter | Python 3.10+와 게임 쪽 Python 스크립트 | Codex, Grok |
 
 `agent` 실행 방식:
 
 ```text
-게임 코드 -> GameRuntimeAgentQueue(게임 안 대기 목록) <- game-runtime-mcp-host.exe agent -> Codex
+게임 코드 -> GameRuntimeAgentQueue(게임 안 대기 목록) <- game-runtime-mcp-host.exe agent -> Codex 또는 Grok
 ```
 
 - 게임은 `GameRuntimeAgentQueue.TryEnqueue`로 일을 쌓고 답을 콜백으로 받음
-- 실행 파일은 게임에 붙어 일을 가져가 Codex에 보내고 답·실패·쓰는 중인 글을 대기 목록에 넣음
+- 실행 파일은 게임에 붙어 일을 가져가 설정 파일에 적힌 AI 프로그램(Codex 또는 Grok)에 보내고 답·실패·쓰는 중인 글을 대기 목록에 넣음
+- Grok은 플레이어가 허락한 기록(`grok-consent.json`)이 있어야 켬: [Grok을 쓸 때](EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)
 - Unity에서는 `GameRuntimeAgentHost`가 실행 파일을 켜고 끔: [exe를 켜 두기](examples/unity/README.ko.md#exe를-켜-두기)
 - 설정 파일 견본: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- 진짜 Codex와 실제 게임에 붙여서는 아직 돌려 보지 않음. 확인은 가짜 AI 프로그램과 Unity PlayMode 테스트까지
+- 진짜 Codex·Grok과 실제 게임에 붙여서는 아직 돌려 보지 않음. 확인은 가짜 AI 프로그램과 Unity PlayMode 테스트까지
 
 ## 외부 Agent Session Adapter
 

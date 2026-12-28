@@ -281,7 +281,7 @@ fn unicode(text: &mut [u16]) -> UnicodeString {
     UnicodeString { length: bytes, maximum_length: bytes + 2, buffer: text.as_mut_ptr() }
 }
 
-fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+pub(crate) fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     let mut digest = [0u8; 32];
     // SAFETY: 입력과 출력은 넘긴 길이만큼 유효한 메모리다. 알고리즘 핸들은 Windows가 정해 둔 가짜 핸들이다.
     let status = unsafe {

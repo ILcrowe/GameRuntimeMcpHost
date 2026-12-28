@@ -12,7 +12,7 @@ use crate::pycompat::pystr::PyStr;
 /// 이야기가 이어지는 본 대화의 이름.
 pub const PRIMARY: &str = "primary";
 pub const CODEX: &str = "codex";
-const GROK: &str = "grok";
+pub const GROK: &str = "grok";
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 105;
 const TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
@@ -100,6 +100,15 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// 모델이나 추론량처럼 비워 둘 수 있는 글. 없거나 빈 글이면 빈 글이다.
+    fn optional_model_text(&mut self, key: &'static str) -> Result<String, String> {
+        match self.text(key)? {
+            None => Ok(String::new()),
+            Some(text) if text.is_empty() || is_model_text(&text) => Ok(text),
+            Some(_) => Err(format!("{}.{key} {MODEL_RULE}", self.place)),
+        }
+    }
+
     fn flag(&mut self, key: &'static str, default: bool) -> Result<bool, String> {
         match self.value(key) {
             None => Ok(default),
@@ -164,6 +173,31 @@ impl CodexSettings {
     }
 }
 
+pub struct GrokSettings {
+    /// Grok 실행 파일. 없으면 PATH에서 찾는다.
+    pub command: Option<String>,
+    /// 비워 두면 Grok이 고른 모델로 돈다.
+    pub model: String,
+    /// 비워 두면 추론량을 건드리지 않는다. `default`는 Grok이 그 모델의 기본이라고 알린 값이다.
+    pub reasoning_effort: String,
+    /// 비워 두면 모듈의 기본 지시를 쓴다.
+    pub system_prompt: Option<String>,
+}
+
+impl GrokSettings {
+    fn read(value: &Val) -> Result<Self, String> {
+        let mut fields = Fields::new("providers.grok", value)?;
+        let settings = GrokSettings {
+            command: fields.text("command")?.filter(|command| !command.is_empty()),
+            model: fields.optional_model_text("model")?,
+            reasoning_effort: fields.optional_model_text("reasoningEffort")?,
+            system_prompt: fields.text("systemPrompt")?.filter(|text| !text.trim().is_empty()),
+        };
+        fields.finish()?;
+        Ok(settings)
+    }
+}
+
 /// 게임이 보내는 일의 종류 하나.
 pub struct Kind {
     pub provider: String,
@@ -177,6 +211,7 @@ pub struct Kind {
 
 pub struct Settings {
     pub codex: Option<CodexSettings>,
+    pub grok: Option<GrokSettings>,
     kinds: HashMap<String, Kind>,
     /// 요청마다 새로 열고 버리는 대화의 이름.
     pub stateless_conversations: Vec<String>,
@@ -206,11 +241,12 @@ impl Settings {
         if let Some(value) = providers.value(CODEX) {
             codex = Some(CodexSettings::read(value)?);
         }
-        if providers.value(GROK).is_some() {
-            return Err("providers.grok is not supported yet".to_string());
+        let mut grok = None;
+        if let Some(value) = providers.value(GROK) {
+            grok = Some(GrokSettings::read(value)?);
         }
         providers.finish()?;
-        let configured: Vec<&str> = codex.iter().map(|_| CODEX).collect();
+        let configured: Vec<&str> = codex.iter().map(|_| CODEX).chain(grok.iter().map(|_| GROK)).collect();
         let default_provider = match fields.text("defaultProvider")? {
             Some(name) if configured.contains(&name.as_str()) => name,
             Some(name) => return Err(format!("defaultProvider names a provider that is not listed: {name}")),
@@ -235,6 +271,10 @@ impl Settings {
             let stateless = kind_fields.flag("stateless", false)?;
             if stateless && conversation == PRIMARY {
                 return Err(format!("{place}.stateless cannot be used with the primary conversation"));
+            }
+            // Grok의 보조 대화는 Grok이 켜져 있는 동안 이어진다. 요청마다 열고 버리는 길은 Codex에만 있다.
+            if stateless && provider == GROK {
+                return Err(format!("{place}.stateless is not available for the grok provider"));
             }
             if stateless { &mut stateless_conversations } else { &mut kept_conversations }.push(conversation.clone());
             let timeout_seconds = match kind_fields.value("timeoutSeconds") {
@@ -270,7 +310,7 @@ impl Settings {
         stateless_conversations.sort();
         stateless_conversations.dedup();
         fields.finish()?;
-        Ok(Settings { codex, kinds, stateless_conversations })
+        Ok(Settings { codex, grok, kinds, stateless_conversations })
     }
 
     pub fn kind(&self, name: &str) -> Option<&Kind> {
@@ -280,6 +320,7 @@ impl Settings {
     fn provider_defaults(&self, provider: &str) -> Option<(&str, &str, bool)> {
         match provider {
             CODEX => self.codex.as_ref().map(|codex| (codex.model.as_str(), codex.reasoning_effort.as_str(), codex.role_history)),
+            GROK => self.grok.as_ref().map(|grok| (grok.model.as_str(), grok.reasoning_effort.as_str(), false)),
             _ => None,
         }
     }
@@ -304,6 +345,7 @@ impl Settings {
             self.provider_defaults(&provider).ok_or_else(|| format!("options.provider names a provider that is not listed: {provider}"))?;
         let conversation =
             fields.checked_text("conversation", is_conversation_name, CONVERSATION_RULE)?.unwrap_or_else(|| kind.conversation.clone());
+        // Grok은 모델과 추론량을 비워 둘 수 있다. 그때는 빈 글로 두고 Grok이 고른 것을 쓴다.
         let model =
             fields.checked_text("model", is_model_text, MODEL_RULE)?.or_else(|| kind.model.clone()).unwrap_or_else(|| default_model.to_string());
         let reasoning_effort = fields
@@ -347,6 +389,14 @@ impl Settings {
 
         if seed_history.is_some() && fork_through.is_some() {
             return Err("options.seedHistory and options.forkThrough cannot be used together".to_string());
+        }
+        if provider == GROK {
+            if seed_history.is_some() || fork_through.is_some() {
+                return Err("options.seedHistory and options.forkThrough are not available for the grok provider".to_string());
+            }
+            if self.stateless_conversations.contains(&conversation) {
+                return Err(format!("conversation {conversation} is stateless, which is not available for the grok provider"));
+            }
         }
         if (seed_history.is_some() || fork_through.is_some()) && conversation != PRIMARY {
             return Err("options.seedHistory and options.forkThrough work on the primary conversation only".to_string());
@@ -431,7 +481,17 @@ mod tests {
             (r#"{"providers":{"codex":{"model":""}},"kinds":{"a":{}}}"#, "providers.codex.model may use"),
             (r#"{"providers":{"codex":{"model":"a b"}},"kinds":{"a":{}}}"#, "providers.codex.model may use"),
             (r#"{"providers":{"codex":{"model":"m","sandbox":"off"}},"kinds":{"a":{}}}"#, "unknown name: sandbox"),
-            (r#"{"providers":{"codex":{"model":"m"},"grok":{}},"kinds":{"a":{}}}"#, "providers.grok is not supported yet"),
+            (r#"{"providers":{"codex":{"model":"m"},"grok":{}},"kinds":{"a":{}}}"#, "defaultProvider is required"),
+            (r#"{"providers":{"grok":{"model":"a b"}},"kinds":{"a":{}}}"#, "providers.grok.model may use"),
+            (r#"{"providers":{"grok":{"reasoningEffort":"hi gh"}},"kinds":{"a":{}}}"#, "providers.grok.reasoningEffort may use"),
+            (r#"{"providers":{"grok":{"disableMcpServers":false}},"kinds":{"a":{}}}"#, "unknown name: disableMcpServers"),
+            (r#"{"providers":{"grok":{"sourceHome":"C:/x"}},"kinds":{"a":{}}}"#, "unknown name: sourceHome"),
+            (r#"{"providers":{"grok":{"systemPrompt":7}},"kinds":{"a":{}}}"#, "providers.grok.systemPrompt must be text"),
+            (r#"{"providers":{"grok":{}},"kinds":{"a":{"conversation":"x","stateless":true}}}"#, "not available for the grok provider"),
+            (
+                r#"{"providers":{"codex":{"model":"m"},"grok":{}},"defaultProvider":"codex","kinds":{"a":{"provider":"grok","conversation":"x","stateless":true}}}"#,
+                "not available for the grok provider",
+            ),
             (r#"{"providers":{"codex":{"model":"m"},"other":{}},"kinds":{"a":{}}}"#, "unknown name: other"),
             (r#"{"providers":{"codex":{"model":"m"}},"defaultProvider":"grok","kinds":{"a":{}}}"#, "not listed: grok"),
             (r#"{"providers":{"codex":{"model":"m"}}}"#, "at least one kind"),
@@ -517,6 +577,49 @@ mod tests {
         let without_history = load(r#"{"providers":{"codex":{"model":"m"}},"kinds":{"turn":{}}}"#).unwrap();
         let problem = without_history.plan(without_history.kind("turn").unwrap(), &options(r#"{"seedHistory":[]}"#)).err().unwrap();
         assert!(problem.contains("roleHistory"), "{problem}");
+    }
+
+    #[test]
+    fn grok_can_be_listed_alone_or_beside_codex() {
+        let alone = load(r#"{"providers":{"grok":{}},"kinds":{"turn":{},"note":{"conversation":"notes","model":"grok-4.7"}}}"#).unwrap();
+        assert!(alone.codex.is_none());
+        let grok = alone.grok.as_ref().unwrap();
+        assert!(grok.command.is_none() && grok.model.is_empty() && grok.reasoning_effort.is_empty() && grok.system_prompt.is_none());
+        let turn = alone.kind("turn").unwrap();
+        assert_eq!(turn.provider, "grok");
+        // 모델과 추론량을 적지 않으면 빈 글이다. Grok이 고른 것으로 돈다.
+        let plain = alone.plan(turn, &options("")).unwrap();
+        assert_eq!((plain.provider.as_str(), plain.model.as_str(), plain.reasoning_effort.as_str()), ("grok", "", ""));
+        let note = alone.plan(alone.kind("note").unwrap(), &options(r#"{"reasoningEffort":"default"}"#)).unwrap();
+        assert_eq!((note.conversation.as_str(), note.model.as_str(), note.reasoning_effort.as_str()), ("notes", "grok-4.7", "default"));
+
+        let both = load(
+            r#"{"providers":{"codex":{"model":"m","roleHistory":true},
+                "grok":{"command":"grok","model":"","reasoningEffort":"high","systemPrompt":"You are the game master."}},
+                "defaultProvider":"codex",
+                "kinds":{"turn":{},"talk":{"provider":"grok"},"summary":{"conversation":"summary","stateless":true}}}"#,
+        )
+        .unwrap();
+        let grok = both.grok.as_ref().unwrap();
+        assert_eq!((grok.command.as_deref(), grok.reasoning_effort.as_str()), (Some("grok"), "high"));
+        assert_eq!(grok.system_prompt.as_deref(), Some("You are the game master."));
+        assert_eq!(both.kind("turn").unwrap().provider, "codex");
+        let talk = both.kind("talk").unwrap();
+        assert_eq!(both.plan(talk, &options("")).unwrap().reasoning_effort, "high");
+        // 요청이 AI 프로그램을 바꿔 고를 수 있다.
+        let moved = both.plan(both.kind("turn").unwrap(), &options(r#"{"provider":"grok"}"#)).unwrap();
+        assert_eq!((moved.provider.as_str(), moved.model.as_str()), ("grok", ""));
+
+        // Codex에만 있는 것은 Grok에서 거절한다.
+        let cases = [
+            (r#"{"seedHistory":[{"role":"user","content":"hi"}]}"#, "not available for the grok provider"),
+            (r#"{"forkThrough":{"threadId":"a","turnId":"b"}}"#, "not available for the grok provider"),
+            (r#"{"conversation":"summary"}"#, "is stateless"),
+        ];
+        for (text, expected) in cases {
+            let problem = both.plan(talk, &options(text)).err().unwrap_or_else(|| panic!("options were accepted: {text}"));
+            assert!(problem.contains(expected), "{text}\n  said: {problem}\n  expected: {expected}");
+        }
     }
 
     #[test]

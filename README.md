@@ -19,7 +19,7 @@ The host owns transport and published tool argument validation. The game adapter
 | Part | Location | Purpose |
 |---|---|---|
 | MCP host | `rust/` → `game-runtime-mcp-host.exe` | The host between the AI client and the game. One executable, Windows x64, no Python |
-| `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex and returns the answers to the game. Since 0.7.0, no Python |
+| `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex or Grok and returns the answers to the game. Since 0.7.0, no Python |
 | External agent session adapters | `src/game_runtime_*_session.py` | For game-side Python scripts that call Codex or Grok themselves. Needs Python 3.10+ |
 
 - Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then the MCP host ships as the executable only. The source of the Python host is at the `v0.6.0` tag.
@@ -194,20 +194,21 @@ target gate
 
 | Way | Needs | AI programs |
 |---|---|---|
-| `agent` mode (since 0.7.0) | The executable and one settings file | Codex |
+| `agent` mode (since 0.7.0) | The executable and one settings file | Codex, Grok |
 | External agent session adapters | Python 3.10+ and a game-side Python script | Codex, Grok |
 
 `agent` mode:
 
 ```text
-game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex
+game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex or Grok
 ```
 
 - The game queues work with `GameRuntimeAgentQueue.TryEnqueue` and gets the answer in a callback.
-- The executable attaches to the game, takes the work, sends it to Codex and puts answers, failures and text in progress back into the queue.
+- The executable attaches to the game, takes the work, sends it to the AI program named in the settings file (Codex or Grok) and puts answers, failures and text in progress back into the queue.
+- Grok is started only when the player's approval is on record (`grok-consent.json`): [Using Grok](EXTERNAL_AGENT_SESSIONS.md#using-grok)
 - In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
 - Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- Not yet run against the real Codex and a real game. It is checked with a fake AI program and Unity PlayMode tests.
+- Not yet run against the real Codex or Grok and a real game. It is checked with a fake AI program and Unity PlayMode tests.
 
 ## External agent sessions
 

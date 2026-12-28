@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 use super::failure::{self, GENERATION_FAILED};
 use super::game::{Game, GameError, Request};
 use super::lifetime::GameWatch;
-use super::settings::{self, Plan, Settings, CODEX, PRIMARY};
+use super::settings::{self, Plan, Settings, CODEX, GROK, PRIMARY};
 use crate::provider::codex::{CodexOptions, CodexSession, RequestCheck, TextObserver};
+use crate::provider::grok::{GrokOptions, GrokSession};
+use crate::provider::grok_profile::{read_consent_file, CONSENT_FILE};
 use crate::provider::process::find_program;
 use crate::provider::store::remaining_request_timeout;
 use crate::provider::Failure;
@@ -31,6 +33,9 @@ const MAX_PROGRESS_UNITS: usize = 200_000;
 const PENDING_LIMIT: u64 = 8;
 /// 게임 프로세스를 직접 볼 수 없을 때, 게임에 닿지 못한 채 이만큼 지나면 끝난 것으로 본다.
 const UNREACHABLE_LIMIT: Duration = Duration::from_secs(15);
+
+/// Grok의 작업 폴더를 두는 곳(상태 폴더 아래). 저장 범위가 바뀌어도 Grok 하나를 함께 쓰므로 범위 폴더 밖에 둔다.
+const GROK_TRANSPORT_FOLDER: &str = "connection";
 
 const KIND_UNKNOWN: &str = "kind_unknown";
 const OPTIONS_INVALID: &str = "options_invalid";
@@ -124,6 +129,32 @@ fn generate(session: &mut CodexSession, plan: &Plan, content: &str) -> Result<Di
     session.generate(content, schema, model, effort)
 }
 
+/// 턴이 답 없이 끝난 까닭을 게임에 알릴 결과로 바꾼다.
+fn failure_outcome(stop: Stop, failure: &Failure, deadline_limited: bool) -> Outcome {
+    match stop {
+        Stop::RequestClosed => Outcome::Dropped("closed"),
+        Stop::GameGone => Outcome::Dropped("game_gone"),
+        Stop::None if failure.is_timeout() && deadline_limited => failed(DEADLINE_EXCEEDED, "The deadline passed before the provider CLI finished."),
+        Stop::None => {
+            let (code, message) = failure::classify(failure);
+            failed(code, message)
+        }
+    }
+}
+
+/// 답과 함께 게임에 돌려주는 정보의 공통 칸.
+fn answer_meta(provider: &str, plan: &Plan, session_id: &str) -> Dict {
+    let mut meta = Dict::new();
+    meta.set("provider", Val::str(provider));
+    meta.set("conversation", Val::str(&plan.conversation));
+    meta.set("sessionId", Val::str(session_id));
+    meta
+}
+
+fn done(answer: Dict, meta: Dict) -> Outcome {
+    Outcome::Done { result: pyjson::dumps(&Val::Dict(answer), pyjson::LINE), meta: pyjson::dumps(&Val::Dict(meta), pyjson::LINE) }
+}
+
 /// 켜 둔 Codex와 그것이 쓰는 범위 폴더.
 struct CodexWorker {
     scope_folder: PathBuf,
@@ -136,6 +167,8 @@ pub struct Pump {
     game: Rc<Game>,
     watch: Rc<GameWatch>,
     codex: Option<CodexWorker>,
+    /// 켜 둔 Grok. 범위가 바뀌어도 끄지 않고 대화만 바꾼다.
+    grok: Option<GrokSession>,
     /// 처리는 끝났는데 게임에 닿지 못해 알리지 못한 결과. 그 일이 다시 보이면 다시 만들지 않고 이것을 보낸다.
     unreported: HashMap<String, Outcome>,
     /// 게임이 결과를 받지 않는 일. 대기 목록에서 사라질 때까지 건너뛴다.
@@ -144,7 +177,7 @@ pub struct Pump {
 
 impl Pump {
     pub fn new(settings: Settings, state_root: PathBuf, game: Rc<Game>, watch: Rc<GameWatch>) -> Pump {
-        Pump { settings, state_root, game, watch, codex: None, unreported: HashMap::new(), skipped: HashSet::new() }
+        Pump { settings, state_root, game, watch, codex: None, grok: None, unreported: HashMap::new(), skipped: HashSet::new() }
     }
 
     /// 게임이 끝날 때까지 돈다. 끝난 까닭을 돌려준다.
@@ -180,6 +213,13 @@ impl Pump {
     }
 
     fn close(&mut self) {
+        self.close_codex();
+        if let Some(mut session) = self.grok.take() {
+            session.close();
+        }
+    }
+
+    fn close_codex(&mut self) {
         if let Some(mut worker) = self.codex.take() {
             worker.session.close();
         }
@@ -241,6 +281,7 @@ impl Pump {
         };
         match plan.provider.as_str() {
             CODEX => self.answer_with_codex(request, &plan, &folder, seconds, seconds < allowed),
+            GROK => self.answer_with_grok(request, &plan, &folder, seconds, seconds < allowed),
             other => failed(OPTIONS_INVALID, format!("provider {other} is not available")),
         }
     }
@@ -265,34 +306,92 @@ impl Pump {
 
         match generated {
             Ok(answer) => {
-                let mut meta = Dict::new();
-                meta.set("provider", Val::str(CODEX));
-                meta.set("conversation", Val::str(&plan.conversation));
-                meta.set("sessionId", Val::str(session.session_id()));
+                let mut meta = answer_meta(CODEX, plan, session.session_id());
                 if plan.conversation == PRIMARY {
                     meta.set("turnId", Val::str(session.last_completed_turn_id()));
                 }
                 meta.set("model", Val::str(session.last_requested_model()));
                 meta.set("confirmedModel", Val::str(session.last_confirmed_model()));
-                Outcome::Done { result: pyjson::dumps(&Val::Dict(answer), pyjson::LINE), meta: pyjson::dumps(&Val::Dict(meta), pyjson::LINE) }
+                done(answer, meta)
             }
-            Err(_) if stop.get() == Stop::RequestClosed => Outcome::Dropped("closed"),
-            Err(_) if stop.get() == Stop::GameGone => Outcome::Dropped("game_gone"),
-            Err(failure) if failure.is_timeout() && deadline_limited => {
-                failed(DEADLINE_EXCEEDED, "The deadline passed before the provider CLI finished.")
-            }
+            Err(failure) => failure_outcome(stop.get(), &failure, deadline_limited),
+        }
+    }
+
+    /// Grok에 턴을 보낸다. 범위가 앞의 요청과 다르면 Grok은 그대로 두고 대화만 그 범위의 것으로 바꾼다.
+    /// 플레이어의 동의가 없으면 Grok을 켜지 않고 `provider_consent_required`로 닫는다.
+    fn answer_with_grok(&mut self, request: &Request, plan: &Plan, folder: &Path, seconds: f64, deadline_limited: bool) -> Outcome {
+        let stop = Rc::new(Cell::new(Stop::None));
+        let check = open_check(self.game.clone(), self.watch.clone(), request.id.clone(), stop.clone());
+        let session = match self.grok_for(folder) {
+            Ok(session) => session,
             Err(failure) => {
                 let (code, message) = failure::classify(&failure);
-                failed(code, message)
+                return failed(code, message);
+            }
+        };
+        session.set_timeout_seconds(seconds);
+        // 켜기·대화 열기처럼 턴 앞에 하는 일도 게임이 준 기한 안에서만 기다린다.
+        session.request_deadline_unix_ms = request.deadline_unix_ms;
+        session.request_wait_check = Some(check);
+        let (model, effort, schema) = (plan.model.as_str(), plan.reasoning_effort.as_str(), &plan.output_schema);
+        let generated = session.switch_scope(folder).and_then(|()| {
+            if plan.conversation == PRIMARY {
+                session.generate(&request.content, schema, model, effort)
+            } else {
+                session.generate_utility(&plan.conversation, &request.content, schema, model, effort)
+            }
+        });
+        session.request_wait_check = None;
+        session.request_deadline_unix_ms = 0;
+
+        match generated {
+            Ok(answer) => {
+                let mut meta = answer_meta(GROK, plan, session.session_id());
+                meta.set("model", Val::str(session.last_requested_model()));
+                meta.set("confirmedModel", Val::str(session.last_confirmed_model()));
+                meta.set("confirmedReasoningEffort", Val::str(session.last_confirmed_reasoning_effort()));
+                done(answer, meta)
+            }
+            Err(failure) => {
+                let passed = failure.is_timeout() && remaining_request_timeout(request.deadline_unix_ms, seconds).is_err();
+                failure_outcome(stop.get(), &failure, deadline_limited || passed)
             }
         }
+    }
+
+    /// 켜 둘 Grok 세션. 처음 부를 때 그 범위 폴더로 만든다. Grok은 여기서 띄우지 않는다.
+    fn grok_for(&mut self, folder: &Path) -> Result<&mut GrokSession, Failure> {
+        if self.grok.is_none() {
+            let configured = self.settings.grok.as_ref().ok_or_else(|| Failure::Runtime("Grok is not configured.".to_string()))?;
+            let command = match &configured.command {
+                Some(command) => Some(
+                    find_program(command, std::env::var_os("PATH").as_deref(), std::env::var("PATHEXT").ok().as_deref())
+                        .ok_or_else(|| Failure::Os("The configured Grok CLI command was not found.".to_string()))?,
+                ),
+                None => None,
+            };
+            // 동의는 게임이 상태 폴더에 적어 둔 파일로 받는다. 요청을 보내기 전과 답을 기다리는 동안 다시 읽는다.
+            let consent_file = self.state_root.join(CONSENT_FILE);
+            let mut options = GrokOptions {
+                command,
+                transport_root: Some(self.state_root.join(GROK_TRANSPORT_FOLDER)),
+                consent_source: Some(Box::new(move || read_consent_file(&consent_file))),
+                ..GrokOptions::default()
+            };
+            if let Some(system_prompt) = &configured.system_prompt {
+                options.system_prompt = system_prompt.clone();
+            }
+            self.grok = Some(GrokSession::new(folder, options)?);
+        }
+        self.grok.as_mut().ok_or_else(|| Failure::Runtime("Grok is not configured.".to_string()))
     }
 
     /// 이 범위 폴더를 쓰는 Codex 세션. 범위가 바뀌면 앞의 것을 닫고 새로 만든다.
     /// Codex는 여기서 띄우지 않는다. 첫 턴을 보낼 때 뜬다.
     fn codex_for(&mut self, folder: &Path) -> Result<&mut CodexSession, Failure> {
         if self.codex.as_ref().is_some_and(|worker| worker.scope_folder != folder) {
-            self.close();
+            self.close_codex();
         }
         if self.codex.is_none() {
             let configured = self.settings.codex.as_ref().ok_or_else(|| Failure::Runtime("Codex is not configured.".to_string()))?;

@@ -15,14 +15,14 @@ MCP Client
 | 항목 | 값 |
 |---|---|
 | 대상 | Windows x64 (Windows 10 이상, 확인은 Windows 11) |
-| 크기 | 약 1.2 MB |
+| 크기 | 약 1.5 MB |
 | 필요한 것 | 없음. Python·Visual C++ 재배포 패키지 불필요 (C 런타임 포함, Windows 기본 DLL만 사용) |
 | 외부 Rust crate | 없음 |
 | 서명 | 없음 |
 
-들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식(게임이 맡긴 일을 Codex에 나르기). `agent` 방식의 경계는 `SECURITY.md`의 "Agent mode boundary"에 있다.
+들어 있는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식(게임이 맡긴 일을 Codex나 Grok에 나르기). `agent` 방식의 경계는 `SECURITY.md`의 "Agent mode boundary"에 있다.
 
-들어 있지 않은 것: Grok 세션. 이쪽은 Python Adapter(`game_runtime_grok*_session.py`)가 필요하다.
+들어 있지 않은 것: 요청마다 Grok을 새로 띄우는 `grok -p` 방식. Python Adapter에서도 0.4부터 단독 실행을 거절하는 방식이라 옮기지 않았다.
 
 ## 받기
 
@@ -174,7 +174,7 @@ GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례�
 | `connect/` | Session Descriptor를 읽고 찾기, Runtime Adapter와의 HTTP·TLS 연결, 주소 검사 |
 | `manifest/` | Tool Manifest의 입력 검사 |
 | `mcp/` | MCP 메시지 처리. `image.rs`는 답에 든 PNG를 그림으로 붙인다 |
-| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`), Codex를 띄워 두고 같은 대화에 턴을 이어 보내는 세션(`codex.rs`). `agent/`가 쓴다 |
+| `provider/` | Provider CLI(Codex·Grok)와 말하는 바닥. 창 없이 띄우기와 `.cmd` 명령줄(`process.rs`), 줄 단위 JSON-RPC(`rpc.rs`), 대화 ID 파일과 대화 기록(`store.rs`), Codex를 띄워 두고 같은 대화에 턴을 이어 보내는 세션(`codex.rs`), Grok의 전용 실행 설정·켜기 전 점검·동의(`grok_profile.rs`)와 Grok 세션(`grok.rs`). `agent/`가 쓴다 |
 | `pycompat/` | Python과 같은 값을 내기 위한 문자열·JSON·경로 규칙, 단위 테스트의 정답 표 읽기 |
 | `main.rs`, `args.rs` | 진입점과 명령줄 인자 |
 

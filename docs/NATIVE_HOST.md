@@ -15,14 +15,14 @@ MCP client
 | Item | Value |
 |---|---|
 | Target | Windows x64 (Windows 10 or later; checked on Windows 11) |
-| Size | About 1.2 MB |
+| Size | About 1.5 MB |
 | Needs | Nothing. No Python and no Visual C++ redistributable (the C runtime is linked in; only DLLs that ship with Windows are used) |
 | External Rust crates | None |
 | Signature | None |
 
-Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
+Included: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode (carrying requests the game queued to Codex or Grok). The boundary of the `agent` mode is in "Agent mode boundary" in `SECURITY.md`.
 
-Not included: the Grok session. That still needs the Python adapters (`game_runtime_grok*_session.py`).
+Not included: the `grok -p` transport that starts Grok per request. The Python adapter has refused to run it on its own since 0.4, so it was not ported.
 
 ## Get it
 
@@ -174,7 +174,7 @@ GitHub Actions runs the Rust unit tests, the build and the process check. Pushin
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
 | `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
-| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), and the session that keeps Codex running and sends turns to the same conversation (`codex.rs`). Used by `agent/` |
+| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), the session that keeps Codex running and sends turns to the same conversation (`codex.rs`), and Grok's dedicated runtime profile, pre-start inspection and consent (`grok_profile.rs`) with the Grok session (`grok.rs`). Used by `agent/` |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
 

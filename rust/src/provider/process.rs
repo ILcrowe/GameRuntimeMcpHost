@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::provider::Failure;
 
@@ -130,6 +131,50 @@ pub fn spawn(command: &[String], cwd: Option<&Path>, env: &[(String, String)]) -
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     launch.spawn().map_err(|error| Failure::os(&error))
+}
+
+/// 끝까지 돌린 프로그램이 남긴 것.
+pub struct Finished {
+    /// 종료 코드. 운영체제가 알려 주지 않으면 `None`이다.
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+}
+
+/// 프로그램을 창 없이 띄워 끝날 때까지 기다리고 stdout을 모아 돌려준다. stdin은 바로 닫고 stderr는 버린다.
+/// `timeout` 안에 끝나지 않으면 끝내고 시간 넘김을 돌려준다. 오류 글에는 `name`만 넣고 명령과 경로는 넣지 않는다.
+pub fn run_to_end(command: &[String], cwd: Option<&Path>, env: &[(String, String)], timeout: Duration, name: &str) -> Result<Finished, Failure> {
+    let mut child = spawn(command, cwd, env)?;
+    drop(child.stdin.take());
+    let (sender, collected) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stdout, &mut bytes);
+            let _ = sender.send(bytes);
+        });
+    }
+    if let Some(mut stderr) = child.stderr.take() {
+        // 읽어 주지 않으면 프로그램이 stderr에 쓰다가 멈춘다.
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        });
+    }
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Failure::Timeout(format!("{name} timed out after {} seconds", timeout.as_secs())));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(error) => return Err(Failure::os(&error)),
+        }
+    };
+    // 프로그램이 끝나면 파이프도 닫힌다. 손자 프로그램이 파이프를 쥐고 있어도 오래 기다리지 않는다.
+    let stdout = collected.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    Ok(Finished { code: status.code(), stdout })
 }
 
 /// PATH에서 프로그램을 찾는다. 이름에 폴더가 들어 있으면 그 파일만 본다.
@@ -285,6 +330,22 @@ mod tests {
         assert!(lines.next().unwrap().contains(&folder.path.replace('\\', "\\\\")), "{out}");
         assert_eq!(err.trim_end(), "끝");
         assert_eq!(code, Some(7));
+    }
+
+    #[test]
+    fn program_runs_to_its_end_and_returns_what_it_printed() {
+        let folder = TempFolder::new("run to end");
+        let script = folder.write("script.txt", "stderr 버리는 글\nsend 첫 줄\nsend 둘째 줄\nexit 3\n");
+        let finished = run_to_end(&[fake_agent(), script], Some(Path::new(&folder.path)), &[], Duration::from_secs(20), "probe").unwrap();
+        assert_eq!(String::from_utf8(finished.stdout).unwrap(), "첫 줄\n둘째 줄\n");
+        assert_eq!(finished.code, Some(3));
+
+        // 끝나지 않는 프로그램은 기한에 끝낸다. 오류 글에 명령이나 경로가 없다.
+        let slow = folder.write("slow.txt", "sleep 30000\n");
+        let started = Instant::now();
+        let failure = run_to_end(&[fake_agent(), slow], None, &[], Duration::from_secs(1), "probe").err().unwrap();
+        assert!(matches!(&failure, Failure::Timeout(message) if message == "probe timed out after 1 seconds"), "{failure:?}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
