@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- 굳힌 답 검사를 Rust 테스트로 옮김(`rust/tests/frozen_records.rs`). `cargo test`가 실행 파일을 가짜 Runtime 앞에 띄워 답 1,358건을 `tests/parity/expected_records.txt`와 견주고, 연결 경계 26건이 `SECURITY.md`에 적은 답인지도 봄. Python 없이 돎. 굳힌 답은 그대로
+- Rust 검사의 입력은 `rust/tests/data/frozen_cases.txt`(1,355건). Python 입력 묶음을 `python -m parity.dump_cases`로 떠낸 자료이고, 12초를 기다리는 3건은 `rust/tests/support/replay.rs`에 직접 적음. 가짜 Runtime(`rust/tests/support/fake_game.rs`)은 표준 라이브러리 TCP로만 짬
+- Python 도구(`tests/parity`)의 같은 검사는 아직 함께 돎. 입력을 바꾸면 `--freeze` 뒤에 `parity.dump_cases`로 Rust 쪽 자료도 다시 떠냄(`docs/NATIVE_HOST.ko.md` "Host 동작을 바꿀 때"). `cargo test` 196건
 - 단일 실행 파일: `agent` 실행 방식이 Grok을 받음. 설정 파일에 `providers.grok`(`command`, `model`, `reasoningEffort`, `systemPrompt`. 모두 선택)을 적으면 그 종류의 일을 `grok agent … stdio`(ACP) 프로세스 하나에 이어 보냄. Python `GrokPersistentSession`을 Rust로 옮긴 것(`rust/src/provider/grok.rs`, `grok_profile.rs`)이고 Python은 필요 없음. 지금까지는 `providers.grok`이 있으면 시작하지 않았음
 - Grok은 플레이어가 허락한 기록이 있어야 켬. 게임이 상태 폴더에 `grok-consent.json`(`schema`, `decision`, `scope`)을 쓰고, 실행 파일은 요청을 보내기 전과 답을 기다리는 동안 다시 읽음. 파일이 없거나 모양이 다르면 Grok 설정 파일을 만들지 않고 Grok도 켜지 않으며 그 일을 새 실패 코드 `provider_consent_required`로 닫음. 메시지 끝의 괄호에 까닭(`consent_required`·`consent_denied`·`consent_cancelled`·`consent_scope_mismatch`)이 있음
 - Grok은 스킬·도구·MCP·프로젝트 지시를 끈 전용 실행 설정으로만 켬. 켜기 전에 `grok inspect --json`으로 끼어드는 것이 없는지 보고, 턴을 보내기 전과 답을 받은 뒤에 Grok이 남긴 대화 기록에서 그 설정이 적용됐는지 확인. 확인되지 않으면 요청을 보내지 않고 온 답도 버림(`generation_failed`). 로그인은 요청하지 않고 `auth.json`을 읽지 않음

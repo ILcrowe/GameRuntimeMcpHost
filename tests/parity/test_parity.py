@@ -9,6 +9,8 @@ Runtime이 받은 요청이 `expected_records.txt`와 같은지 본다.
 - 실행 파일이 없으면 건너뛴다. 위치는 `GAME_RUNTIME_MCP_HOST_EXE`로 바꿀 수 있고,
   기본값은 `rust/target/release/game-runtime-mcp-host.exe`다.
 - `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다(CI용).
+- 같은 검사가 `rust/tests/frozen_records.rs`에도 있다(`cargo test`). 입력을 바꿨으면
+  `python -m parity.dump_cases`로 그쪽 입력 자료도 다시 떠낸다.
 """
 
 from __future__ import annotations

@@ -141,22 +141,23 @@ Three layers.
 |---|---|---|---|
 | Standard library table | `rust/testdata/python312_vectors.txt` | Values the Python standard library returned for random inputs: name matching (fnmatch), paths, the user folder, endpoint checks, address parsing, redirect addresses, case conversion | 7,119 |
 | Call table | `rust/testdata/python312_calls.jsonl` | The call path of the 0.6.0 Python host run with the real urllib and http.client and only the socket faked, recorded as (connection target, bytes sent, outcome). Frozen at 0.6.0. The tool that made it left the repository with the Python host | 2,124 |
-| Process check | `tests/parity` | Starts the executable in front of a fake runtime, feeds it inputs, and compares stdout and the requests the runtime received with the frozen answers (`expected_records.txt`). For the connection boundary inputs it also checks that the answers are the ones written in `SECURITY.md` | 1,358 |
+| Process check | `rust/tests/frozen_records.rs` | Starts the executable in front of a fake runtime, feeds it inputs, and compares stdout and the requests the runtime received with the frozen answers (`tests/parity/expected_records.txt`). For the connection boundary inputs it also checks that the answers are the ones written in `SECURITY.md` | 1,358 |
 
 ```powershell
-# Rust unit tests (they include both tables)
+# Rust tests (they include both tables and the process check)
 cd rust
 cargo test --release
 
-# Process check. Build the executable first
+# The same process check with the Python tooling. Build the executable first
 cargo build --release
 cd ..\tests
 python -X utf8 -m unittest parity.test_parity -v
 ```
 
-- The tooling of the process check is Python (the fake runtime and the input groups). The check is skipped when the executable is not built. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead.
-- `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location.
-- The fake runtime listens on ports 38611 to 38615 of `127.0.0.1`. The ports are fixed because the port number is part of the answers. The check cannot start while another program holds one of them.
+- The process check is part of `cargo test` and needs no Python. Its inputs are in `rust/tests/data/frozen_cases.txt` (1,355 of them); the three inputs that wait 12 seconds are written directly in `rust/tests/support/replay.rs`. The fake runtime and the code that replays the inputs are in `rust/tests/support/`.
+- The Python tooling (`tests/parity`) runs the same check against the same answer file. It stays because the inputs are first written there. It is skipped when the executable is not built. With `GAME_RUNTIME_MCP_PARITY_REQUIRED=1` it fails instead.
+- `GAME_RUNTIME_MCP_HOST_EXE` points at an executable in another location (both checks).
+- The fake runtime listens on ports 38611 to 38615 of `127.0.0.1`. The ports are fixed because the port number is part of the answers. The check cannot start while another program holds one of them. Both checks use the same ports, so do not run them at the same time.
 - During development, `python -X utf8 -m parity [--only group] [--case input]` (in `tests`) shows the differences and the records directly.
 - A record longer than 20,000 characters is stored in the frozen answers as its length and SHA-256 only.
 
@@ -185,8 +186,9 @@ GitHub Actions runs the Rust unit tests, the build and the process check. Pushin
 1. Change `rust/src`.
 2. Add inputs that show the new behavior to a group in `tests/parity`.
 3. In `tests`, freeze the answers again with `python -X utf8 -m parity --freeze` and check with `git diff` that only the intended lines changed.
-4. If you added a rule that must match the Python standard library, write the expected values in that rule's unit tests (the tables are frozen and do not grow).
-5. Run the three layers above.
+4. In the same folder, write the inputs of the Rust check (`rust/tests/data/frozen_cases.txt`) again with `python -X utf8 -m parity.dump_cases`. It stops without writing when the answers of that run differ from the frozen answers.
+5. If you added a rule that must match the Python standard library, write the expected values in that rule's unit tests (the tables are frozen and do not grow).
+6. Run the three layers above.
 
 ## Measurements
 

@@ -141,22 +141,23 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 |---|---|---|---|
 | 표준 라이브러리 정답 표 | `rust/testdata/python312_vectors.txt` | Python 표준 라이브러리에 무작위 입력을 넣어 나온 값. 이름 맞추기(fnmatch), 경로, 사용자 폴더, endpoint 검사, 주소 해석, Redirect 주소, 대소문자 바꾸기 | 7,119 |
 | 호출 정답 표 | `rust/testdata/python312_calls.jsonl` | 0.6.0의 Python Host 호출 부분을 실제 urllib·http.client로 돌리고 소켓만 가짜로 바꿔 적은 (연결 대상, 보낸 바이트, 결과). 0.6.0에서 굳힌 표이고, 다시 만드는 도구는 Python Host와 함께 저장소에서 뺐다 | 2,124 |
-| 프로세스 검사 | `tests/parity` | 실행 파일을 실제로 띄워 가짜 Runtime 앞에서 입력을 넣고, stdout과 Runtime이 받은 요청을 굳혀 둔 답(`expected_records.txt`)과 견준다. 연결 경계 입력은 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,358 |
+| 프로세스 검사 | `rust/tests/frozen_records.rs` | 실행 파일을 실제로 띄워 가짜 Runtime 앞에서 입력을 넣고, stdout과 Runtime이 받은 요청을 굳혀 둔 답(`tests/parity/expected_records.txt`)과 견준다. 연결 경계 입력은 답이 `SECURITY.md`에 적은 것과 같은지도 확인 | 1,358 |
 
 ```powershell
-# Rust 단위 테스트 (정답 표 두 개 대조 포함)
+# Rust 테스트 (정답 표 두 개 대조와 프로세스 검사 포함)
 cd rust
 cargo test --release
 
-# 프로세스 검사. 실행 파일을 먼저 빌드한다
+# Python 도구로 하는 같은 프로세스 검사. 실행 파일을 먼저 빌드한다
 cargo build --release
 cd ..\tests
 python -X utf8 -m unittest parity.test_parity -v
 ```
 
-- 프로세스 검사의 도구는 Python이다(가짜 Runtime과 입력 묶음). 실행 파일이 없으면 건너뛰고, `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
-- 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정
-- 가짜 Runtime은 `127.0.0.1`의 38611~38615 포트를 쓴다. 포트 번호가 답에 들어가므로 정해 둔 값이다. 다른 프로그램이 쓰고 있으면 검사를 시작하지 못한다
+- 프로세스 검사는 `cargo test`에 들어 있고 Python 없이 돈다. 입력은 `rust/tests/data/frozen_cases.txt`(1,355건)에 적혀 있고, 12초를 기다리는 3건은 `rust/tests/support/replay.rs`에 직접 적혀 있다. 가짜 Runtime과 입력을 다시 하는 코드는 `rust/tests/support/`에 있다
+- Python 도구(`tests/parity`)도 같은 답 파일로 같은 검사를 한다. 입력을 처음 적는 곳이 이쪽이라 함께 둔다. 실행 파일이 없으면 건너뛰고, `GAME_RUNTIME_MCP_PARITY_REQUIRED=1`이면 건너뛰는 대신 실패한다
+- 다른 위치의 실행 파일은 `GAME_RUNTIME_MCP_HOST_EXE`로 지정(두 검사 모두)
+- 가짜 Runtime은 `127.0.0.1`의 38611~38615 포트를 쓴다. 포트 번호가 답에 들어가므로 정해 둔 값이다. 다른 프로그램이 쓰고 있으면 검사를 시작하지 못한다. 두 검사가 같은 포트를 쓰므로 동시에 돌리지 않는다
 - 개발 중에는 `python -X utf8 -m parity [--only 묶음] [--case 입력]`으로 다름과 기록을 바로 본다 (`tests` 폴더에서)
 - 20,000자를 넘는 기록은 굳혀 둔 답 파일에 길이와 SHA-256만 적혀 있다
 
@@ -185,8 +186,9 @@ GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례�
 1. `rust/src`를 고친다
 2. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
 3. `tests` 폴더에서 `python -X utf8 -m parity --freeze`로 답을 다시 굳히고, 바뀐 줄이 의도한 것뿐인지 `git diff`로 확인한다
-4. Python 표준 라이브러리와 같아야 하는 규칙을 새로 더했으면, 기대하는 값을 그 규칙의 단위 테스트에 직접 적는다(정답 표는 굳힌 자료라 늘리지 않는다)
-5. 위 검증 세 겹을 돌린다
+4. 같은 폴더에서 `python -X utf8 -m parity.dump_cases`로 Rust 검사의 입력 자료(`rust/tests/data/frozen_cases.txt`)를 다시 떠낸다. 떠내는 실행의 답이 굳힌 답과 다르면 쓰지 않고 멈춘다
+5. Python 표준 라이브러리와 같아야 하는 규칙을 새로 더했으면, 기대하는 값을 그 규칙의 단위 테스트에 직접 적는다(정답 표는 굳힌 자료라 늘리지 않는다)
+6. 위 검증 세 겹을 돌린다
 
 ## 측정
 

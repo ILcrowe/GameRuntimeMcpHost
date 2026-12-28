@@ -38,7 +38,8 @@ jobs:
       - name: 저장소 Checkout
         uses: actions/checkout@v4
 
-      # 굳힌 답 검사의 도구(가짜 Runtime과 입력 묶음)가 Python이다.
+      # 굳힌 답 검사는 Rust 테스트(rust/tests/frozen_records.rs)에 들어 있다.
+      # Python 도구로 하는 같은 검사는 그 도구를 걷어 낼 때까지 함께 돌린다.
       - name: Python 3.12.0 설정
         uses: actions/setup-python@v5
         with:
@@ -50,7 +51,7 @@ jobs:
           rustup default stable
           cargo --version
 
-      - name: Rust 단위 테스트
+      - name: Rust 테스트 (단위 · 굳혀 둔 답과 비교)
         working-directory: rust
         run: cargo test --release --locked
 
@@ -58,7 +59,7 @@ jobs:
         working-directory: rust
         run: cargo build --release --locked
 
-      - name: 굳혀 둔 답과 비교
+      - name: 굳혀 둔 답과 비교 (Python 도구) · Unity 견본 검사
         working-directory: tests
         env:
           GAME_RUNTIME_MCP_PARITY_REQUIRED: "1"

@@ -23,7 +23,7 @@ The host owns transport and published tool argument validation. The game adapter
 | External agent session adapters | `src/game_runtime_*_session.py` | For game-side Python scripts that call Codex or Grok themselves. Needs Python 3.10+ |
 
 - Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then the MCP host ships as the executable only. The source of the Python host is at the `v0.6.0` tag.
-- The answers of the executable are checked against the frozen answers in `tests/parity`.
+- The answers of the executable are checked against the frozen answers (`tests/parity/expected_records.txt`). `cargo test` does it.
 - Getting it, building it, a registration example, and how it is verified: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md)
 - Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode.
 - Not included in the executable: the external agent session adapters and the game-side scripts that use them.
@@ -303,10 +303,10 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (runs the tooling of the frozen-answer check)
-cargo test
+Python 3.12.0 (runs the Python tooling of the frozen-answer check)
+cargo test (includes the check of the executable's answers against the frozen answers)
 cargo build
-compare the answers of the executable with the frozen answers
+the same comparison with the Python tooling
 ```
 
 Local run:

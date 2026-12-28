@@ -23,7 +23,7 @@ Host의 책임은 전송과 공개 Tool 입력 검증. 합법 행동 판정, 권
 | 외부 Agent Session Adapter | `src/game_runtime_*_session.py` | 게임 쪽 Python 스크립트가 Codex·Grok을 직접 부를 때 쓰는 쪽. Python 3.10+ 필요 |
 
 - 0.6.0까지는 Python Host(`src/game_runtime_mcp_host.py`)가 함께 있었다. 그 뒤로 MCP Host는 실행 파일만 제공한다. Python Host의 소스는 `v0.6.0` 태그에 있다
-- 실행 파일의 답은 `tests/parity`가 굳혀 둔 답과 견줘 확인한다
+- 실행 파일의 답은 굳혀 둔 답(`tests/parity/expected_records.txt`)과 견줘 확인한다. `cargo test`가 한다
 - 받기·빌드·등록 예·검증 방법: [`docs/NATIVE_HOST.ko.md`](docs/NATIVE_HOST.ko.md)
 - 실행 파일에 들어가는 것: MCP Host(전송, Tool 입력 검증, Session 탐색·선택·기억)와 `agent` 실행 방식
 - 실행 파일에 들어가지 않는 것: 외부 Agent Session Adapter와 그것을 쓰는 게임 쪽 스크립트
@@ -386,10 +386,10 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (굳힌 답 검사 도구를 돌리는 판)
-cargo test
+Python 3.12.0 (굳힌 답 검사의 Python 도구를 돌리는 판)
+cargo test (실행 파일의 답을 굳혀 둔 답과 비교하는 검사 포함)
 cargo build
-실행 파일의 답을 굳혀 둔 답과 비교
+Python 도구로 같은 비교
 ```
 
 로컬:

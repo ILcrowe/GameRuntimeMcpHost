@@ -37,7 +37,7 @@ jobs:
             throw "tag ${{ github.ref_name }} does not match rust/Cargo.toml version $version"
           }
 
-      - name: Rust 단위 테스트
+      - name: Rust 테스트 (단위 · 굳혀 둔 답과 비교)
         working-directory: rust
         run: cargo test --release --locked
 
@@ -45,7 +45,7 @@ jobs:
         working-directory: rust
         run: cargo build --release --locked
 
-      - name: 굳혀 둔 답과 비교
+      - name: 굳혀 둔 답과 비교 (Python 도구)
         working-directory: tests
         env:
           GAME_RUNTIME_MCP_PARITY_REQUIRED: "1"
