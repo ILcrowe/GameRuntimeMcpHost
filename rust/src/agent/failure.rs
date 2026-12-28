@@ -9,7 +9,6 @@ use crate::provider::Failure;
 const DETAIL_CHARS: usize = 1200;
 
 pub const AUTHENTICATION_REQUIRED: &str = "provider_authentication_required";
-pub const CONSENT_REQUIRED: &str = "provider_consent_required";
 pub const MODEL_SELECTION_UNSUPPORTED: &str = "model_selection_unsupported";
 pub const MODEL_REJECTED: &str = "model_rejected";
 pub const MODEL_UNAVAILABLE: &str = "model_unavailable";
@@ -60,22 +59,8 @@ fn summary_of(code: &str) -> &'static str {
     }
 }
 
-/// 동의가 없어 거절한 까닭을 게임 개발자가 읽을 글로 바꾼다. 까닭의 이름은 메시지 끝에 붙는다.
-fn consent_summary(reason: &str) -> &'static str {
-    match reason {
-        "consent_denied" => "The player declined this provider for the session. Nothing was started.",
-        "consent_cancelled" => "The player withdrew approval. New requests are blocked.",
-        "consent_scope_mismatch" => "The approval on record covers a different state folder.",
-        "runtime_profile_required" => "The dedicated provider settings have not been verified yet.",
-        _ => "The player has not approved this provider. No sign-in, settings or model request was started.",
-    }
-}
-
 /// 실패 하나를 (코드, 게임에 보낼 메시지)로 바꾼다.
 pub fn classify(failure: &Failure) -> (&'static str, String) {
-    if let Failure::Denied { reason, .. } = failure {
-        return (CONSENT_REQUIRED, format!("{} ({reason})", consent_summary(reason)));
-    }
     let code = code_of(failure);
     let detail: Vec<char> = failure.message().chars().collect();
     let tail: String = detail[detail.len().saturating_sub(DETAIL_CHARS)..].iter().collect();
@@ -121,17 +106,6 @@ mod tests {
         ];
         for (failure, expected) in table {
             assert_eq!(classify(&failure).0, expected, "{}", failure.message());
-        }
-    }
-
-    #[test]
-    fn missing_consent_has_its_own_code_and_names_the_reason() {
-        for reason in ["consent_required", "consent_denied", "consent_cancelled", "consent_scope_mismatch", "runtime_profile_required"] {
-            // 세션이 붙인 글에 다른 코드의 낱말이 있어도 동의 코드로 간다.
-            let (code, message) = classify(&Failure::Denied { reason, message: "not authenticated".to_string() });
-            assert_eq!(code, CONSENT_REQUIRED);
-            assert!(message.ends_with(&format!("({reason})")), "{message}");
-            assert!(!message.contains("not authenticated"), "{message}");
         }
     }
 

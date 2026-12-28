@@ -333,7 +333,7 @@ Settings file:
 - An unknown field or a wrong value stops the start (`ExitCode` 1).
 - The executable takes one JSON object out of the AI's answer and returns it in `reply.Result` as JSON text. Without a JSON object the work fails with `generation_failed`, so ask for JSON in the prompt.
 - `reply.Meta` carries `provider`, `conversation`, `sessionId`, `turnId` (primary conversation only), `model` and `confirmedModel`.
-- To use Grok, list `grok` under `providers`, and after the player has agreed let the game write `grok-consent.json` into the state folder. `GameRuntimeAgentHost.ResolvedStateFolderPath` gives the folder, and the same path goes into the file's `scope`. Without the file the executable does not start Grok and closes the work with `provider_consent_required`. This package has no code that writes the file. Its shape and what differs with Grok are in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#using-grok).
+- To use Grok, list `grok` under `providers` in the settings file. What differs with Grok is in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#using-grok).
 - `AgentRequest.Scope` names a sub-folder of the state folder that separates conversations and logs (for example `scenario/slot_1`). `AgentRequest.Options` can change `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory` and `forkThrough` for that request only.
 
 Every settings field, option, failure code and the storage layout are in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md). What the executable starts and refuses is in "Agent mode boundary" of [`SECURITY.md`](../../SECURITY.md).

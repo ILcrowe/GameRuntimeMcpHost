@@ -248,7 +248,7 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 
 - 게임은 `GameRuntimeAgentQueue.TryEnqueue`로 일을 쌓고 답을 콜백으로 받음
 - 실행 파일은 게임에 붙어 일을 가져가 설정 파일에 적힌 AI 프로그램(Codex 또는 Grok)에 보내고 답·실패·쓰는 중인 글을 대기 목록에 넣음
-- Grok은 플레이어가 허락한 기록(`grok-consent.json`)이 있어야 켬: [Grok을 쓸 때](EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)
+- Grok은 설정 파일에 `providers.grok`을 적으면 켬: [Grok을 쓸 때](EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)
 - Unity에서는 `GameRuntimeAgentHost`가 실행 파일을 켜고 끔: [exe를 켜 두기](examples/unity/README.ko.md#exe를-켜-두기)
 - 설정 파일 견본: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
 - 진짜 Codex·Grok과 실제 게임에 붙여서는 아직 돌려 보지 않음. 확인은 가짜 AI 프로그램과 Unity PlayMode 테스트까지

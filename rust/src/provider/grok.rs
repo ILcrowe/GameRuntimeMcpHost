@@ -3,10 +3,10 @@
 //! Python `game_runtime_grok_acp_session.py`를 옮긴 것이다. Grok 하나에 본 대화 하나를 두고, 보조 일은
 //! 다른 대화에서 돌린다. 저장 범위가 바뀌면 Grok을 끄지 않고 대화만 바꾼다.
 //!
-//! 요청을 보내기 전에 세 가지를 지킨다. 사용자 동의가 없으면 설정·로그인·Grok에 손대지 않는다.
-//! 전용 실행 설정을 점검해 동의에 묶기 전에는 Grok을 켜지 않는다. Grok이 남긴 대화 폴더에서 그 설정이
-//! 실제로 적용된 것이 확인되지 않으면 요청을 보내지 않고, 보낸 뒤에도 확인되지 않으면 답을 버린다.
-//! 로그인(`authenticate`)은 이 세션이 대신 요청하지 않는다.
+//! 요청을 보내기 전에 두 가지를 지킨다. 전용 실행 설정을 점검하기 전에는 Grok을 켜지 않는다.
+//! Grok이 남긴 대화 폴더에서 그 설정이 실제로 적용된 것이 확인되지 않으면 요청을 보내지 않고,
+//! 보낸 뒤에도 확인되지 않으면 답을 버린다. 로그인(`authenticate`)은 이 세션이 대신 요청하지 않는다.
+//! Python에 있던 사용자 동의 확인은 옮기지 않았다. 설정 파일에 Grok을 적은 것이 쓰겠다는 뜻이다.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::provider::codex::{dict, make_folder, nested, os_text, RequestCheck};
-use crate::provider::grok_profile::{self, Consent, Decision, Inventory, NativeEvidence};
+use crate::provider::grok_profile::{self, Inventory, NativeEvidence};
 use crate::provider::rpc::{Handler, RpcClient};
 use crate::provider::store::{extract_json_object, remaining_request_timeout, ConversationStream, SessionIds};
 use crate::provider::{process, Failure};
@@ -33,9 +33,6 @@ const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// 대화 기록에서 메모리에 들고 있는 끝부분의 개수.
 const CONVERSATION_TAIL: usize = 128;
 
-/// 지금의 동의를 알려 주는 함수: (답, 허락한 범위). 요청을 보내기 전과 답을 기다리는 동안 되풀이해 부른다.
-pub type ConsentSource = Box<dyn FnMut() -> (Decision, String)>;
-
 pub struct GrokOptions {
     /// 턴 하나가 끝나기를 기다리는 시간(초). 10보다 작으면 10이다.
     pub timeout_seconds: u64,
@@ -51,9 +48,6 @@ pub struct GrokOptions {
     pub source_grok_home: Option<PathBuf>,
     /// Grok 작업 폴더를 둘 곳. 여러 저장 범위가 Grok 하나를 함께 쓸 때 범위 폴더 밖에 둔다. 없으면 상태 폴더다.
     pub transport_root: Option<PathBuf>,
-    /// 시작할 때의 동의. 없으면 상태 폴더에 대해 아직 답하지 않은 것으로 둔다.
-    pub consent: Option<Consent>,
-    pub consent_source: Option<ConsentSource>,
 }
 
 impl Default for GrokOptions {
@@ -66,8 +60,6 @@ impl Default for GrokOptions {
             system_prompt: grok_profile::DEFAULT_SYSTEM_PROMPT.to_string(),
             source_grok_home: None,
             transport_root: None,
-            consent: None,
-            consent_source: None,
         }
     }
 }
@@ -78,8 +70,8 @@ pub struct GrokSession {
     workspace: PathBuf,
     workspace_text: String,
     runtime_grok_home: PathBuf,
-    consent: Consent,
-    consent_source: Option<ConsentSource>,
+    /// 점검을 마친 전용 실행 설정 글의 SHA-256. 비어 있으면 아직 점검하지 않은 것이고, 그동안은 요청을 보내지 않는다.
+    runtime_profile_digest: String,
     timeout_seconds: f64,
     command: String,
     model: String,
@@ -160,14 +152,6 @@ fn current_model(option: Option<&Dict>) -> String {
     }
 }
 
-/// 게임이 적어 둔 동의를 다시 읽어 맞춘다.
-fn refresh(consent: &mut Consent, source: &mut Option<ConsentSource>) {
-    if let Some(source) = source.as_mut() {
-        let (decision, scope) = source();
-        consent.update(decision, &scope);
-    }
-}
-
 /// 폴더를 통째로 복사한다(`shutil.copytree`).
 fn copy_tree(source: &Path, destination: &Path) -> Result<(), Failure> {
     std::fs::create_dir(destination).map_err(os_failure)?;
@@ -204,8 +188,7 @@ impl GrokSession {
         let memory_stream = ConversationStream::open(&state_root.join("memory-stream").join("external-gm.jsonl"), CONVERSATION_TAIL)?;
         let state_root_text = os_text(&state_root);
         Ok(GrokSession {
-            consent: options.consent.unwrap_or_else(|| Consent::new(Decision::Pending, &state_root_text)),
-            consent_source: options.consent_source,
+            runtime_profile_digest: String::new(),
             state_root,
             state_root_text,
             workspace_text: os_text(&workspace),
@@ -273,19 +256,16 @@ impl GrokSession {
         self.native_profile_evidence.get(session_id)
     }
 
-    fn require_setup(&mut self, expected_scope: Option<&str>) -> Result<(), Failure> {
-        refresh(&mut self.consent, &mut self.consent_source);
-        self.consent.require_setup(Some(expected_scope.unwrap_or(&self.state_root_text)))
+    /// 전용 실행 설정을 점검한 뒤에만 요청을 보낸다.
+    fn require_verified_profile(&self) -> Result<(), Failure> {
+        if self.runtime_profile_digest.is_empty() {
+            return Err(Failure::Runtime("Grok 전용 실행 설정을 확인하기 전에는 요청을 보내지 않습니다.".to_string()));
+        }
+        Ok(())
     }
 
-    fn require_start(&mut self, expected_scope: Option<&str>) -> Result<(), Failure> {
-        refresh(&mut self.consent, &mut self.consent_source);
-        self.consent.require_start(Some(expected_scope.unwrap_or(&self.state_root_text)))
-    }
-
-    fn runtime_environment(&mut self) -> Result<Vec<(String, String)>, Failure> {
-        self.require_setup(None)?;
-        Ok(grok_profile::story_runtime_environment(&self.runtime_grok_home, &self.private_user_home))
+    fn runtime_environment(&self) -> Vec<(String, String)> {
+        grok_profile::story_runtime_environment(&self.runtime_grok_home, &self.private_user_home)
     }
 
     fn request_timeout(&self, maximum: f64) -> Result<f64, Failure> {
@@ -293,10 +273,9 @@ impl GrokSession {
     }
 
     /// 전용 실행 설정 파일을 두고 `grok inspect --json`으로 끼어드는 것이 없는지 본 뒤, 그 설정의 검증값을
-    /// 동의에 묶는다. 동의가 없으면 아무것도 만들지 않는다. 작업 폴더에 다른 파일이 있거나 설정 파일이
+    /// 적어 둔다. 작업 폴더에 다른 파일이 있거나 설정 파일이
     /// 바뀌어 있으면 점검도 돌리지 않는다.
     fn prepare_runtime_profile(&mut self) -> Result<(), Failure> {
-        self.require_setup(None)?;
         if !self.runtime_grok_home.is_dir() || !self.workspace.is_dir() {
             return Err(Failure::Value("기존 Grok 인증 폴더와 게임 전용 작업 폴더가 필요합니다.".to_string()));
         }
@@ -330,7 +309,7 @@ impl GrokSession {
             .iter()
             .map(|part| part.to_string())
             .collect();
-        let env = self.runtime_environment()?;
+        let env = self.runtime_environment();
         let finished = process::run_to_end(&command, Some(&self.workspace), &env, INSPECT_TIMEOUT, "Grok inspect")?;
         if finished.code != Some(0) {
             return Err(Failure::Runtime("Grok 전용 실행 설정 점검에 실패했습니다. 진단 원문은 내보내지 않았습니다.".to_string()));
@@ -340,7 +319,7 @@ impl GrokSession {
             .and_then(|text| pyjson::loads(&PyStr::from(text)).ok())
             .ok_or_else(|| Failure::Runtime("Grok 점검 결과를 해석하지 못했습니다.".to_string()))?;
         let inventory = grok_profile::verify_story_runtime_inventory(&listed)?;
-        self.consent.bind_runtime_profile(&self.state_root, &grok_profile::sha256_hex(&text)?)?;
+        self.runtime_profile_digest = grok_profile::sha256_hex(&text)?;
         self.runtime_inventory = Some(inventory);
         Ok(())
     }
@@ -356,14 +335,14 @@ impl GrokSession {
         Ok(())
     }
 
-    /// Grok에 요청 하나를 보낸다. 보내기 전과 기다리는 동안 동의를 다시 본다. `session/prompt`는 보내기 전에
+    /// Grok에 요청 하나를 보낸다. 전용 실행 설정을 점검하기 전에는 보내지 않는다. `session/prompt`는 보내기 전에
     /// 대화 폴더를 확인하고, 답이 온 뒤에는 모델에 도구 없이 갔는지까지 확인한다.
     /// `game_check`가 참이면 기다리는 동안 `request_wait_check`도 부른다.
     fn rpc_request(&mut self, method: &str, params: Dict, timeout: f64, handler: Option<Handler>, game_check: bool) -> Result<Dict, Failure> {
         if method == "authenticate" {
             return Err(Failure::Os("이 전송기는 인증을 자동으로 요청하지 않습니다.".to_string()));
         }
-        self.require_start(None)?;
+        self.require_verified_profile()?;
         let prompt_session = (method == "session/prompt").then(|| match params.get("sessionId") {
             Some(Val::Str(session_id)) => session_id.to_string_lossy(),
             _ => String::new(),
@@ -372,10 +351,8 @@ impl GrokSession {
             self.verify_native(session_id, false)?;
         }
         let result = {
-            let GrokSession { rpc, consent, consent_source, request_wait_check, state_root_text, .. } = self;
+            let GrokSession { rpc, request_wait_check, .. } = self;
             let mut check = || -> Result<(), Failure> {
-                refresh(consent, consent_source);
-                consent.require_start(Some(state_root_text.as_str()))?;
                 match request_wait_check.as_mut() {
                     Some(game) if game_check => game(),
                     _ => Ok(()),
@@ -464,12 +441,10 @@ impl GrokSession {
 
     /// Grok을 띄우고 본 대화를 준비한다. 이미 떠 있으면 아무것도 하지 않는다.
     pub fn start(&mut self) -> Result<(), Failure> {
-        // 허락한 범위가 바뀌어 묶음이 풀렸으면, 떠 있어도 점검부터 다시 한다.
-        if self.rpc.as_mut().is_some_and(RpcClient::is_running) && !self.consent.runtime_profile_digest().is_empty() {
+        if self.rpc.as_mut().is_some_and(RpcClient::is_running) {
             return Ok(());
         }
         self.prepare_runtime_profile()?;
-        self.require_start(None)?;
         self.close_rpc();
         self.utility_session_ids.clear();
         self.loaded_session_ids.clear();
@@ -484,7 +459,7 @@ impl GrokSession {
             command.extend(["--model".to_string(), self.model.clone()]);
         }
         command.push("stdio".to_string());
-        let env = self.runtime_environment()?;
+        let env = self.runtime_environment();
         self.rpc = Some(RpcClient::new(command, Some(self.workspace.clone()), env, true, RPC_NAME)?);
         let greeted = self.greet();
         if greeted.is_err() {
@@ -536,9 +511,7 @@ impl GrokSession {
             return Ok(());
         }
         let root_text = os_text(&root);
-        self.require_setup(Some(&root_text))?;
         self.start()?;
-        self.require_start(Some(&root_text))?;
         let descriptor = SessionIds::new(&root.join("provider_sessions.json"))?;
         let mut session_id = descriptor.read_id(PROVIDER);
         if !session_id.is_empty() && !self.loaded_session_ids.contains(&session_id) {
@@ -741,12 +714,10 @@ impl GrokSession {
     }
 
     fn generate_on(&mut self, prompt: &str, output_schema: &Dict, channel: &str, model: &str, reasoning_effort: &str) -> Result<Dict, Failure> {
-        self.require_setup(None)?;
         self.last_requested_model = first_text(model, &self.model);
         self.last_confirmed_model.clear();
         self.last_confirmed_reasoning_effort.clear();
         self.start()?;
-        self.require_start(None)?;
         if !channel.is_empty() && !self.utility_session_ids.contains_key(channel) {
             let session_id = self.new_session()?;
             self.utility_session_ids.insert(channel.to_string(), session_id);
@@ -767,10 +738,7 @@ impl GrokSession {
                 if let Some(rpc) = self.rpc.as_mut() {
                     let _ = rpc.notify("session/cancel", Some(Val::Dict(dict([("sessionId", Val::str(&session_id))]))));
                 }
-                // 동의를 거둔 것이면 새 요청만 막고, 켜 둔 Grok과 대화 기록은 둔다.
-                if !matches!(failure, Failure::Denied { .. }) {
-                    self.close_rpc();
-                }
+                self.close_rpc();
                 return Err(failure);
             }
         };
@@ -804,15 +772,11 @@ impl GrokSession {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
     use crate::provider::grok_profile::tests::{inventory_text, write_native};
-    use crate::provider::grok_profile::{
-        native_session_folder, resolved, story_runtime_profile, CONSENT_CANCELLED, CONSENT_DENIED, CONSENT_REQUIRED, DEFAULT_SYSTEM_PROMPT,
-    };
+    use crate::provider::grok_profile::{native_session_folder, resolved, story_runtime_profile, DEFAULT_SYSTEM_PROMPT};
     use crate::provider::testkit::{fake_agent, TempFolder};
 
     const CAN_LOAD: &str = "{\"agentCapabilities\":{\"loadSession\":true}}";
@@ -890,13 +854,6 @@ mod tests {
         }
     }
 
-    fn reason_of(result: Result<impl std::fmt::Debug, Failure>) -> &'static str {
-        match result {
-            Err(Failure::Denied { reason, .. }) => reason,
-            other => panic!("not denied: {other:?}"),
-        }
-    }
-
     fn unix_ms() -> u64 {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
     }
@@ -942,14 +899,9 @@ mod tests {
             PathBuf::from(self.folder.file("home"))
         }
 
-        fn approved(&self) -> Consent {
-            Consent::new(Decision::Approved, &os_text(&resolved(&self.state())))
-        }
-
-        /// 가짜 Grok과 임시 Grok 홈을 쓰는 세션. 동의를 따로 주지 않으면 상태 폴더에 대해 허락한 것으로 둔다.
+        /// 가짜 Grok과 임시 Grok 홈을 쓰는 세션.
         fn session(&self, options: GrokOptions) -> GrokSession {
-            let consent = options.consent.clone().unwrap_or_else(|| self.approved());
-            let options = GrokOptions { command: Some(self.command.clone()), source_grok_home: Some(self.home()), consent: Some(consent), ..options };
+            let options = GrokOptions { command: Some(self.command.clone()), source_grok_home: Some(self.home()), ..options };
             GrokSession::new(&self.state(), options).unwrap()
         }
 
@@ -1430,33 +1382,15 @@ mod tests {
         session.close();
     }
 
-    // tests/test_grok_runtime_profile.py: test_denied_pending_and_cancelled_cannot_touch_profile_or_start_process
     #[test]
-    fn denied_pending_and_cancelled_cannot_touch_profile_or_start_process() {
-        let stage = Stage::new("grok no consent", END);
-        let state = os_text(&resolved(&stage.state()));
-        for (decision, expected) in
-            [(Decision::Pending, CONSENT_REQUIRED), (Decision::Denied, CONSENT_DENIED), (Decision::Cancelled, CONSENT_CANCELLED)]
-        {
-            let mut session = stage.session(GrokOptions { consent: Some(Consent::new(decision, &state)), ..GrokOptions::default() });
-            assert_eq!(reason_of(session.start()), expected);
-            assert_eq!(reason_of(session.generate("one", &Dict::new(), "", "")), expected);
-            assert_eq!(reason_of(session.switch_scope(&stage.state().join("other"))), expected);
-            assert!(!session.profile_path.exists());
-            assert!(!session.private_user_home.exists());
-            session.close();
-        }
-        // 동의를 주지 않고 만든 세션은 아직 답하지 않은 것이다.
-        let options = GrokOptions { command: Some(stage.command.clone()), source_grok_home: Some(stage.home()), ..GrokOptions::default() };
-        let mut unanswered = GrokSession::new(&stage.state(), options).unwrap();
-        assert_eq!(reason_of(unanswered.start()), CONSENT_REQUIRED);
-        // 다른 폴더에 대한 허락은 이 상태 폴더에 통하지 않는다.
-        let elsewhere = Consent::new(Decision::Approved, &stage.folder.file("another-game"));
-        let mut mismatched = stage.session(GrokOptions { consent: Some(elsewhere), ..GrokOptions::default() });
-        assert_eq!(reason_of(mismatched.start()), grok_profile::CONSENT_SCOPE_MISMATCH);
+    fn nothing_is_sent_before_the_dedicated_settings_are_checked() {
+        let stage = Stage::new("grok unchecked", END);
+        let mut session = stage.session(GrokOptions::default());
+        let refused = session.rpc_request("session/new", Dict::new(), 1.0, None, false);
+        assert_eq!(message_of(refused), "Grok 전용 실행 설정을 확인하기 전에는 요청을 보내지 않습니다.");
         assert!(stage.inspections().is_empty());
         assert!(stage.launches().is_empty());
-        assert!(!stage.home().join("sessions").exists());
+        session.close();
     }
 
     // tests/test_grok_runtime_profile.py: test_workspace_files_rejected_before_native_launch
@@ -1487,7 +1421,7 @@ mod tests {
         // 파일은 Python이 쓰던 모양 그대로다(줄 끝 `\r\n`). 묶인 검증값은 `\n`으로 적은 글의 SHA-256이다.
         let expected = grok_profile::profile_text(&story_runtime_profile(DEFAULT_SYSTEM_PROMPT));
         assert_eq!(std::fs::read_to_string(&session.profile_path).unwrap(), expected.replace('\n', "\r\n"));
-        assert_eq!(session.consent.runtime_profile_digest(), grok_profile::sha256_hex(&expected).unwrap());
+        assert_eq!(session.runtime_profile_digest, grok_profile::sha256_hex(&expected).unwrap());
         assert_eq!(session.runtime_inventory().map(|inventory| inventory.discovered_skills), Some(1));
         assert!(session.private_user_home.is_dir());
         let inspection = &stage.inspections()[0];
@@ -1506,7 +1440,7 @@ mod tests {
         let mut refused = stage.session(GrokOptions::default());
         let failure = refused.start().unwrap_err();
         assert!(matches!(&failure, Failure::Value(message) if message == "Grok 전용 에이전트 설정이 변경됐습니다. 새 연결 전에 확인하세요."), "{failure:?}");
-        assert_eq!(refused.consent.runtime_profile_digest(), "");
+        assert_eq!(refused.runtime_profile_digest, "");
         assert_eq!(stage.inspections().len(), 2);
         assert_eq!(stage.launches().len(), 2);
     }
@@ -1525,7 +1459,7 @@ mod tests {
             let mut session = stage.session(GrokOptions::default());
             let failure = session.start().unwrap_err();
             assert!(matches!(&failure, Failure::Runtime(message) if message == expected), "{failure:?}");
-            assert_eq!(session.consent.runtime_profile_digest(), "");
+            assert_eq!(session.runtime_profile_digest, "");
             assert!(stage.launches().is_empty());
             session.close();
         }
@@ -1590,76 +1524,6 @@ mod tests {
         assert_eq!(message_of(session.generate("two", &Dict::new(), "", "")), "Grok의 실제 도구·지시 제한이 적용되지 않았습니다. 모델 요청을 차단했습니다.");
         assert_eq!(stage.count("session/prompt"), 1);
         assert!(stage.memory(&stage.state()).is_empty());
-        session.close();
-    }
-
-    #[test]
-    fn consent_withdrawn_during_a_turn_blocks_the_answer_but_keeps_grok() {
-        let script = hello(CAN_LOAD) + &new_session("s1") + "expect \"method\":\"session/prompt\"\nexpect \"method\":\"session/cancel\"\n" + &prompt("s1") + END;
-        let stage = Stage::new("grok consent withdrawn", &script);
-        let state = os_text(&resolved(&stage.state()));
-        let decision = Rc::new(Cell::new(Decision::Approved));
-        let (read, scope) = (decision.clone(), state.clone());
-        let options = GrokOptions {
-            consent: Some(Consent::new(Decision::Pending, "")),
-            consent_source: Some(Box::new(move || (read.get(), scope.clone()))),
-            ..GrokOptions::default()
-        };
-        let mut session = staged(&stage, options, &["s1"]);
-        session.start().unwrap();
-
-        // 답을 기다리는 동안 사용자가 동의를 거둔다.
-        let (withdraw, mut checks) = (decision.clone(), 0);
-        session.request_wait_check = Some(Box::new(move || {
-            checks += 1;
-            if checks == 2 {
-                withdraw.set(Decision::Cancelled);
-            }
-            Ok(())
-        }));
-        assert_eq!(reason_of(session.generate("one", &Dict::new(), "", "")), CONSENT_CANCELLED);
-        stage.wait_for("session/cancel", 1);
-        // 새 요청만 막는다. Grok과 저장된 대화는 그대로다.
-        assert!(session.rpc.as_mut().is_some_and(RpcClient::is_running));
-        assert_eq!(reason_of(session.generate("blocked", &Dict::new(), "", "")), CONSENT_CANCELLED);
-        assert_eq!(stage.count("session/prompt"), 1);
-
-        // 다시 허락하면 같은 Grok, 같은 대화로 이어 간다.
-        decision.set(Decision::Approved);
-        session.request_wait_check = None;
-        assert_eq!(text(&session.generate("again", &Dict::new(), "", "").unwrap()), ANSWER);
-        assert_eq!(session.session_id(), "s1");
-        assert_eq!(stage.launches().len(), 1);
-        assert_eq!(stage.inspections().len(), 1);
-        session.close();
-    }
-
-    #[test]
-    fn approval_for_another_scope_is_checked_again_before_grok_is_used() {
-        let script = hello(CAN_LOAD) + &new_session("s1") + &prompt("s1") + "wait-eof\nnext-launch\n" + &hello(CAN_LOAD) + &load("s1", "{}") + &prompt("s1") + END;
-        let stage = Stage::new("grok consent rescoped", &script);
-        let scope = Rc::new(Cell::new(0));
-        let scopes = [os_text(&resolved(&stage.state())), os_text(&resolved(Path::new(&stage.folder.path))), stage.folder.file("another-game")];
-        let (read, texts) = (scope.clone(), scopes.clone());
-        let options = GrokOptions {
-            consent: Some(Consent::new(Decision::Pending, "")),
-            consent_source: Some(Box::new(move || (Decision::Approved, texts[read.get()].clone()))),
-            ..GrokOptions::default()
-        };
-        let mut session = staged(&stage, options, &["s1"]);
-        session.generate("one", &Dict::new(), "", "").unwrap();
-
-        // 허락한 범위가 바뀌면(여기서는 더 넓은 폴더) 앞서 묶은 확인을 버리고 점검부터 다시 한다.
-        scope.set(1);
-        session.generate("two", &Dict::new(), "", "").unwrap();
-        assert_eq!(stage.inspections().len(), 2);
-        assert_eq!(stage.launches().len(), 2);
-        assert_eq!(session.session_id(), "s1");
-
-        // 이 상태 폴더를 품지 않는 범위로 바뀌면 보내지 않는다.
-        scope.set(2);
-        assert_eq!(reason_of(session.generate("three", &Dict::new(), "", "")), grok_profile::CONSENT_SCOPE_MISMATCH);
-        assert_eq!(stage.count("session/prompt"), 2);
         session.close();
     }
 }

@@ -1,8 +1,8 @@
-//! Grok을 게임 답만 쓰는 일꾼으로 묶어 두는 것: 전용 실행 설정, 전용 환경 변수, 켜기 전 점검, 사용자 동의,
+//! Grok을 게임 답만 쓰는 일꾼으로 묶어 두는 것: 전용 실행 설정, 전용 환경 변수, 켜기 전 점검,
 //! 그리고 Grok이 실제로 그 제한대로 돌았는지 Grok이 남긴 대화 폴더에서 다시 읽어 보는 확인.
 //!
-//! Python `game_runtime_grok_session.py`의 설정·동의 부분과 `game_runtime_grok_acp_session.py`의
-//! 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)은 옮기지 않았다.
+//! Python `game_runtime_grok_session.py`의 설정 부분과 `game_runtime_grok_acp_session.py`의
+//! 확인 부분을 옮긴 것이다. 요청마다 Grok을 새로 띄우던 길(`grok -p`)과 사용자 동의를 받는 부분은 옮기지 않았다.
 
 use std::collections::HashSet;
 use std::os::windows::ffi::OsStrExt;
@@ -23,10 +23,6 @@ pub const PROFILE_NAME: &str = "storyllm-runtime";
 /// 전용 실행 설정 파일과 전용 사용자 폴더의 이름. 작업 폴더에는 이 둘만 있어야 한다.
 pub const PROFILE_FILE: &str = "story-runtime-agent.md";
 pub const PRIVATE_USER_HOME: &str = "story-user-home";
-pub const CONSENT_SCHEMA: &str = "story-grok-session-consent/v1";
-/// 게임이 사용자에게 물은 결과를 적어 두는 파일. 상태 폴더 바로 아래에 둔다.
-pub const CONSENT_FILE: &str = "grok-consent.json";
-const MAX_CONSENT_BYTES: u64 = 64 * 1024;
 /// 빈 도구 목록은 Grok이 받지 않는다. 아는 도구 하나를 적고 금지 목록으로 다시 뺀다.
 const ONLY_DECLARED_TOOL: &str = "GrokBuild:read_file";
 const DISALLOWED_TOOLS: [&str; 5] = ["read_file", "search_tool", "use_tool", "web_search", "x_search"];
@@ -47,12 +43,6 @@ fn folded(path: &Path) -> String {
 /// 두 경로가 같은 폴더를 가리키는가. Windows처럼 대소문자를 가리지 않는다. 둘 다 `resolved`를 거친 것이어야 한다.
 pub fn same_folder(left: &Path, right: &Path) -> bool {
     folded(left) == folded(right)
-}
-
-/// `path`가 `root`이거나 그 아래인가(`path.relative_to(root)`가 되는가).
-fn is_inside(root: &Path, path: &Path) -> bool {
-    let (root, path) = (folded(root), folded(path));
-    path == root || path.strip_prefix(&root).is_some_and(|rest| rest.starts_with('\\'))
 }
 
 /// `urllib.parse.quote(text, safe="")`.
@@ -219,170 +209,6 @@ pub fn verify_story_runtime_inventory(raw: &Val) -> Result<Inventory, Failure> {
     })
 }
 
-// 동의 ----------------------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Decision {
-    /// 아직 묻지 않았거나 답을 기다리는 중.
-    Pending,
-    Approved,
-    Denied,
-    /// 허락했다가 거둬들였다. 새 요청만 막고, 켜 둔 Grok과 대화 기록은 둔다.
-    Cancelled,
-}
-
-impl Decision {
-    pub fn parse(text: &str) -> Result<Decision, Failure> {
-        match text {
-            "pending" => Ok(Decision::Pending),
-            "approved" => Ok(Decision::Approved),
-            "denied" => Ok(Decision::Denied),
-            "cancelled" => Ok(Decision::Cancelled),
-            _ => Err(Failure::Value("지원하지 않는 세션 동의 상태입니다.".to_string())),
-        }
-    }
-}
-
-pub const CONSENT_DENIED: &str = "consent_denied";
-pub const CONSENT_CANCELLED: &str = "consent_cancelled";
-pub const CONSENT_REQUIRED: &str = "consent_required";
-pub const CONSENT_SCOPE_MISMATCH: &str = "consent_scope_mismatch";
-/// 동의는 있지만 전용 실행 설정을 아직 확인하지 않았다. 설정 준비까지만 해도 된다.
-pub const RUNTIME_PROFILE_REQUIRED: &str = "runtime_profile_required";
-
-/// 동의를 살핀 결과.
-struct Check {
-    reason: &'static str,
-    status: &'static str,
-    /// 전용 실행 설정을 준비하고 점검해도 되는가.
-    setup_allowed: bool,
-    /// Grok을 켜고 요청을 보내도 되는가.
-    launch_allowed: bool,
-}
-
-/// 한 번 켠 동안의 동의. 동의한 범위(폴더) 아래의 요청만 지나간다.
-/// 동의만으로는 요청을 보낼 수 없다. 전용 실행 설정을 점검해 그 검증값을 묶어야 한다.
-#[derive(Clone, Debug)]
-pub struct Consent {
-    decision: Decision,
-    scope: String,
-    runtime_root: Option<PathBuf>,
-    runtime_profile_digest: String,
-}
-
-impl Consent {
-    pub fn new(decision: Decision, scope: &str) -> Consent {
-        Consent { decision, scope: scope.to_string(), runtime_root: None, runtime_profile_digest: String::new() }
-    }
-
-    #[cfg(test)]
-    pub fn set_decision(&mut self, decision: Decision) {
-        self.decision = decision;
-    }
-
-    /// 게임이 적어 둔 동의를 다시 읽은 값으로 맞춘다. 허락한 범위가 달라졌으면 앞서 묶은 검증값을 버린다.
-    /// 허락이 아닌 답은 범위를 건드리지 않는다. 취소해도 묶음은 남는다.
-    pub fn update(&mut self, decision: Decision, scope: &str) {
-        self.decision = decision;
-        if decision == Decision::Approved && scope != self.scope {
-            self.scope = scope.to_string();
-            self.runtime_root = None;
-            self.runtime_profile_digest.clear();
-        }
-    }
-
-    pub fn runtime_profile_digest(&self) -> &str {
-        &self.runtime_profile_digest
-    }
-
-    fn includes_scope(&self, expected_scope: &str) -> bool {
-        if self.scope == expected_scope {
-            return true;
-        }
-        let root = self.runtime_root.clone().unwrap_or_else(|| resolved(Path::new(&self.scope)));
-        is_inside(&root, &resolved(Path::new(expected_scope)))
-    }
-
-    fn evaluate(&self, expected_scope: Option<&str>) -> Check {
-        let (reason, status) = if self.decision == Decision::Denied {
-            (CONSENT_DENIED, "이 세션 요청을 거절했습니다. 연결·로그인·모델 요청을 시작하지 않습니다.")
-        } else if self.decision == Decision::Cancelled {
-            (CONSENT_CANCELLED, "이 세션 동의를 취소했습니다. 새 요청을 차단하고 기존 연결과 대화 기록을 유지합니다.")
-        } else if self.decision != Decision::Approved || PyStr::from(self.scope.as_str()).is_blank() {
-            (CONSENT_REQUIRED, "이 세션 요청에 대한 명시적 동의가 필요합니다. 연결·로그인·모델 요청을 시작하지 않았습니다.")
-        } else if expected_scope.is_some_and(|expected| !self.includes_scope(expected)) {
-            (CONSENT_SCOPE_MISMATCH, "동의한 세션과 요청한 세션이 다릅니다. 새 요청을 차단했습니다.")
-        } else {
-            (RUNTIME_PROFILE_REQUIRED, "동의를 확인했습니다. 스킬·도구 없는 전용 실행 설정을 확인합니다.")
-        };
-        let setup_allowed = reason == RUNTIME_PROFILE_REQUIRED;
-        Check { reason, status, setup_allowed, launch_allowed: setup_allowed && !self.runtime_profile_digest.is_empty() }
-    }
-
-    fn denied(check: Check) -> Failure {
-        Failure::Denied { reason: check.reason, message: check.status.to_string() }
-    }
-
-    /// 전용 실행 설정을 준비해도 되는지 본다. 안 되면 설정·로그인·Grok에 손대기 전에 거절한다.
-    pub fn require_setup(&self, expected_scope: Option<&str>) -> Result<(), Failure> {
-        let check = self.evaluate(expected_scope);
-        if check.setup_allowed {
-            Ok(())
-        } else {
-            Err(Self::denied(check))
-        }
-    }
-
-    /// 점검을 마친 전용 실행 설정의 검증값을 동의에 묶는다. 그 뒤로는 동의한 범위 아래의 폴더만 지나간다.
-    pub fn bind_runtime_profile(&mut self, root: &Path, profile_digest: &str) -> Result<(), Failure> {
-        self.require_setup(Some(&resolved(root).to_string_lossy()))?;
-        if profile_digest.is_empty() {
-            return Err(Failure::Value("Grok 전용 실행 설정의 검증값이 필요합니다.".to_string()));
-        }
-        self.runtime_root = Some(resolved(Path::new(&self.scope)));
-        self.runtime_profile_digest = profile_digest.to_string();
-        Ok(())
-    }
-
-    /// Grok을 켜거나 요청을 보내도 되는지 본다.
-    pub fn require_start(&self, expected_scope: Option<&str>) -> Result<(), Failure> {
-        let check = self.evaluate(expected_scope);
-        if check.launch_allowed {
-            Ok(())
-        } else {
-            Err(Self::denied(check))
-        }
-    }
-}
-
-/// 게임이 적어 둔 동의 파일을 읽는다. 돌려주는 것은 (답, 허락한 범위)다.
-/// 파일이 없거나, 읽을 수 없거나, 모양이 다르면 아직 허락하지 않은 것으로 본다.
-pub fn read_consent_file(file: &Path) -> (Decision, String) {
-    let unanswered = (Decision::Pending, String::new());
-    if !std::fs::metadata(file).is_ok_and(|found| found.is_file() && found.len() <= MAX_CONSENT_BYTES) {
-        return unanswered;
-    }
-    let Ok(text) = std::fs::read(file).map_err(|_| ()).and_then(|bytes| String::from_utf8(bytes).map_err(|_| ())) else {
-        return unanswered;
-    };
-    let Ok(Val::Dict(fields)) = pyjson::loads(&PyStr::from(text.strip_prefix('\u{feff}').unwrap_or(&text))) else {
-        return unanswered;
-    };
-    let text_of = |key: &str| match fields.get(key) {
-        Some(Val::Str(value)) => Some(value.to_string_lossy()),
-        _ => None,
-    };
-    if text_of("schema").as_deref() != Some(CONSENT_SCHEMA) {
-        return unanswered;
-    }
-    match (text_of("decision").map(|decision| Decision::parse(&decision)), text_of("scope")) {
-        (Some(Ok(decision)), Some(scope)) => (decision, scope),
-        // 답은 읽혔는데 범위가 없으면, 거절과 취소는 그대로 살리고 허락은 받지 않는다.
-        (Some(Ok(decision)), None) if decision != Decision::Approved => (decision, String::new()),
-        _ => unanswered,
-    }
-}
-
 // Grok이 남긴 대화 폴더로 하는 확인 ------------------------------------------------------------
 
 /// 대화 폴더에서 확인한 것.
@@ -534,13 +360,6 @@ pub(crate) mod tests {
         }
     }
 
-    fn reason(result: Result<(), Failure>) -> &'static str {
-        match result {
-            Err(Failure::Denied { reason, .. }) => reason,
-            other => panic!("not denied: {other:?}"),
-        }
-    }
-
     #[test]
     fn profile_file_text_has_the_python_shape() {
         let text = profile_text(&story_runtime_profile("한 줄 \"지시\""));
@@ -587,97 +406,6 @@ pub(crate) mod tests {
         for name in ["GROK_CLAUDE_SKILLS_ENABLED", "GROK_CURSOR_SESSIONS_ENABLED", "GROK_CODEX_SESSIONS_ENABLED", "GROK_MEMORY", "GROK_WEB_FETCH"] {
             assert_eq!(value(name), Some("0"), "{name}");
         }
-    }
-
-    // tests/test_grok_runtime_profile.py: test_approval_alone_cannot_send_a_model_request
-    #[test]
-    fn approval_alone_cannot_send_a_model_request() {
-        let folder = TempFolder::new("consent approval");
-        let consent = Consent::new(Decision::Approved, &folder.path);
-        consent.require_setup(Some(&folder.path)).unwrap();
-        assert_eq!(reason(consent.require_start(Some(&folder.path))), RUNTIME_PROFILE_REQUIRED);
-    }
-
-    // tests/test_grok_runtime_profile.py: test_actor_scope_is_contained_and_revocation_preserves_binding
-    #[test]
-    fn actor_scope_is_contained_and_revocation_preserves_binding() {
-        let folder = TempFolder::new("consent scope");
-        let mut consent = Consent::new(Decision::Approved, &folder.path);
-        let actor = folder.file("npc-a");
-        consent.bind_runtime_profile(Path::new(&actor), "profile-hash").unwrap();
-        consent.require_start(Some(&actor)).unwrap();
-        // 대소문자만 다른 경로는 같은 폴더다.
-        consent.require_start(Some(&actor.to_uppercase())).unwrap();
-        let outside = Path::new(&folder.path).parent().unwrap().join("another-game");
-        assert_eq!(reason(consent.require_start(Some(&outside.to_string_lossy()))), CONSENT_SCOPE_MISMATCH);
-        // 이름이 앞부분만 같은 이웃 폴더는 아래가 아니다.
-        assert_eq!(reason(consent.require_start(Some(&format!("{}-other", folder.path)))), CONSENT_SCOPE_MISMATCH);
-        consent.set_decision(Decision::Cancelled);
-        assert_eq!(reason(consent.require_start(Some(&actor))), CONSENT_CANCELLED);
-        assert_eq!(consent.runtime_profile_digest(), "profile-hash");
-        assert!(matches!(consent.bind_runtime_profile(Path::new(&actor), ""), Err(Failure::Denied { .. })));
-        consent.set_decision(Decision::Approved);
-        assert!(matches!(consent.bind_runtime_profile(Path::new(&actor), ""), Err(Failure::Value(_))));
-    }
-
-    #[test]
-    fn every_answer_but_approval_is_refused_with_its_reason() {
-        let folder = TempFolder::new("consent answers");
-        for (decision, expected) in
-            [(Decision::Pending, CONSENT_REQUIRED), (Decision::Denied, CONSENT_DENIED), (Decision::Cancelled, CONSENT_CANCELLED)]
-        {
-            assert_eq!(reason(Consent::new(decision, &folder.path).require_setup(Some(&folder.path))), expected);
-        }
-        assert_eq!(reason(Consent::new(Decision::Approved, "  ").require_setup(None)), CONSENT_REQUIRED);
-        assert!(matches!(Decision::parse("yes"), Err(Failure::Value(message)) if message == "지원하지 않는 세션 동의 상태입니다."));
-        assert_eq!(Decision::parse("cancelled").unwrap(), Decision::Cancelled);
-    }
-
-    #[test]
-    fn rereading_consent_drops_the_binding_only_when_the_approved_scope_changes() {
-        let folder = TempFolder::new("consent update");
-        let other = TempFolder::new("consent update other");
-        let mut consent = Consent::new(Decision::Pending, "");
-        consent.update(Decision::Approved, &folder.path);
-        consent.bind_runtime_profile(Path::new(&folder.path), "digest").unwrap();
-        consent.update(Decision::Cancelled, "");
-        assert_eq!(consent.runtime_profile_digest(), "digest");
-        consent.update(Decision::Approved, &folder.path);
-        consent.require_start(Some(&folder.path)).unwrap();
-        consent.update(Decision::Approved, &other.path);
-        assert_eq!(consent.runtime_profile_digest(), "");
-        assert_eq!(reason(consent.require_start(Some(&other.path))), RUNTIME_PROFILE_REQUIRED);
-        assert_eq!(reason(consent.require_setup(Some(&folder.path))), CONSENT_SCOPE_MISMATCH);
-    }
-
-    #[test]
-    fn consent_file_counts_only_when_it_is_whole() {
-        let folder = TempFolder::new("consent file");
-        let file = PathBuf::from(folder.file(CONSENT_FILE));
-        assert_eq!(read_consent_file(&file), (Decision::Pending, String::new()));
-        let write = |text: &str| std::fs::write(&file, text).unwrap();
-        write("{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"approved\",\"scope\":\"C:\\\\game\\\\state\"}");
-        assert_eq!(read_consent_file(&file), (Decision::Approved, "C:\\game\\state".to_string()));
-        write("\u{feff}{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"cancelled\",\"scope\":\"C:\\\\game\\\\state\",\"note\":1}");
-        assert_eq!(read_consent_file(&file), (Decision::Cancelled, "C:\\game\\state".to_string()));
-        write("{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"denied\"}");
-        assert_eq!(read_consent_file(&file), (Decision::Denied, String::new()));
-        for broken in [
-            "",
-            "not json",
-            "[\"approved\"]",
-            "{\"decision\":\"approved\",\"scope\":\"C:\\\\game\\\\state\"}",
-            "{\"schema\":\"story-grok-session-consent/v2\",\"decision\":\"approved\",\"scope\":\"C:\\\\game\\\\state\"}",
-            "{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"approved\"}",
-            "{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"approved\",\"scope\":7}",
-            "{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"yes\",\"scope\":\"C:\\\\game\\\\state\"}",
-            "{\"schema\":\"story-grok-session-consent/v1\",\"decision\":true,\"scope\":\"C:\\\\game\\\\state\"}",
-        ] {
-            write(broken);
-            assert_eq!(read_consent_file(&file), (Decision::Pending, String::new()), "{broken}");
-        }
-        std::fs::write(&file, vec![b' '; MAX_CONSENT_BYTES as usize + 1]).unwrap();
-        assert_eq!(read_consent_file(&file), (Decision::Pending, String::new()));
     }
 
     // tests/test_grok_runtime_profile.py: test_environment_inventory_does_not_claim_zero_discovered_skills

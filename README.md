@@ -205,7 +205,7 @@ game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-h
 
 - The game queues work with `GameRuntimeAgentQueue.TryEnqueue` and gets the answer in a callback.
 - The executable attaches to the game, takes the work, sends it to the AI program named in the settings file (Codex or Grok) and puts answers, failures and text in progress back into the queue.
-- Grok is started only when the player's approval is on record (`grok-consent.json`): [Using Grok](EXTERNAL_AGENT_SESSIONS.md#using-grok)
+- Grok is used when the settings file lists `providers.grok`: [Using Grok](EXTERNAL_AGENT_SESSIONS.md#using-grok)
 - In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
 - Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
 - Not yet run against the real Codex or Grok and a real game. It is checked with a fake AI program and Unity PlayMode tests.

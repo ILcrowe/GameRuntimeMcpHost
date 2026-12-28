@@ -6,15 +6,14 @@ All notable changes to this project are documented in this file.
 
 - Unity 견본 검사를 Rust 테스트로 옮김(`rust/tests/package_files.rs`, 17건). 견본 코드·명령 목록(`game-runtime.tools.json`, `runtime-input.tools.json`, `runtime-agent.tools.json`)·README가 서로 맞는지 보고, 입력·맡길 일 명령 목록으로 실행 파일을 가짜 게임 앞에서 돌려 인자가 그대로 가는지와 틀린 인자가 막히는지 봄. Python 판 `tests/unity_sample/`은 지움
 - `tests/test_packaging_contract.py`는 남김. `pyproject.toml`을 보는 검사라 그 파일과 함께 정리할 것
-- 테스트가 함께 쓰는 작은 JSON 읽기를 `rust/tests/support/json.rs`로 뺌(`agent_mode.rs`에 있던 것). `cargo test` 213건
+- 테스트가 함께 쓰는 작은 JSON 읽기를 `rust/tests/support/json.rs`로 뺌(`agent_mode.rs`에 있던 것). `cargo test` 205건
 - 굳힌 답 검사를 Rust 테스트로 옮김(`rust/tests/frozen_records.rs`). `cargo test`가 실행 파일을 가짜 Runtime 앞에 띄워 답 1,358건을 `tests/parity/expected_records.txt`와 견주고, 연결 경계 26건이 `SECURITY.md`에 적은 답인지도 봄. Python 없이 돎. 굳힌 답은 그대로
 - Rust 검사의 입력은 `rust/tests/data/frozen_cases.txt`(1,355건). Python 입력 묶음을 `python -m parity.dump_cases`로 떠낸 자료이고, 12초를 기다리는 3건은 `rust/tests/support/replay.rs`에 직접 적음. 가짜 Runtime(`rust/tests/support/fake_game.rs`)은 표준 라이브러리 TCP로만 짬
 - Python 도구(`tests/parity`)의 같은 검사는 아직 함께 돎. 입력을 바꾸면 `--freeze` 뒤에 `parity.dump_cases`로 Rust 쪽 자료도 다시 떠냄(`docs/NATIVE_HOST.ko.md` "Host 동작을 바꿀 때"). `cargo test` 196건
 - 단일 실행 파일: `agent` 실행 방식이 Grok을 받음. 설정 파일에 `providers.grok`(`command`, `model`, `reasoningEffort`, `systemPrompt`. 모두 선택)을 적으면 그 종류의 일을 `grok agent … stdio`(ACP) 프로세스 하나에 이어 보냄. Python `GrokPersistentSession`을 Rust로 옮긴 것(`rust/src/provider/grok.rs`, `grok_profile.rs`)이고 Python은 필요 없음. 지금까지는 `providers.grok`이 있으면 시작하지 않았음
-- Grok은 플레이어가 허락한 기록이 있어야 켬. 게임이 상태 폴더에 `grok-consent.json`(`schema`, `decision`, `scope`)을 쓰고, 실행 파일은 요청을 보내기 전과 답을 기다리는 동안 다시 읽음. 파일이 없거나 모양이 다르면 Grok 설정 파일을 만들지 않고 Grok도 켜지 않으며 그 일을 새 실패 코드 `provider_consent_required`로 닫음. 메시지 끝의 괄호에 까닭(`consent_required`·`consent_denied`·`consent_cancelled`·`consent_scope_mismatch`)이 있음
 - Grok은 스킬·도구·MCP·프로젝트 지시를 끈 전용 실행 설정으로만 켬. 켜기 전에 `grok inspect --json`으로 끼어드는 것이 없는지 보고, 턴을 보내기 전과 답을 받은 뒤에 Grok이 남긴 대화 기록에서 그 설정이 적용됐는지 확인. 확인되지 않으면 요청을 보내지 않고 온 답도 버림(`generation_failed`). 로그인은 요청하지 않고 `auth.json`을 읽지 않음
 - Grok에서는 저장 범위(`Scope`)가 바뀌어도 프로세스를 끄지 않고 대화만 바꿈. 작업 폴더는 `<상태 폴더>/connection/grok-workspace` 하나. `stateless`·`seedHistory`·`forkThrough`는 Codex에만 있어 Grok에 쓰면 거절. 쓰는 중인 글은 오지 않고, `meta`에 `turnId` 대신 `confirmedReasoningEffort`가 붙음
-- Python과 다른 곳: 동의를 객체가 아니라 파일로 받음. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않음. 대화 ID에 `..`·`:`가 있으면 거절. 턴 실패 뒤 멈춤 알림이 실패해도 원래 오류를 돌려줌
+- Python과 다른 곳: 사용자 동의(`GrokSessionConsent`)를 받지 않고 설정 파일의 `providers.grok`으로 켬. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않음. 대화 ID에 `..`·`:`가 있으면 거절. 턴 실패 뒤 멈춤 알림이 실패해도 원래 오류를 돌려줌
 - Grok 쪽은 가짜 Provider CLI로만 확인(`cargo test` 189건). 진짜 Grok으로는 돌려 보지 않음
 - 실행 파일 크기 약 1.5 MB(1,484,800바이트)
 - `EXTERNAL_AGENT_SESSIONS.md`에 "Grok을 쓸 때", 설정 칸, 실패 코드, 저장 구조를 더하고 `SECURITY.md`의 "Agent mode boundary"와 장애 표에 Grok 줄을 더함

@@ -375,7 +375,7 @@ host.StateChanged += changed =>
 - 모르는 칸이나 틀린 값이 있으면 exe는 시작하지 않습니다(`ExitCode` 1).
 - exe는 AI의 답에서 JSON 객체 하나를 꺼내 `reply.Result`에 JSON 글로 돌려줍니다. JSON 객체가 없으면 `generation_failed`입니다. 프롬프트에 JSON으로 답하라고 적어 둡니다.
 - `reply.Meta`에는 `provider`, `conversation`, `sessionId`, `turnId`(본 대화일 때), `model`, `confirmedModel`이 들어 있습니다.
-- Grok을 쓰려면 `providers`에 `grok`을 적고, 플레이어가 허락한 뒤 게임이 상태 폴더에 `grok-consent.json`을 씁니다. 폴더는 `GameRuntimeAgentHost.ResolvedStateFolderPath`로 알 수 있고, 파일의 `scope`에도 그 경로를 적습니다. 이 파일이 없으면 exe는 Grok을 켜지 않고 그 일을 `provider_consent_required`로 닫습니다. 파일을 쓰는 코드는 이 패키지에 들어 있지 않습니다. 파일 모양과 Grok에서 달라지는 점은 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)에 있습니다.
+- Grok을 쓰려면 설정 파일의 `providers`에 `grok`을 적습니다. Grok에서 달라지는 점은 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md#grok을-쓸-때)에 있습니다.
 - `AgentRequest.Scope`는 상태 폴더 안에서 대화와 기록을 나누는 하위 폴더 이름입니다(예: `scenario/slot_1`). `AgentRequest.Options`로는 `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory`, `forkThrough`를 그 일에만 바꿀 수 있습니다.
 
 설정 파일의 모든 칸, 옵션, 실패 코드, 저장 구조는 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md)에 있고, exe가 띄우는 것과 거절하는 것은 [`SECURITY.md`](../../SECURITY.md)의 "Agent mode boundary"에 있습니다.

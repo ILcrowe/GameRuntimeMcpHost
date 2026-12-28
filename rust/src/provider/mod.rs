@@ -28,9 +28,6 @@ pub enum Failure {
     /// `RpcError`. AI 프로그램이 JSON-RPC 오류로 답했다. 문장은 `message`에 있고 `method`와 `error`는 지금은 읽는 곳이 없다.
     #[allow(dead_code)]
     Rpc { method: String, error: Val, message: String },
-    /// 사용자 동의가 없어 설정·로그인·AI 프로그램에 손대기 전에 거절했다(Python `GrokConsentDenied`).
-    /// `reason`은 `consent_required` 같은 까닭의 이름이다.
-    Denied { reason: &'static str, message: String },
 }
 
 impl Failure {
@@ -40,8 +37,7 @@ impl Failure {
             | Failure::Runtime(message)
             | Failure::Value(message)
             | Failure::Os(message)
-            | Failure::Rpc { message, .. }
-            | Failure::Denied { message, .. } => message,
+            | Failure::Rpc { message, .. } => message,
         }
     }
 

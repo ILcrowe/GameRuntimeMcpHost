@@ -42,7 +42,7 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 - Codex는 첫 일이 올 때 켜지고 exe가 끝날 때 함께 끝납니다. `codex app-server --listen stdio://` 프로세스 하나를 띄워 두고 같은 대화에 턴을 이어 보냅니다.
 - Codex 로그인은 사용자가 미리 해 둡니다. exe는 로그인을 대신하지 않고, 로그인되어 있지 않으면 그 일을 `provider_authentication_required`로 닫습니다.
 - Codex 대화는 늘 승인 없음, 읽기 전용, 네트워크 꺼짐으로 엽니다. 설정 파일과 게임의 요청으로 바꿀 수 없습니다. 전체 경계는 [`SECURITY.md`](SECURITY.md)의 "Agent mode boundary"에 있습니다.
-- Grok은 플레이어가 허락한 뒤에만 켭니다. 아래 [Grok을 쓸 때](#grok을-쓸-때)에 적었습니다.
+- Grok은 스킬·도구를 끈 전용 설정으로만 켭니다. 아래 [Grok을 쓸 때](#grok을-쓸-때)에 적었습니다.
 
 #### 설정 파일
 
@@ -119,7 +119,6 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 |---|---|
 | `kind_unknown`, `options_invalid`, `scope_invalid` | 요청이 틀렸습니다. AI 프로그램을 켜지 않고 그 일만 닫습니다 |
 | `provider_authentication_required` | AI 프로그램에 로그인되어 있지 않습니다 |
-| `provider_consent_required` | 플레이어가 Grok 사용을 허락하지 않았습니다. 메시지 끝의 괄호에 까닭이 있습니다: `consent_required`(답 없음), `consent_denied`(거절), `consent_cancelled`(거둠), `consent_scope_mismatch`(다른 폴더를 허락함) |
 | `model_unavailable`, `model_rejected`, `model_selection_unsupported` | 그 모델을 쓸 수 없습니다 |
 | `access_denied` | AI 프로그램이 접근을 거절했습니다 |
 | `connection_failed` | AI 프로그램을 찾지 못했거나 띄우지 못했거나 시간이 지났습니다 |
@@ -141,25 +140,9 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 }
 ```
 
-Grok은 플레이어가 허락한 뒤에만 켭니다. 게임이 플레이어에게 묻고, 답을 상태 폴더의 `grok-consent.json`에 적습니다.
+설정 파일에 `providers.grok`을 적으면 그 종류의 일을 Grok에 보냅니다.
 
-```json
-{
-  "schema": "story-grok-session-consent/v1",
-  "decision": "approved",
-  "scope": "C:/Users/me/AppData/LocalLow/MyStudio/MyGame/agent-state"
-}
-```
-
-| 칸 | 뜻 |
-|---|---|
-| `schema` | 늘 `story-grok-session-consent/v1` |
-| `decision` | `approved`(허락), `denied`(거절), `cancelled`(허락을 거둠), `pending`(아직 답하지 않음) |
-| `scope` | 허락한 상태 폴더의 전체 경로. exe에 준 `--state-root`와 같은 폴더를 적습니다 |
-
-- 파일이 없거나, 읽을 수 없거나, 모양이 다르면 허락하지 않은 것으로 봅니다. 그때 exe는 Grok 설정 파일을 만들지 않고 Grok도 켜지 않으며, 그 일을 `provider_consent_required`로 닫습니다.
-- exe는 이 파일을 요청을 보내기 전과 답을 기다리는 동안 다시 읽습니다. 도중에 `cancelled`로 바꾸면 기다리던 답을 버리고 새 일을 막습니다. 켜 둔 Grok과 저장된 대화는 그대로 둡니다.
-- 허락을 받으면 exe는 스킬·도구·MCP·프로젝트 지시를 모두 끈 전용 실행 설정으로 Grok을 켭니다. 켜기 전에 `grok inspect --json`으로 끼어드는 훅·플러그인·MCP 서버·프로젝트 지시가 없는지 보고, 있으면 켜지 않습니다.
+- exe는 스킬·도구·MCP·프로젝트 지시를 모두 끈 전용 실행 설정으로 Grok을 켭니다. 켜기 전에 `grok inspect --json`으로 끼어드는 훅·플러그인·MCP 서버·프로젝트 지시가 없는지 보고, 있으면 켜지 않습니다.
 - 턴을 보내기 전과 답을 받은 뒤에, Grok이 남긴 그 대화의 기록에서 전용 설정이 실제로 적용됐는지 확인합니다. 확인되지 않으면 요청을 보내지 않고, 답이 와 있어도 버립니다(`generation_failed`).
 - Grok 로그인은 사용자가 미리 해 둡니다. exe는 로그인을 요청하지 않고 `auth.json`을 읽거나 복사하지 않습니다. 로그인이 들어 있는 Grok 홈은 환경 변수 `GAME_RUNTIME_GROK_SOURCE_HOME`, `GROK_HOME`, 사용자 폴더의 `.grok` 순서로 고릅니다.
 - Grok 하나를 켜 두고 같은 대화에 턴을 이어 보냅니다(`grok agent … stdio`). `Scope`가 바뀌어도 Grok은 끄지 않고 대화만 그 범위의 것으로 바꿉니다.
@@ -171,7 +154,6 @@ Grok은 플레이어가 허락한 뒤에만 켭니다. 게임이 플레이어에
 ```text
 <상태 폴더>/
 ├─ agent.lock                       # 상태 폴더 하나에 exe 하나만 돕니다
-├─ grok-consent.json                # Grok을 쓸 때 게임이 적는 플레이어의 답
 ├─ connection/grok-workspace/       # Grok의 작업 폴더와 전용 실행 설정. 모든 Scope가 함께 씁니다
 ├─ unscoped/                        # Scope를 주지 않은 일
 │  ├─ provider_sessions.json        # AI 프로그램의 대화 ID
@@ -195,7 +177,7 @@ exe는 스스로 다시 켜지지 않습니다. 끝난 뒤에 다시 켤지는 �
 
 Python으로 세션을 직접 다루는 게임을 위한 클래스입니다. `agent` 실행 방식의 Codex 쪽은 이 클래스를 Rust로 옮긴 것(`rust/src/provider/codex.rs`)이고, Codex에 보내는 요청과 오류 글이 같습니다. 다른 점은 하나입니다. 턴 도중 죽은 Codex가 인사 없이 다시 떠 있으면 Rust 쪽은 그 프로세스를 쓰지 않고 다시 띄워 인사한 뒤 저장된 대화를 잇습니다.
 
-Grok 쪽은 `GrokPersistentSession`을 옮긴 것(`rust/src/provider/grok.rs`)입니다. 다른 점은 둘입니다. 동의를 Python 객체가 아니라 상태 폴더의 `grok-consent.json`으로 받습니다. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않았습니다.
+Grok 쪽은 `GrokPersistentSession`을 옮긴 것(`rust/src/provider/grok.rs`)입니다. 다른 점은 둘입니다. 사용자 동의(`GrokSessionConsent`)를 받지 않고, 설정 파일에 `providers.grok`을 적은 것으로 켭니다. 요청마다 Grok을 새로 띄우는 `grok -p` 방식은 옮기지 않았습니다.
 
 ```text
 게임별 Prompt / JSON Schema / 권위 검증
@@ -295,7 +277,7 @@ In Unity the [`GameRuntimeAgentHost`](examples/unity/README.md#keeping-the-execu
 - Codex is started when the first piece of work arrives and ends with the executable. One `codex app-server --listen stdio://` process is kept and turns continue the same conversation.
 - The user signs in to Codex beforehand. The executable never signs in; without a sign-in the work is closed with `provider_authentication_required`.
 - A Codex conversation is always opened with approval policy `never`, a read-only sandbox and network access off. Neither the settings file nor a request can change that. The full boundary is "Agent mode boundary" in [`SECURITY.md`](SECURITY.md).
-- Grok is started only after the player has agreed. See [Using Grok](#using-grok) below.
+- Grok is started only with a dedicated profile that turns skills and tools off. See [Using Grok](#using-grok) below.
 
 #### Settings file
 
@@ -354,7 +336,6 @@ Values are chosen in the order `Options`, `kinds`, `providers`. `seedHistory` an
 |---|---|
 | `kind_unknown`, `options_invalid`, `scope_invalid` | The request is wrong. Only that work is closed and no provider is started for it |
 | `provider_authentication_required` | The provider CLI is not signed in |
-| `provider_consent_required` | The player has not agreed to using Grok. The reason is in parentheses at the end of the message: `consent_required` (no answer), `consent_denied`, `consent_cancelled` (withdrawn), `consent_scope_mismatch` (another folder was approved) |
 | `model_unavailable`, `model_rejected`, `model_selection_unsupported` | The model cannot be used |
 | `access_denied` | The provider refused access |
 | `connection_failed` | The provider CLI was not found, could not be started, or timed out |
@@ -376,25 +357,9 @@ A failure message carries a one-line English summary and the end of the provider
 }
 ```
 
-Grok is started only after the player has agreed. The game asks the player and writes the answer to `grok-consent.json` in the state folder.
+When the settings file lists `providers.grok`, work of that kind is sent to Grok.
 
-```json
-{
-  "schema": "story-grok-session-consent/v1",
-  "decision": "approved",
-  "scope": "C:/Users/me/AppData/LocalLow/MyStudio/MyGame/agent-state"
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `schema` | Always `story-grok-session-consent/v1` |
-| `decision` | `approved`, `denied`, `cancelled` (approval withdrawn) or `pending` (not answered yet) |
-| `scope` | Full path of the approved state folder. Write the folder given to the executable as `--state-root` |
-
-- A file that is missing, unreadable or of another shape counts as no approval. The executable then creates no Grok settings file, does not start Grok and closes the work with `provider_consent_required`.
-- The executable reads the file again before each request and while it waits for an answer. Changing it to `cancelled` drops the answer being waited for and blocks new work. The running Grok and the stored conversations are kept.
-- With approval, the executable starts Grok with a dedicated runtime profile that turns off skills, tools, MCP and project instructions. Before starting, it runs `grok inspect --json` and does not start when a hook, plugin, MCP server or project instruction is active.
+- The executable starts Grok with a dedicated runtime profile that turns off skills, tools, MCP and project instructions. Before starting, it runs `grok inspect --json` and does not start when a hook, plugin, MCP server or project instruction is active.
 - Before a turn is sent and after the answer arrives, the executable checks in the record Grok left for that conversation that the dedicated profile was really applied. Without that proof the request is not sent, and an answer that already arrived is dropped (`generation_failed`).
 - The user signs in to Grok beforehand. The executable never asks Grok to sign in and never reads or copies `auth.json`. The Grok home that holds the sign-in is chosen from the environment variables `GAME_RUNTIME_GROK_SOURCE_HOME`, then `GROK_HOME`, then `.grok` in the user folder.
 - One Grok process is kept (`grok agent … stdio`) and turns continue the same conversation. When `Scope` changes, Grok keeps running and only the conversation is switched.
@@ -406,7 +371,6 @@ Grok is started only after the player has agreed. The game asks the player and w
 ```text
 <state folder>/
 ├─ agent.lock                       # one executable per state folder
-├─ grok-consent.json                # the player's answer, written by the game when Grok is used
 ├─ connection/grok-workspace/       # Grok working folder and dedicated profile, shared by every Scope
 ├─ unscoped/                        # work without a Scope
 │  ├─ provider_sessions.json        # the provider's conversation IDs
@@ -428,7 +392,7 @@ The executable never starts itself again. Whether to start it again is the game'
 
 ### Python session adapters
 
-Classes for games that drive sessions from Python. The Codex side of `agent` mode is a Rust port of the class below (`rust/src/provider/codex.rs`) with the same requests and error messages. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Grok side is a port of `GrokPersistentSession` (`rust/src/provider/grok.rs`). It differs in two places: consent comes from `grok-consent.json` in the state folder instead of a Python object, and the `grok -p` transport that starts Grok per request was not ported.
+Classes for games that drive sessions from Python. The Codex side of `agent` mode is a Rust port of the class below (`rust/src/provider/codex.rs`) with the same requests and error messages. It differs in one place: when a Codex that died during a turn has been started again without a handshake, the Rust port does not use that process; it starts Codex again, greets it and resumes the stored conversation. The Grok side is a port of `GrokPersistentSession` (`rust/src/provider/grok.rs`). It differs in two places: it takes no session consent (`GrokSessionConsent`) and starts Grok when the settings file lists `providers.grok`, and the `grok -p` transport that starts Grok per request was not ported.
 
 - `CodexPersistentSession` keeps one Codex app-server process and one primary thread.
 - `GrokHeadlessSession` is the shared base of the Grok adapter. The headless `grok -p` transport cannot verify a runtime profile, so since 0.4 this class refuses to launch on its own (`GrokConsentDenied`), even with consent.

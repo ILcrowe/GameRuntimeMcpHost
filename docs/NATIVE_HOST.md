@@ -175,7 +175,7 @@ GitHub Actions runs the Rust unit tests, the build and the process check. Pushin
 | `connect/` | Reading and discovering Session Descriptors, the HTTP and TLS connection to the Runtime Adapter, address checks |
 | `manifest/` | Tool Manifest input validation |
 | `mcp/` | MCP message handling. `image.rs` attaches a PNG in the answer as an image |
-| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), the session that keeps Codex running and sends turns to the same conversation (`codex.rs`), and Grok's dedicated runtime profile, pre-start inspection and consent (`grok_profile.rs`) with the Grok session (`grok.rs`). Used by `agent/` |
+| `provider/` | The floor for talking to a Provider CLI (Codex, Grok): starting it without a window and the `.cmd` command line (`process.rs`), line-based JSON-RPC (`rpc.rs`), the conversation ID file and the conversation log (`store.rs`), the session that keeps Codex running and sends turns to the same conversation (`codex.rs`), and Grok's dedicated runtime profile and pre-start inspection (`grok_profile.rs`) with the Grok session (`grok.rs`). Used by `agent/` |
 | `pycompat/` | String, JSON and path rules that reproduce Python's values, and the unit-test vector reader |
 | `main.rs`, `args.rs` | Entry point and command-line arguments |
 

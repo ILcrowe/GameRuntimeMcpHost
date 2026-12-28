@@ -529,16 +529,6 @@ fn percent_quote(text: &str) -> String {
 }
 
 impl Stage {
-    /// 플레이어의 답을 게임이 적어 두는 파일.
-    fn write_grok_consent(&self, decision: &str) {
-        let text = format!(
-            "{{\"schema\":\"story-grok-session-consent/v1\",\"decision\":\"{decision}\",\"scope\":{}}}",
-            quote(&self.state_root.display().to_string())
-        );
-        std::fs::create_dir_all(&self.state_root).expect("state folder");
-        std::fs::write(self.state_root.join("grok-consent.json"), text).expect("consent file");
-    }
-
     fn grok_profile_file(&self) -> PathBuf {
         self.state_root.join("connection").join("grok-workspace").join("story-runtime-agent.md")
     }
@@ -580,7 +570,7 @@ impl Stage {
 // ---------------------------------------------------------------- 테스트
 
 #[test]
-fn grok_waits_for_consent_and_for_proof_that_its_limits_hold() {
+fn grok_answers_only_after_proof_that_its_limits_hold() {
     let script = GROK_HELLO.to_string()
         + &grok_new_session("s1")
         + END
@@ -596,44 +586,33 @@ fn grok_waits_for_consent_and_for_proof_that_its_limits_hold() {
     let stage = grok_stage("grok", &script, "");
     let agent = stage.start_agent();
 
-    // 1. 플레이어가 허락하지 않았으면 설정 파일도 만들지 않고 Grok도 켜지 않는다.
+    // 1. 설정 파일에 `providers.grok`이 있으면 켠다. 그래도 Grok이 새 대화를 전용 설정대로 열었다는 기록이 없으면 요청을 보내지 않는다.
     stage.game.enqueue(request("req-1", "turn", "one"));
-    stage.game.wait("the consent failure", |board| board.failed.len() == 1);
-    {
-        let board = stage.game.board();
-        assert_eq!(board.failed[0].1, "provider_consent_required");
-        assert!(board.failed[0].2.ends_with("(consent_required)"), "{}", board.failed[0].2);
-    }
-    assert!(!stage.grok_profile_file().exists());
-    assert!(stage.log_lines("inspect.log", "").is_empty() && stage.received().is_empty());
-
-    // 2. 허락한 뒤에는 켠다. 그래도 Grok이 새 대화를 전용 설정대로 열었다는 기록이 없으면 요청을 보내지 않는다.
-    stage.write_grok_consent("approved");
-    stage.game.enqueue(request("req-2", "turn", "two"));
-    stage.game.wait("the unverified failure", |board| board.failed.len() == 2);
-    assert_eq!(stage.game.board().failed[1].1, "generation_failed");
+    stage.game.wait("the unverified failure", |board| board.failed.len() == 1);
+    assert_eq!(stage.game.board().failed[0].1, "generation_failed");
     assert!(stage.grok_profile_file().is_file());
+    assert_eq!(stage.log_lines("inspect.log", "args ").len(), 1);
     assert_eq!(stage.log_lines("received.log", "args ").len(), 1);
     assert!(!stage.received().contains("session/prompt") && !stage.received().contains("authenticate"), "{}", stage.received());
 
-    // 3. 기록이 있으면 답을 받는다. 앞에서 확인하지 못한 대화는 저장하지 않았으므로 새로 연다.
+    // 2. 기록이 있으면 답을 받는다. 앞에서 확인하지 못한 대화는 저장하지 않았으므로 새로 연다.
     stage.write_grok_conversation_folders(&["s1", "s2", "s3"]);
-    stage.game.enqueue(request("req-3", "turn", "three"));
-    stage.game.wait("the answer", |board| board.submitted.len() == 1 || board.failed.len() == 3);
+    stage.game.enqueue(request("req-2", "turn", "two"));
+    stage.game.wait("the answer", |board| board.submitted.len() == 1 || board.failed.len() == 2);
     {
         let board = stage.game.board();
-        assert_eq!(board.failed.len(), 2, "{:?}\n{}", board.failed, stage.received());
+        assert_eq!(board.failed.len(), 1, "{:?}\n{}", board.failed, stage.received());
         let (id, result, meta) = &board.submitted[0];
-        assert_eq!((id.as_str(), result.as_str()), ("req-3", narration(1).as_str()));
+        assert_eq!((id.as_str(), result.as_str()), ("req-2", narration(1).as_str()));
         let meta = parse(meta);
         assert_eq!((meta.get("provider").text(), meta.get("conversation").text(), meta.get("sessionId").text()), ("grok", "primary", "s1"));
     }
     let prompt_line = stage.received().lines().find(|line| line.contains("\"method\":\"session/prompt\"")).expect("session/prompt").to_string();
-    assert!(prompt_line.contains("three"), "{prompt_line}");
+    assert!(prompt_line.contains("two"), "{prompt_line}");
 
-    // 4. 저장 범위가 바뀌면 Grok은 그대로 두고 대화만 바꾼다. 보조 대화도 같은 Grok에서 돈다.
-    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-4", "turn", "four") });
-    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-5", "note", "five") });
+    // 3. 저장 범위가 바뀌면 Grok은 그대로 두고 대화만 바꾼다. 보조 대화도 같은 Grok에서 돈다.
+    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-3", "turn", "three") });
+    stage.game.enqueue(Queued { scope: "run-b".to_string(), ..request("req-4", "note", "four") });
     stage.game.wait("three answers", |board| board.submitted.len() == 3);
     {
         let board = stage.game.board();
@@ -641,7 +620,7 @@ fn grok_waits_for_consent_and_for_proof_that_its_limits_hold() {
         assert_eq!(parse(&board.submitted[1].2).get("sessionId").text(), "s2");
         assert_eq!(board.submitted[2].1, narration(3));
         assert_eq!(parse(&board.submitted[2].2).get("conversation").text(), "notes");
-        assert_eq!(board.failed.len(), 2);
+        assert_eq!(board.failed.len(), 1);
     }
     assert_eq!(stage.log_lines("received.log", "args ").len(), 2, "the scope change must not start Grok again");
     assert!(stage.state_root.join("unscoped").join("provider_sessions.json").is_file());
@@ -649,26 +628,16 @@ fn grok_waits_for_consent_and_for_proof_that_its_limits_hold() {
     // 작업 폴더는 범위 폴더 밖에 하나만 있다.
     assert!(!stage.state_root.join("scopes").join("run-b").join("grok-workspace").exists());
 
-    // 5. 허락을 거두면 새 요청만 막는다.
-    stage.write_grok_consent("cancelled");
-    stage.game.enqueue(request("req-6", "turn", "six"));
-    stage.game.wait("the withdrawn failure", |board| board.failed.len() == 3);
-    {
-        let board = stage.game.board();
-        assert_eq!(board.failed[2].1, "provider_consent_required");
-        assert!(board.failed[2].2.ends_with("(consent_cancelled)"), "{}", board.failed[2].2);
-    }
     assert_eq!(stage.received().matches("\"method\":\"session/prompt\"").count(), 3);
 
     let finished = end(&stage, agent);
-    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=provider_consent_required ms="), "{}", finished.stderr);
-    assert!(finished.stderr.contains("agent: request=req-3 kind=turn code=ok ms="), "{}", finished.stderr);
+    assert!(finished.stderr.contains("agent: request=req-1 kind=turn code=generation_failed ms="), "{}", finished.stderr);
+    assert!(finished.stderr.contains("agent: request=req-2 kind=turn code=ok ms="), "{}", finished.stderr);
 }
 
 #[test]
 fn grok_whose_settings_are_not_isolated_is_not_started() {
     let stage = grok_stage("grok hook", &(GROK_HELLO.to_string() + END), "{\"name\":\"user-hook\"}");
-    stage.write_grok_consent("approved");
     stage.game.enqueue(request("req-1", "turn", "one"));
     let agent = stage.start_agent();
     stage.game.wait("the failure", |board| !board.failed.is_empty());

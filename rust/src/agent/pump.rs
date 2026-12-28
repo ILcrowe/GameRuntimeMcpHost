@@ -15,7 +15,6 @@ use super::lifetime::GameWatch;
 use super::settings::{self, Plan, Settings, CODEX, GROK, PRIMARY};
 use crate::provider::codex::{CodexOptions, CodexSession, RequestCheck, TextObserver};
 use crate::provider::grok::{GrokOptions, GrokSession};
-use crate::provider::grok_profile::{read_consent_file, CONSENT_FILE};
 use crate::provider::process::find_program;
 use crate::provider::store::remaining_request_timeout;
 use crate::provider::Failure;
@@ -319,7 +318,6 @@ impl Pump {
     }
 
     /// Grok에 턴을 보낸다. 범위가 앞의 요청과 다르면 Grok은 그대로 두고 대화만 그 범위의 것으로 바꾼다.
-    /// 플레이어의 동의가 없으면 Grok을 켜지 않고 `provider_consent_required`로 닫는다.
     fn answer_with_grok(&mut self, request: &Request, plan: &Plan, folder: &Path, seconds: f64, deadline_limited: bool) -> Outcome {
         let stop = Rc::new(Cell::new(Stop::None));
         let check = open_check(self.game.clone(), self.watch.clone(), request.id.clone(), stop.clone());
@@ -371,12 +369,9 @@ impl Pump {
                 ),
                 None => None,
             };
-            // 동의는 게임이 상태 폴더에 적어 둔 파일로 받는다. 요청을 보내기 전과 답을 기다리는 동안 다시 읽는다.
-            let consent_file = self.state_root.join(CONSENT_FILE);
             let mut options = GrokOptions {
                 command,
                 transport_root: Some(self.state_root.join(GROK_TRANSPORT_FOLDER)),
-                consent_source: Some(Box::new(move || read_consent_file(&consent_file))),
                 ..GrokOptions::default()
             };
             if let Some(system_prompt) = &configured.system_prompt {
