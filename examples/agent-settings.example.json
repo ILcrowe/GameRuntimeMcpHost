@@ -1,0 +1,19 @@
+{
+  "providers": {
+    "codex": {
+      "command": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoningEffort": "medium"
+    }
+  },
+  "kinds": {
+    "gm.scene": {
+      "timeoutSeconds": 105
+    },
+    "gm.summary": {
+      "conversation": "summary",
+      "stateless": true,
+      "timeoutSeconds": 60
+    }
+  }
+}

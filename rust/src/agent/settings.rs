@@ -388,6 +388,19 @@ mod tests {
         Val::str(text)
     }
 
+    /// 저장소에 둔 설정 견본이 지금의 읽기 규칙을 그대로 통과하는지 본다.
+    #[test]
+    fn example_settings_file_is_accepted() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/agent-settings.example.json");
+        let settings = Settings::load(&example).unwrap_or_else(|problem| panic!("{}: {problem}", example.display()));
+        assert!(settings.codex.is_some());
+        let scene = settings.kind("gm.scene").unwrap();
+        assert_eq!((scene.provider.as_str(), scene.conversation.as_str(), scene.timeout_seconds), ("codex", "primary", 105));
+        let summary = settings.kind("gm.summary").unwrap();
+        assert_eq!((summary.conversation.as_str(), summary.timeout_seconds), ("summary", 60));
+        assert_eq!(settings.stateless_conversations, ["summary"]);
+    }
+
     #[test]
     fn settings_file_is_read_with_defaults() {
         let settings = load(BASIC).unwrap();

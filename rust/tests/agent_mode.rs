@@ -1082,6 +1082,23 @@ fn arguments_are_checked() {
     assert!(stderr.contains("--state-root STATE_ROOT"), "{stderr}");
 }
 
+/// 게임 쪽 구성 요소(`GameRuntimeAgentHost`)가 이 exe에 넘기는 인자와 기다리는 줄이 exe의 것과 같은지 본다.
+#[test]
+fn unity_component_uses_the_arguments_and_the_line_the_host_has() {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/unity/Runtime/GameRuntimeAgentHost.cs"))
+        .expect("read the Unity component");
+    for passed in ["\" agent --session-file \"", "\" --agent-file \"", "\" --state-root \"", "\"agent: attached\""] {
+        assert!(source.contains(passed), "the Unity component no longer has {passed}");
+    }
+
+    // 그 인자 그대로 띄웠을 때 exe가 그 줄을 내는지는 여기서 확인한다.
+    let stage = Stage::new("unity line", &(HELLO.to_string() + END));
+    let agent = stage.start_agent();
+    stage.game.wait("the first poll", |board| board.pending_calls > 0);
+    let finished = end(&stage, agent);
+    assert!(finished.stderr.lines().any(|line| line == "agent: attached"), "{}", finished.stderr);
+}
+
 #[test]
 fn without_the_agent_word_the_host_is_the_mcp_proxy_as_before() {
     // `agent`가 첫 인자가 아니면 전과 같은 인자 해석으로 간다.

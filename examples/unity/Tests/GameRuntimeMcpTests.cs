@@ -1062,6 +1062,464 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             }
         }
 
+        private const string HostExeVariable = "GAME_RUNTIME_MCP_HOST_EXE";
+        private const string FakeAgentExeVariable = "GAME_RUNTIME_MCP_FAKE_AGENT_EXE";
+
+        /// <summary>
+        /// 상대 경로의 기준과 exe에 넘기는 명령줄의 따옴표 처리 검증
+        /// </summary>
+        [Test]
+        public void AgentHostResolvesPathsAndQuotesTheCommandLine()
+        {
+            string baseFolder = Path.Combine(Path.GetTempPath(), "grmh base");
+            Assert.That(
+                GameRuntimeAgentHost.ResolvePath("host.exe", baseFolder),
+                Is.EqualTo(Path.Combine(baseFolder, "host.exe")));
+            Assert.That(
+                GameRuntimeAgentHost.ResolvePath("tools/../host.exe", baseFolder),
+                Is.EqualTo(Path.Combine(baseFolder, "host.exe")));
+            string absolute = Path.Combine(Path.GetTempPath(), "elsewhere", "host.exe");
+            Assert.That(GameRuntimeAgentHost.ResolvePath(absolute, baseFolder), Is.EqualTo(absolute));
+            Assert.That(GameRuntimeAgentHost.ResolvePath("  ", baseFolder), Is.EqualTo(string.Empty));
+            Assert.That(
+                GameRuntimeAgentHost.BaseFolder,
+                Is.EqualTo(Path.GetDirectoryName(Path.GetFullPath(Application.dataPath))));
+
+            string line = GameRuntimeAgentHost.BuildCommandLine(
+                @"C:\Games\My Game\host.exe",
+                @"C:\Users\a b\session.json",
+                @"C:\cfg\agent.json",
+                @"C:\state\");
+            Assert.That(line, Is.EqualTo(
+                "\"C:\\Games\\My Game\\host.exe\" agent" +
+                " --session-file \"C:\\Users\\a b\\session.json\"" +
+                " --agent-file \"C:\\cfg\\agent.json\"" +
+                " --state-root \"C:\\state\\\\\""));
+        }
+
+        /// <summary>
+        /// 세션을 기다리는 동안과 exe·설정 파일이 없을 때 아무것도 띄우지 않고 상태로 알리는지 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentHostWaitsForTheSessionAndReportsMissingFiles()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor &&
+                Application.platform != RuntimePlatform.WindowsPlayer)
+            {
+                Assert.Ignore("호스트 exe는 Windows용이라 건너뜀");
+            }
+
+            string folder = NewAgentHostFolder();
+            var services = new GameObject("AgentHostMissingServices");
+            services.SetActive(false);
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-host-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19955;
+                bridge.enabled = false;
+                services.AddComponent<GameRuntimeAgentQueue>();
+                var host = services.AddComponent<GameRuntimeAgentHost>();
+                host.StartOnEnable = false;
+                host.HostExecutablePath = Path.Combine(folder, "missing-host.exe");
+                host.SettingsFilePath = Path.Combine(folder, "missing-settings.json");
+                host.StateFolderPath = Path.Combine(folder, "state");
+                var changeList = new List<string>();
+                host.StateChanged += changed => changeList.Add($"{changed.State}:{changed.StateReason}");
+                services.SetActive(true);
+                yield return null;
+
+                // 켜라고 하기 전에는 꺼짐
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
+                Assert.That(GameRuntimeAgentHost.Instance, Is.SameAs(host));
+
+                // 브리지가 세션을 열기 전에는 기다림
+                Assert.That(host.Restart(), Is.True);
+                for (int frame = 0; frame < 5; frame++)
+                {
+                    yield return null;
+                }
+
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Starting));
+                Assert.That(host.StateReason, Is.EqualTo(GameRuntimeAgentHost.WaitingForSessionReason));
+
+                bridge.enabled = true;
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Ended,
+                    "exe 없음 상태");
+                Assert.That(host.StateReason, Is.EqualTo(GameRuntimeAgentHost.HostMissingReason));
+                Assert.That(host.HostProcessId, Is.EqualTo(0));
+                Assert.That(host.ExitCode, Is.EqualTo(GameRuntimeAgentHost.NoExitCode));
+
+                // exe 자리에 파일은 있지만 설정 파일이 없음. 띄우기 전에 멈추므로 이 파일은 실행되지 않음
+                string placeholder = Path.Combine(folder, "placeholder-host.exe");
+                File.WriteAllText(placeholder, "not a program");
+                host.HostExecutablePath = placeholder;
+                Assert.That(host.Restart(), Is.True);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Ended,
+                    "설정 파일 없음 상태");
+                Assert.That(host.StateReason, Is.EqualTo(GameRuntimeAgentHost.SettingsMissingReason));
+                Assert.That(host.HostProcessId, Is.EqualTo(0));
+                Assert.That(Directory.Exists(host.ResolvedStateFolderPath), Is.False);
+
+                host.enabled = false;
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
+                Assert.That(GameRuntimeAgentHost.Instance, Is.Null);
+                Assert.That(host.Restart(), Is.False);
+                Assert.That(changeList, Is.EqualTo(new[]
+                {
+                    "Starting:waiting_for_session",
+                    "Ended:host_missing",
+                    "Starting:waiting_for_session",
+                    "Ended:settings_missing",
+                    "Off:"
+                }));
+            }
+            finally
+            {
+                // 띄운 exe가 폴더를 잡고 있으므로 구성 요소를 바로 없애 exe를 끝낸 뒤에 지운다.
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+
+                DeleteAgentHostFolder(folder);
+            }
+
+            yield return null;
+            Assert.That(Directory.Exists(folder), Is.False, "테스트 폴더가 남음");
+        }
+
+        /// <summary>
+        /// 빌드한 호스트 exe를 창 없이 켜고, 끄고, 스스로 끝난 것을 알리고, 다시 켜라고 할 때만 켜는지 검증
+        /// 환경 변수 GAME_RUNTIME_MCP_HOST_EXE에 exe 경로가 있을 때만 실행
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentHostStartsStopsAndReportsTheRealHost()
+        {
+            string hostPath = RequireProgram(HostExeVariable);
+            string folder = NewAgentHostFolder();
+            string settingsPath = Path.Combine(folder, "agent settings.json");
+            // AI 프로그램은 일이 올 때 처음 켜지므로 이 테스트에서는 켜지지 않음
+            string settings =
+                "{\"providers\":{\"codex\":{\"command\":" +
+                JsonText(Path.Combine(folder, "codex-never-started.cmd")) +
+                ",\"model\":\"test-model\"}},\"kinds\":{\"turn\":{\"timeoutSeconds\":20}}}";
+            File.WriteAllText(settingsPath, settings, new UTF8Encoding(false));
+
+            var services = new GameObject("AgentHostRealServices");
+            services.SetActive(false);
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-host-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19945;
+                services.AddComponent<GameRuntimeAgentQueue>();
+                var host = services.AddComponent<GameRuntimeAgentHost>();
+                host.HostExecutablePath = hostPath;
+                host.SettingsFilePath = settingsPath;
+                host.StateFolderPath = Path.Combine(folder, "state");
+                var changeList = new List<string>();
+                host.StateChanged += changed => changeList.Add($"{changed.State}:{changed.StateReason}");
+                services.SetActive(true);
+
+                // 플레이가 시작되면 켜짐
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "처음 켜짐");
+                Assert.That(changeList, Is.EqualTo(new[]
+                {
+                    "Starting:waiting_for_session",
+                    "Starting:waiting_for_attach",
+                    "Running:"
+                }));
+                Assert.That(host.LastHostMessage, Is.EqualTo("agent: attached"));
+                int firstId = host.HostProcessId;
+                Assert.That(IsProcessAlive(firstId), Is.True);
+                Assert.That(File.Exists(Path.Combine(host.ResolvedStateFolderPath, "agent.lock")), Is.True);
+
+                // 구성 요소를 끄면 꺼짐
+                host.enabled = false;
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
+                Assert.That(host.HostProcessId, Is.EqualTo(0));
+                Assert.That(IsProcessAlive(firstId), Is.False);
+
+                host.enabled = true;
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "다시 켜짐");
+                int secondId = host.HostProcessId;
+                Assert.That(secondId, Is.Not.EqualTo(firstId));
+
+                // 브리지가 세션을 닫으면 exe가 스스로 끝나고, 구성 요소는 다시 켜지 않음
+                bridge.enabled = false;
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Ended,
+                    "exe가 스스로 끝남");
+                Assert.That(host.StateReason, Is.EqualTo(GameRuntimeAgentHost.ExitedReason));
+                Assert.That(host.ExitCode, Is.EqualTo(0));
+                StringAssert.StartsWith("agent: stopped:", host.LastHostMessage);
+                Assert.That(IsProcessAlive(secondId), Is.False);
+
+                bridge.enabled = true;
+                for (int frame = 0; frame < 30; frame++)
+                {
+                    yield return null;
+                }
+
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Ended));
+                Assert.That(host.HostProcessId, Is.EqualTo(0));
+
+                // 게임이 다시 켜라고 하면 켜짐
+                Assert.That(host.Restart(), Is.True);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "Restart로 켜짐");
+                int thirdId = host.HostProcessId;
+
+                // 설정이 틀리면 exe가 종료 코드 1로 끝나고 그 까닭이 마지막 줄에 남음
+                File.WriteAllText(settingsPath, "{", new UTF8Encoding(false));
+                Assert.That(host.Restart(), Is.True);
+                Assert.That(IsProcessAlive(thirdId), Is.False);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Ended,
+                    "틀린 설정으로 끝남");
+                Assert.That(host.StateReason, Is.EqualTo(GameRuntimeAgentHost.ExitedReason));
+                Assert.That(host.ExitCode, Is.EqualTo(1));
+                StringAssert.Contains("could not start", host.LastHostMessage);
+
+                // 게임 오브젝트가 사라지면 꺼짐
+                File.WriteAllText(settingsPath, settings, new UTF8Encoding(false));
+                Assert.That(host.Restart(), Is.True);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "마지막으로 켜짐");
+                int fourthId = host.HostProcessId;
+                UnityEngine.Object.Destroy(services);
+                yield return null;
+                Assert.That(IsProcessAlive(fourthId), Is.False);
+            }
+            finally
+            {
+                // 띄운 exe가 폴더를 잡고 있으므로 구성 요소를 바로 없애 exe를 끝낸 뒤에 지운다.
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+
+                DeleteAgentHostFolder(folder);
+            }
+
+            yield return null;
+            Assert.That(Directory.Exists(folder), Is.False, "테스트 폴더가 남음");
+        }
+
+        /// <summary>
+        /// 게임이 쌓은 일 하나가 진짜 호스트 exe와 가짜 AI 프로그램을 거쳐 답으로 돌아오는지,
+        /// exe를 끝내면 exe가 띄운 AI 프로그램도 함께 끝나는지 검증
+        /// 환경 변수 GAME_RUNTIME_MCP_HOST_EXE와 GAME_RUNTIME_MCP_FAKE_AGENT_EXE가 있을 때만 실행
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentHostCarriesOneRequestThroughTheRealHost()
+        {
+            string hostPath = RequireProgram(HostExeVariable);
+            string fakeAgentPath = RequireProgram(FakeAgentExeVariable);
+            string folder = NewAgentHostFolder();
+            string scriptPath = Path.Combine(folder, "script.txt");
+            File.WriteAllText(
+                scriptPath,
+                "expect \"method\":\"initialize\"\n" +
+                "send {\"id\":{id},\"result\":{}}\n" +
+                "expect \"method\":\"initialized\"\n" +
+                "expect \"method\":\"thread/start\"\n" +
+                "send {\"id\":{id},\"result\":{\"thread\":{\"id\":\"thread-1\"}}}\n" +
+                "expect \"method\":\"turn/start\" && \"threadId\":\"thread-1\"\n" +
+                "send {\"id\":{id},\"result\":{\"turn\":{\"id\":\"turn-1\",\"model\":\"confirmed-model\"}}}\n" +
+                "send {\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"{\\\"narration\\\":\\\"게임에 돌아갈 답\\\"}\"}}}\n" +
+                "send {\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"turn-1\",\"status\":\"completed\"}}}\n" +
+                "wait-eof\n",
+                new UTF8Encoding(false));
+            string wrapperPath = Path.Combine(folder, "codex.cmd");
+            File.WriteAllText(
+                wrapperPath,
+                $"@\"{fakeAgentPath}\" \"{scriptPath}\" --log \"{Path.Combine(folder, "received.log")}\" %*\r\n",
+                new UTF8Encoding(false));
+            string settingsPath = Path.Combine(folder, "agent settings.json");
+            File.WriteAllText(
+                settingsPath,
+                "{\"providers\":{\"codex\":{\"command\":" + JsonText(wrapperPath) +
+                ",\"model\":\"test-model\",\"disableMcpServers\":false,\"roleHistory\":true}}," +
+                "\"kinds\":{\"turn\":{\"timeoutSeconds\":20}}}",
+                new UTF8Encoding(false));
+            int fakeAgentCountBefore = CountProcesses(fakeAgentPath);
+
+            var services = new GameObject("AgentHostRoundTripServices");
+            services.SetActive(false);
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-host-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19935;
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                var host = services.AddComponent<GameRuntimeAgentHost>();
+                host.HostExecutablePath = hostPath;
+                host.SettingsFilePath = settingsPath;
+                host.StateFolderPath = Path.Combine(folder, "state");
+                services.SetActive(true);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "exe 켜짐");
+
+                var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
+                Assert.That(queue.TryEnqueue("turn", "hello from the game", replyList.Add,
+                    out string requestId, out string error), Is.True, error);
+                yield return WaitUntil(() => replyList.Count == 1, "맡긴 일의 답");
+                Assert.That(replyList[0].RequestId, Is.EqualTo(requestId));
+                Assert.That(replyList[0].Success, Is.True, $"{replyList[0].Code}: {replyList[0].Message}");
+                // exe는 AI의 답에서 JSON 객체 하나를 꺼내 그 글을 돌려줌
+                Assert.That(
+                    JsonUtility.FromJson<NarrationResult>(replyList[0].Result).narration,
+                    Is.EqualTo("게임에 돌아갈 답"));
+                StringAssert.Contains("codex", replyList[0].Meta);
+                StringAssert.Contains("thread-1", replyList[0].Meta);
+                // exe는 답을 게임에 넣은 뒤에 요청 번호와 결과 코드만 한 줄로 알림
+                yield return WaitUntil(
+                    () => host.LastHostMessage.Contains("request=" + requestId),
+                    "exe의 처리 알림");
+                StringAssert.Contains("code=ok", host.LastHostMessage);
+                StringAssert.DoesNotContain("hello from the game", host.LastHostMessage);
+                StringAssert.Contains("hello from the game", File.ReadAllText(Path.Combine(folder, "received.log"), Encoding.UTF8));
+
+                // 세션이 열린 채로 끄면 exe를 바로 끝냄. exe가 띄운 AI 프로그램도 같이 끝나야 함
+                Assert.That(CountProcesses(fakeAgentPath), Is.EqualTo(fakeAgentCountBefore + 1));
+                int hostId = host.HostProcessId;
+                host.enabled = false;
+                Assert.That(IsProcessAlive(hostId), Is.False);
+                yield return WaitUntil(
+                    () => CountProcesses(fakeAgentPath) == fakeAgentCountBefore,
+                    "exe가 띄운 AI 프로그램이 끝남");
+            }
+            finally
+            {
+                // 띄운 exe가 폴더를 잡고 있으므로 구성 요소를 바로 없애 exe를 끝낸 뒤에 지운다.
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+
+                DeleteAgentHostFolder(folder);
+            }
+
+            yield return null;
+            Assert.That(Directory.Exists(folder), Is.False, "테스트 폴더가 남음");
+        }
+
+        [Serializable]
+        private sealed class NarrationResult
+        {
+            public string narration;
+        }
+
+        private static string RequireProgram(string variable)
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor &&
+                Application.platform != RuntimePlatform.WindowsPlayer)
+            {
+                Assert.Ignore("호스트 exe는 Windows용이라 건너뜀");
+            }
+
+            string path = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrEmpty(path) ||
+                !File.Exists(path))
+            {
+                Assert.Ignore($"환경 변수 {variable}에 빌드한 프로그램 경로가 없어 건너뜀");
+            }
+
+            return Path.GetFullPath(path);
+        }
+
+        // 경로에 빈칸을 넣어 명령줄의 따옴표 처리도 함께 본다.
+        private static string NewAgentHostFolder()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), $"grmh unity {Guid.NewGuid():N}");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        // 띄운 프로그램이 끝난 직후에는 폴더가 잠깐 잡혀 있을 수 있어 되풀이한다.
+        private static void DeleteAgentHostFolder(string folder)
+        {
+            for (int attempt = 0; attempt < 100 && Directory.Exists(folder); attempt++)
+            {
+                try
+                {
+                    Directory.Delete(folder, true);
+                }
+                catch (IOException)
+                {
+                    System.Threading.Thread.Sleep(50);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    System.Threading.Thread.Sleep(50);
+                }
+            }
+        }
+
+        private static string JsonText(string value)
+        {
+            return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        private static bool IsProcessAlive(int processId)
+        {
+            try
+            {
+                using (var process = System.Diagnostics.Process.GetProcessById(processId))
+                {
+                    return !process.HasExited;
+                }
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private static int CountProcesses(string programPath)
+        {
+            System.Diagnostics.Process[] processArray =
+                System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(programPath));
+            int count = processArray.Length;
+            for (int index = 0; index < processArray.Length; index++)
+            {
+                processArray[index].Dispose();
+            }
+
+            return count;
+        }
+
+        private static IEnumerator WaitUntil(
+            Func<bool> ready,
+            string what,
+            float seconds = 30f)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!ready())
+            {
+                Assert.That(
+                    Time.realtimeSinceStartup,
+                    Is.LessThan(deadline),
+                    $"기다리다 시간이 다 됨: {what}");
+                yield return null;
+            }
+        }
+
         private static string Rpc(
             string command,
             string payloadMembers = "")

@@ -19,12 +19,13 @@ The host owns transport and published tool argument validation. The game adapter
 | Part | Location | Purpose |
 |---|---|---|
 | MCP host | `rust/` → `game-runtime-mcp-host.exe` | The host between the AI client and the game. One executable, Windows x64, no Python |
-| External agent session adapters | `src/game_runtime_*_session.py` | The side where the game calls Codex or Grok. Needs Python 3.10+ |
+| `agent` mode | The same executable (`game-runtime-mcp-host.exe agent …`) | Sends work the game queued to Codex and returns the answers to the game. Since 0.7.0, no Python |
+| External agent session adapters | `src/game_runtime_*_session.py` | For game-side Python scripts that call Codex or Grok themselves. Needs Python 3.10+ |
 
 - Through 0.6.0 the repository also carried a Python host (`src/game_runtime_mcp_host.py`). Since then the MCP host ships as the executable only. The source of the Python host is at the `v0.6.0` tag.
 - The answers of the executable are checked against the frozen answers in `tests/parity`.
 - Getting it, building it, a registration example, and how it is verified: [`docs/NATIVE_HOST.md`](docs/NATIVE_HOST.md)
-- Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory).
+- Included in the executable: the MCP host (transport, tool input validation, session discovery, selection, and memory) and the `agent` mode.
 - Not included in the executable: the external agent session adapters and the game-side scripts that use them.
 
 ## Requirements
@@ -123,6 +124,7 @@ examples/unity/
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
 │  ├─ GameRuntimeAgentQueue.cs
+│  ├─ GameRuntimeAgentHost.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  └─ SampleRuntimeMcpInteractable.cs
 ├─ Tests/
@@ -133,6 +135,7 @@ examples/unity/
 
 - `GameRuntimeMcpBridge`: session, token, listener, main-thread queue, command registry, diagnostics
 - `GameRuntimeAgentQueue`: optional queue of work the game hands to an AI, with the commands to ask for it and answer it. [Usage](examples/unity/README.md#work-handed-to-an-ai)
+- `GameRuntimeAgentHost`: optional component that starts the executable in `agent` mode without a window when play begins and ends it when play ends (Windows). [Usage](examples/unity/README.md#keeping-the-executable-running)
 - `SampleGameRuntimeHandler`: state, surroundings, movement, interaction, chat
 - `SampleRuntimeMcpInteractable`: Inspector-attachable interaction sample
 - `game-runtime.tools.json`: MCP schemas and Unity RPC command mappings
@@ -186,6 +189,25 @@ target gate
 -> result/state verification
 -> optional diagnostics
 ```
+
+## Two ways for a game to hand work to an AI
+
+| Way | Needs | AI programs |
+|---|---|---|
+| `agent` mode (since 0.7.0) | The executable and one settings file | Codex |
+| External agent session adapters | Python 3.10+ and a game-side Python script | Codex, Grok |
+
+`agent` mode:
+
+```text
+game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-host.exe agent -> Codex
+```
+
+- The game queues work with `GameRuntimeAgentQueue.TryEnqueue` and gets the answer in a callback.
+- The executable attaches to the game, takes the work, sends it to Codex and puts answers, failures and text in progress back into the queue.
+- In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
+- Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
+- Not yet run against the real Codex and a real game. It is checked with a fake AI program and Unity PlayMode tests.
 
 ## External agent sessions
 

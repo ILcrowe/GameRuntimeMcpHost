@@ -23,6 +23,7 @@ MCP client
 |---|---|
 | `Runtime/GameRuntimeMcpBridge.cs` | Session, token, listener, main-thread queue, command registry, diagnostics |
 | `Runtime/GameRuntimeAgentQueue.cs` | Optional queue of work the game hands to an AI, with the commands to ask for it and answer it |
+| `Runtime/GameRuntimeAgentHost.cs` | Optional component that starts the host executable in `agent` mode when play begins and ends it when play ends |
 | `Runtime/SampleGameRuntimeHandler.cs` | State, surroundings, movement, interaction, chat |
 | `Runtime/SampleRuntimeMcpInteractable.cs` | Inspector-attachable interaction sample |
 | `game-runtime.tools.json` | MCP tool schemas and Unity RPC command mappings |
@@ -176,7 +177,9 @@ game code ◀─ OnProgress ─ queue ◀─ runtime_agent_progress ─ outside
 Setup:
 
 1. Add `GameRuntimeAgentQueue` to the bridge object. Without it the four commands are not registered and the bridge behaves as before. If a command name is already taken, the existing owner stays and this whole set is skipped.
-2. Add the four tools in `runtime-agent.tools.json` to the manifest the host reads. The host reads one manifest file, so merge the `tools` arrays into one file.
+2. Choose who takes the work.
+   - To let the host executable take it and send it to Codex, follow [Keeping the executable running](#keeping-the-executable-running). The tools below are not needed then.
+   - To let an AI connected over MCP take it, add the four tools in `runtime-agent.tools.json` to the manifest the host reads. The host reads one manifest file, so merge the `tools` arrays into one file.
 
 From game code:
 
@@ -246,6 +249,94 @@ queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
 - An answer and the text being written must fit the bridge's request size limit (`MaxRequestBytes`, 65,536 bytes by default).
 - `unknown_command` means the component is missing or its registration was skipped. If the game throws while handling an answer, the caller gets `reply_handler_failed` and the work stays closed.
 
+## Keeping the executable running
+
+Sending queued work to the AI program (Codex) and putting the answer back is the job of the host executable's `agent` mode. `GameRuntimeAgentHost` starts that executable without a window when play begins and ends it when play ends, so a game does not write its own launch code. Windows only.
+
+```text
+game code ─ TryEnqueue ─▶ queue ◀─ asks for work ─ host exe (agent) ─▶ Codex
+game code ◀─ onReply ──── queue ◀─ puts answers ── host exe (agent) ◀─ Codex
+```
+
+Setup:
+
+1. Get `game-runtime-mcp-host.exe` (0.7.0 or later) from a GitHub release. The executable is not part of this package. With the default settings it is found in the project folder (the parent of `Assets`) in the editor and next to the game executable in a build.
+2. Copy [`examples/agent-settings.example.json`](../agent-settings.example.json) from the repository next to the executable as `agent-settings.json`, then set the model name and the kinds of work (`kinds`) for your game.
+3. Add `GameRuntimeAgentHost` to the object that has the bridge. `GameRuntimeAgentQueue` is added with it when missing. It must exist when play begins, so place it in the scene or a prefab.
+4. Enter play mode. `State` in the Inspector goes through `Starting` to `Running`. No window appears.
+
+In this mode the executable calls the bridge's `runtime.agent.*` commands itself, so `runtime-agent.tools.json` does not have to be added to a host manifest. Codex is started when the first piece of work arrives and ends with the executable. The user signs in to Codex beforehand; the executable never signs in.
+
+| Inspector field | Meaning | Default |
+|---|---|---|
+| `Start On Enable` | Start the executable when the component is enabled. When off, it starts on `Restart()` | on |
+| `Host Executable Path` | Path of the executable. A relative path is read from the project folder in the editor and from the folder of the game executable in a build | `game-runtime-mcp-host.exe` |
+| `Settings File Path` | Path of the settings file. A relative path uses the same base as the executable path | `agent-settings.json` |
+| `State Folder Path` | Where conversation logs and the AI program's working folders are kept. Empty means `game-runtime-agent` under `Application.persistentDataPath`. A relative path is read from `persistentDataPath` | empty |
+| `Stop Wait Seconds` | How long to wait for the executable to end by itself when stopping. After that it is ended | 3 |
+
+The four fields below them (`State`, `State Reason`, `Exit Code`, `Last Host Message`) show the current state while playing. Editing them has no effect.
+
+| `State` | `StateReason` | Meaning |
+|---|---|---|
+| `Off` | | Not started, or stopped by this component |
+| `Starting` | `waiting_for_session` | Waiting for the bridge to open its session |
+| `Starting` | `waiting_for_attach` | The executable was started and is attaching to the game |
+| `Running` | | The executable is attached and carries work |
+| `Ended` | `host_missing` | No file at the executable path |
+| `Ended` | `settings_missing` | No settings file |
+| `Ended` | `start_failed` | The executable could not be started. `LastHostMessage` has the reason the operating system gave |
+| `Ended` | `exited` | The executable ended by itself. See `ExitCode` and `LastHostMessage` |
+| `Ended` | `platform_unsupported` | Not Windows |
+
+`ExitCode`: 0 the game session ended (the bridge stopped or restarted), 1 could not start (wrong settings file, or could not attach to the session), 2 wrong arguments, 3 another executable already runs for the same state folder (for example the editor and a build at the same time).
+
+```csharp
+GameRuntimeAgentHost host = GameRuntimeAgentHost.Instance;
+host.StateChanged += changed =>
+{
+    if (changed.State == GameRuntimeAgentHost.HostState.Ended)
+    {
+        Debug.LogWarning(
+            $"agent host: {changed.StateReason} {changed.ExitCode} {changed.LastHostMessage}");
+    }
+};
+```
+
+- The component never starts the executable again by itself. After `Ended` the game decides whether to call `Restart()`. If the reason is unchanged it ends again, so the game should limit how often it retries.
+- When play ends or the bridge stops, the executable sees that the session is gone and ends by itself. The component waits up to `Stop Wait Seconds` and ends it if it is still there. Disabling only this component while the bridge stays on, or calling `StopHostProcess()`, ends the executable at once. In every case the Codex it started ends with it.
+- If the game ends abnormally, the executable notices that the game process is gone and ends by itself.
+- `LastHostMessage` is the last line the executable reported. It carries the request ID, the kind, a result code and the elapsed time, never the request content or the answer.
+- The executable's standard input and output go to the null device (NUL) and its standard error to the report pipe; only those two handles are inherited. Files and sockets the game has open are not inherited.
+- The executable is started through Windows functions instead of `System.Diagnostics.Process` so that it also works in IL2CPP builds. So far this was checked with PlayMode tests in the Unity editor; it has not been run in an IL2CPP build yet.
+
+Settings file:
+
+```json
+{
+  "providers": {
+    "codex": {
+      "command": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoningEffort": "medium"
+    }
+  },
+  "kinds": {
+    "gm.scene": { "timeoutSeconds": 105 },
+    "gm.summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
+  }
+}
+```
+
+- `providers.codex.model` is required. `command` is the Codex program; a name without a folder is looked up in `PATH`.
+- `kinds` has one entry per name the game sends as `Kind`. Work of a kind that is not listed is closed with `kind_unknown`. Without `conversation` the kind uses the primary conversation that continues; with `stateless` each piece of work opens a new conversation and discards it.
+- An unknown field or a wrong value stops the start (`ExitCode` 1).
+- The executable takes one JSON object out of the AI's answer and returns it in `reply.Result` as JSON text. Without a JSON object the work fails with `generation_failed`, so ask for JSON in the prompt.
+- `reply.Meta` carries `provider`, `conversation`, `sessionId`, `turnId` (primary conversation only), `model` and `confirmedModel`.
+- `AgentRequest.Scope` names a sub-folder of the state folder that separates conversations and logs (for example `scenario/slot_1`). `AgentRequest.Options` can change `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory` and `forkThrough` for that request only.
+
+Every settings field, option, failure code and the storage layout are in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md). What the executable starts and refuses is in "Agent mode boundary" of [`SECURITY.md`](../../SECURITY.md).
+
 ## Boundaries
 
 - Numeric loopback only
@@ -271,9 +362,23 @@ Unity PlayMode test:
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
 GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
+GameRuntimeMcpTests.AgentQueueCarriesScopeDeadlineProgressAndMeta
+GameRuntimeMcpTests.DeferredCommandsReplyLaterOrClose
+GameRuntimeMcpTests.ScreenshotShrinksUntilItFitsTheLimit
+GameRuntimeMcpTests.AgentHostResolvesPathsAndQuotesTheCommandLine
+GameRuntimeMcpTests.AgentHostWaitsForTheSessionAndReportsMissingFiles
+GameRuntimeMcpTests.AgentHostStartsStopsAndReportsTheRealHost
+GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHost
 ```
 
 When the bridge is added as a package, list `com.llcrowe.game-runtime-mcp-host` under `testables` in `Packages/manifest.json` so the Test Runner shows these tests.
+
+The last two tests start built programs, so they take the paths from environment variables and are skipped without them. Run `cargo build --release` in `rust` and set the variables before starting Unity.
+
+| Environment variable | Value |
+|---|---|
+| `GAME_RUNTIME_MCP_HOST_EXE` | Full path of `rust\target\release\game-runtime-mcp-host.exe` |
+| `GAME_RUNTIME_MCP_FAKE_AGENT_EXE` | Full path of `rust\target\release\fake-agent.exe`, the test program started in place of Codex. The real Codex is never started |
 
 ## A/B test
 

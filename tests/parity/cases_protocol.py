@@ -528,7 +528,8 @@ def group_startup(run: Runner) -> None:
         path = write_json(work / f"good-{name}.json", manifest)
         launch(f"manifest-good-{name}", ["--session-file", session, "--tools-file", path])
     launch("manifest-unity-sample", ["--session-file", session, "--tools-file", UNITY_TOOLS])
-    for path in sorted((REPO / "examples").glob("*.json")):
+    # Tool manifests only: examples/ also holds agent-settings.example.json, which is not a manifest.
+    for path in sorted((REPO / "examples").glob("*tools*.json")):
         launch(f"manifest-example-{path.stem}", ["--session-file", session, "--tools-file", path])
 
 

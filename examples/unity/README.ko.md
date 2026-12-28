@@ -33,6 +33,7 @@ examples/unity/
 │  ├─ GameRuntimeMcpBridge.cs
 │  ├─ GameRuntimeInputHandler.cs
 │  ├─ GameRuntimeAgentQueue.cs
+│  ├─ GameRuntimeAgentHost.cs
 │  ├─ SampleGameRuntimeHandler.cs
 │  ├─ SampleRuntimeMcpInteractable.cs
 │  └─ lLCroweTool.GameRuntimeMcpHost.UnitySample.asmdef
@@ -48,6 +49,7 @@ examples/unity/
 |---|---|
 | `GameRuntimeMcpBridge.cs` | 세션·토큰·Loopback Listener·메인 스레드 큐·명령 Registry·범용 진단 |
 | `GameRuntimeAgentQueue.cs` | 게임이 AI에게 맡길 일의 대기 목록과 묻기·답 넣기 명령(선택) |
+| `GameRuntimeAgentHost.cs` | 플레이가 시작될 때 호스트 exe를 `agent` 방식으로 켜고 끝날 때 끄기(선택) |
 | `SampleGameRuntimeHandler.cs` | 게임 상태·주변 조회·이동·상호작용·채팅 |
 | `SampleRuntimeMcpInteractable.cs` | Inspector에서 바로 붙이는 최소 상호작용 샘플 |
 | `game-runtime.tools.json` | MCP Tool 이름·입력 Schema·Unity RPC 명령 매핑 |
@@ -204,7 +206,9 @@ game-runtime-mcp-host.exe --session-product UnityGameRuntime --session-name game
 ### 붙이는 방법
 
 1. 브리지 오브젝트에 `GameRuntimeAgentQueue`를 추가합니다. 추가하지 않으면 네 명령은 등록되지 않고 브리지 동작도 그대로입니다. 등록 충돌이 있으면 기존 소유자를 유지하고 이 묶음 전체를 건너뜁니다.
-2. 호스트 명세에 `runtime-agent.tools.json`의 도구 네 개를 더합니다. 합치는 방법은 [기존 진단 도구와 함께 사용](#기존-진단-도구와-함께-사용)과 같습니다.
+2. 맡긴 일을 누가 가져갈지 고릅니다.
+   - 호스트 exe가 가져가 Codex에 보내게 하려면 [exe를 켜 두기](#exe를-켜-두기)를 따릅니다. 이때 아래 도구는 더하지 않아도 됩니다.
+   - MCP로 붙은 AI가 직접 가져가게 하려면 호스트 명세에 `runtime-agent.tools.json`의 도구 네 개를 더합니다. 합치는 방법은 [기존 진단 도구와 함께 사용](#기존-진단-도구와-함께-사용)과 같습니다.
 
 ### 게임 코드에서 맡기기
 
@@ -275,6 +279,105 @@ queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
 - 같은 일을 여러 번 가져갈 수 있습니다. 가져간 쪽이 처리 중인 `requestId`를 기억해 두 번 처리하지 않게 합니다. 먼저 닫은 쪽만 받아들여지고 그 뒤의 답은 `request_not_found`입니다.
 - 답과 쓰는 중인 글의 길이는 브리지의 요청 크기 제한(`MaxRequestBytes`, 기본 65,536바이트) 안이어야 합니다.
 - `unknown_command`이면 구성 요소 추가와 등록 충돌을 확인합니다. 게임이 답을 처리하다 예외를 내면 `reply_handler_failed`가 돌아오고 그 일은 닫힌 채로 남습니다.
+
+## exe를 켜 두기
+
+맡긴 일을 AI 프로그램(Codex)에 보내고 답을 받아 대기 목록에 넣는 것은 호스트 exe의 `agent` 실행 방식입니다. `GameRuntimeAgentHost`는 플레이가 시작될 때 그 exe를 창 없이 켜고, 끝날 때 끕니다. 게임마다 exe를 켜는 코드를 따로 짜지 않습니다. Windows에서만 동작합니다.
+
+```text
+게임 코드 ─ TryEnqueue ─▶ 대기 목록 ◀─ 물어 가기 ─ 호스트 exe(agent) ─▶ Codex
+게임 코드 ◀─ onReply ──── 대기 목록 ◀─ 답 넣기 ─── 호스트 exe(agent) ◀─ Codex
+```
+
+### exe를 붙이는 방법
+
+1. GitHub Release에서 `game-runtime-mcp-host.exe`(0.7.0 이상)를 받습니다. exe는 이 패키지에 들어 있지 않습니다. 편집기에서는 프로젝트 폴더(`Assets`의 위 폴더), 빌드에서는 게임 실행 파일이 있는 폴더에 두면 기본 설정 그대로 찾습니다.
+2. 저장소의 [`examples/agent-settings.example.json`](../agent-settings.example.json)을 `agent-settings.json`이라는 이름으로 exe 옆에 복사하고, 모델 이름과 일의 종류(`kinds`)를 게임에 맞게 고칩니다.
+3. 브리지가 있는 게임 오브젝트에 `GameRuntimeAgentHost`를 추가합니다. `GameRuntimeAgentQueue`가 없으면 함께 붙습니다. 플레이가 시작될 때부터 있어야 하므로 장면이나 프리팹에 미리 붙여 둡니다.
+4. 플레이하면 Inspector의 `에이전트 호스트` 아래 상태 묶음의 `State`가 `Starting`을 거쳐 `Running`이 됩니다. 창은 뜨지 않습니다.
+
+이 방식에서는 exe가 브리지의 `runtime.agent.*` 명령을 직접 부르므로 `runtime-agent.tools.json`을 호스트 명세에 더하지 않아도 됩니다. Codex는 첫 일이 올 때 켜지고 exe가 끝날 때 함께 끝납니다. Codex 로그인은 사용자가 미리 해 둡니다. exe는 로그인을 대신하지 않습니다.
+
+### Host Inspector
+
+| 칸 | 뜻 | 기본값 |
+|---|---|---|
+| `Start On Enable` | 구성 요소가 켜질 때 exe도 켭니다. 끄면 `Restart()`를 부를 때 켭니다 | 켬 |
+| `Host Executable Path` | exe 경로. 상대 경로는 편집기에서는 프로젝트 폴더, 빌드에서는 게임 실행 파일 폴더를 기준으로 읽습니다 | `game-runtime-mcp-host.exe` |
+| `Settings File Path` | 설정 파일 경로. 상대 경로의 기준은 exe 경로와 같습니다 | `agent-settings.json` |
+| `State Folder Path` | 대화 기록과 AI 프로그램의 작업 폴더를 두는 곳. 비우면 `Application.persistentDataPath` 아래 `game-runtime-agent`를 씁니다. 상대 경로는 `persistentDataPath`를 기준으로 읽습니다 | 비움 |
+| `Stop Wait Seconds` | 끌 때 exe가 스스로 끝나기를 기다리는 시간(초). 지나면 끝냅니다 | 3 |
+
+그 아래 상태 묶음의 네 칸(`State`, `State Reason`, `Exit Code`, `Last Host Message`)은 실행 중에 지금 상태를 보여 줍니다. 고쳐도 반영되지 않습니다.
+
+### 상태
+
+| `State` | `StateReason` | 뜻 |
+|---|---|---|
+| `Off` | | 켜지 않았거나 이 구성 요소가 껐습니다 |
+| `Starting` | `waiting_for_session` | 브리지가 세션을 열기를 기다립니다 |
+| `Starting` | `waiting_for_attach` | exe를 띄웠고 게임에 붙기를 기다립니다 |
+| `Running` | | exe가 게임에 붙어 일을 나릅니다 |
+| `Ended` | `host_missing` | exe 경로에 파일이 없습니다 |
+| `Ended` | `settings_missing` | 설정 파일이 없습니다 |
+| `Ended` | `start_failed` | exe를 띄우지 못했습니다. 운영체제가 알린 까닭이 `LastHostMessage`에 있습니다 |
+| `Ended` | `exited` | exe가 스스로 끝났습니다. `ExitCode`와 `LastHostMessage`를 봅니다 |
+| `Ended` | `platform_unsupported` | Windows가 아닙니다 |
+
+`ExitCode`의 뜻은 다음과 같습니다.
+
+| 값 | 뜻 |
+|---|---|
+| 0 | 게임 세션이 끝났습니다. 브리지가 꺼졌거나 다시 켜졌습니다 |
+| 1 | 시작하지 못했습니다. 설정 파일이 틀렸거나 세션에 붙지 못했습니다 |
+| 2 | 인자가 틀렸습니다 |
+| 3 | 같은 상태 폴더로 다른 exe가 이미 돌고 있습니다. 편집기와 빌드를 함께 켰을 때 생깁니다 |
+
+```csharp
+GameRuntimeAgentHost host = GameRuntimeAgentHost.Instance;
+host.StateChanged += changed =>
+{
+    if (changed.State == GameRuntimeAgentHost.HostState.Ended)
+    {
+        Debug.LogWarning(
+            $"agent host: {changed.StateReason} {changed.ExitCode} {changed.LastHostMessage}");
+    }
+};
+```
+
+- 구성 요소는 exe를 스스로 다시 켜지 않습니다. `Ended`가 된 뒤 다시 켤지는 게임이 정해 `Restart()`를 부릅니다. 까닭이 그대로면 다시 `Ended`가 되므로 되풀이 횟수는 게임이 제한합니다.
+- 플레이가 끝나거나 브리지가 꺼지면 exe는 세션이 사라진 것을 보고 스스로 끝납니다. 구성 요소는 `Stop Wait Seconds`까지 기다리고, 그래도 남아 있으면 끝냅니다. 브리지를 켜 둔 채 이 구성 요소만 끄거나 `StopHostProcess()`를 부르면 exe를 바로 끝냅니다. 어느 경우든 exe가 띄운 Codex도 함께 끝납니다.
+- 게임이 비정상 종료해도 exe는 게임 프로세스가 없어진 것을 보고 스스로 끝납니다.
+- `LastHostMessage`는 exe가 알린 마지막 한 줄입니다. 요청 ID, 종류, 결과 코드, 걸린 시간만 있고 맡긴 내용과 답은 들어 있지 않습니다.
+- exe의 표준 입력과 출력은 빈 장치(NUL)에, 표준 오류는 알림 통로에 잇고 그 두 손잡이만 물려줍니다. 게임이 열어 둔 파일이나 소켓은 물려주지 않습니다.
+- IL2CPP 빌드에서도 쓸 수 있도록 `System.Diagnostics.Process` 대신 Windows 함수를 직접 불러 exe를 띄웁니다. 확인한 것은 Unity 편집기의 PlayMode 테스트까지이고, IL2CPP 빌드에서는 아직 돌려 보지 않았습니다.
+
+### 설정 파일과 답
+
+```json
+{
+  "providers": {
+    "codex": {
+      "command": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoningEffort": "medium"
+    }
+  },
+  "kinds": {
+    "gm.scene": { "timeoutSeconds": 105 },
+    "gm.summary": { "conversation": "summary", "stateless": true, "timeoutSeconds": 60 }
+  }
+}
+```
+
+- `providers.codex.model`은 꼭 적습니다. `command`는 Codex 실행 파일이고, 폴더 없이 이름만 적으면 `PATH`에서 찾습니다.
+- `kinds`에는 게임이 `Kind`로 보내는 이름마다 한 칸을 둡니다. 적히지 않은 종류의 일은 `kind_unknown`으로 닫힙니다. `conversation`을 적지 않으면 이어 가는 본 대화(`primary`)를 쓰고, `stateless`가 참이면 일마다 새 대화를 열고 버립니다.
+- 모르는 칸이나 틀린 값이 있으면 exe는 시작하지 않습니다(`ExitCode` 1).
+- exe는 AI의 답에서 JSON 객체 하나를 꺼내 `reply.Result`에 JSON 글로 돌려줍니다. JSON 객체가 없으면 `generation_failed`입니다. 프롬프트에 JSON으로 답하라고 적어 둡니다.
+- `reply.Meta`에는 `provider`, `conversation`, `sessionId`, `turnId`(본 대화일 때), `model`, `confirmedModel`이 들어 있습니다.
+- `AgentRequest.Scope`는 상태 폴더 안에서 대화와 기록을 나누는 하위 폴더 이름입니다(예: `scenario/slot_1`). `AgentRequest.Options`로는 `provider`, `model`, `reasoningEffort`, `conversation`, `outputSchema`, `seedHistory`, `forkThrough`를 그 일에만 바꿀 수 있습니다.
+
+설정 파일의 모든 칸, 옵션, 실패 코드, 저장 구조는 [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md)에 있고, exe가 띄우는 것과 거절하는 것은 [`SECURITY.md`](../../SECURITY.md)의 "Agent mode boundary"에 있습니다.
 
 ## Codex MCP 등록
 
@@ -463,9 +566,23 @@ python -m unittest discover -s tests -v
 GameRuntimeMcpTests.RuntimeToolsRoundTripThroughOneBridge
 GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
+GameRuntimeMcpTests.AgentQueueCarriesScopeDeadlineProgressAndMeta
+GameRuntimeMcpTests.DeferredCommandsReplyLaterOrClose
+GameRuntimeMcpTests.ScreenshotShrinksUntilItFitsTheLimit
+GameRuntimeMcpTests.AgentHostResolvesPathsAndQuotesTheCommandLine
+GameRuntimeMcpTests.AgentHostWaitsForTheSessionAndReportsMissingFiles
+GameRuntimeMcpTests.AgentHostStartsStopsAndReportsTheRealHost
+GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHost
 ```
 
 패키지로 붙인 프로젝트에서는 `Packages/manifest.json`의 `testables`에 `com.llcrowe.game-runtime-mcp-host`를 넣어야 Test Runner에 표시.
+
+마지막 두 테스트는 빌드한 프로그램을 실제로 띄우므로 경로를 환경 변수로 받고, 없으면 건너뜀. `rust` 폴더에서 `cargo build --release`를 한 뒤 Unity를 켜기 전에 지정.
+
+| 환경 변수 | 값 |
+|---|---|
+| `GAME_RUNTIME_MCP_HOST_EXE` | `rust\target\release\game-runtime-mcp-host.exe`의 전체 경로 |
+| `GAME_RUNTIME_MCP_FAKE_AGENT_EXE` | `rust\target\release\fake-agent.exe`의 전체 경로. Codex 대신 띄우는 테스트용 프로그램이고, 진짜 Codex는 띄우지 않음 |
 
 검증 범위:
 
@@ -483,6 +600,8 @@ Token 인증
 + Interact
 + Chat
 + Session 정리
++ AI에게 맡길 일의 대기 목록
++ 호스트 exe 켜기·끄기·상태와 일 한 건의 왕복
 ```
 
 ## A/B 테스트

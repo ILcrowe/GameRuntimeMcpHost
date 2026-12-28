@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Unity Bridge: 실행 파일을 켜 두는 선택 구성 요소 `GameRuntimeAgentHost` 추가(Windows). 브리지가 세션을 연 뒤 실행 파일을 `agent` 방식으로 창 없이 켜고, 구성 요소가 꺼지면 끝냄. Inspector 칸은 `Start On Enable`, `Host Executable Path`(기본 `game-runtime-mcp-host.exe`, 상대 경로는 편집기에서 프로젝트 폴더·빌드에서 게임 실행 파일 폴더 기준), `Settings File Path`(기본 `agent-settings.json`), `State Folder Path`(비우면 `persistentDataPath/game-runtime-agent`), `Stop Wait Seconds`(기본 3). 상태는 `State`(`Off`·`Starting`·`Running`·`Ended`)·`StateReason`·`ExitCode`·`LastHostMessage`와 `StateChanged` 알림으로 알리고, 스스로 다시 켜지 않음(`Restart()`는 게임이 부름). 실행 파일이나 설정 파일이 없으면 켜지 않고 `host_missing`·`settings_missing`으로 적음
+- `GameRuntimeAgentHost`는 IL2CPP 빌드에서도 쓸 수 있도록 `System.Diagnostics.Process` 대신 Windows 함수로 실행 파일을 띄우고, 빈 장치(NUL)와 알림 통로 두 손잡이만 물려줌. 확인은 Unity 편집기의 PlayMode 테스트(6000.3·6000.5·6000.7)까지이고 IL2CPP 빌드에서는 아직 돌려 보지 않음
+- `agent` 방식 설정 파일 견본 `examples/agent-settings.example.json` 추가. 견본이 실제 설정 읽기를 통과하는지 `cargo test`가 확인
+- Unity PlayMode 테스트 4건 추가: 경로·명령줄, 세션 기다리기와 파일 없음, 진짜 실행 파일의 켜짐·꺼짐·종료 코드, 가짜 AI 프로그램까지 일 한 건의 왕복. 뒤의 둘은 환경 변수 `GAME_RUNTIME_MCP_HOST_EXE`·`GAME_RUNTIME_MCP_FAKE_AGENT_EXE`가 없으면 건너뜀
+- `EXTERNAL_AGENT_SESSIONS.md`를 `agent` 실행 방식 기준으로 다시 씀(설정 파일, 요청 옵션, 답과 실패 코드, 저장 구조, 종료 코드). Python 세션 어댑터 설명은 뒤에 그대로 둠. 루트 README와 Unity 샘플 README에 `agent` 방식과 "exe를 켜 두기"를 더함
+- Unity Bridge 패키지 버전을 0.7.0으로 올림(`examples/unity/package.json`)
+- `tests/parity`가 `examples/`에서 Tool Manifest 견본(`*tools*.json`)만 실행 파일에 넣게 함. 설정 견본은 Manifest가 아님. 굳힌 답 1,358건 그대로
 - 버전을 0.7.0으로 올림. 실행 파일 크기 약 1.2 MB(0.6.0은 약 0.7 MB)
 - 단일 실행 파일: `agent` 실행 방식 추가. `game-runtime-mcp-host agent --session-file <세션 파일> --agent-file <설정 파일> --state-root <상태 폴더>`로 켜면 게임의 `GameRuntimeAgentQueue`에 쌓인 일을 0.5초마다 물어 하나씩 Codex에 보내고, 답은 `runtime.agent.submit`, 실패는 `runtime.agent.fail`, 쓰는 중인 글은 `runtime.agent.progress`로 넣음. 첫 인자가 `agent`가 아니면 동작은 그대로(굳힌 답 1,358건 그대로)
 - `agent` 방식의 설정 파일(JSON): `providers.codex`(`command`, `model` 필수, `reasoningEffort`, `disableMcpServers` 기본 켬, `baseInstructions`, `roleHistory`), `defaultProvider`, `kinds.<종류>`(`provider`, `conversation`, `stateless`, `timeoutSeconds` 10~3600, `outputSchemaFile`, `model`, `reasoningEffort`). 모르는 이름이나 틀린 값이 있으면 시작하지 않음(종료 코드 1). `providers.grok`은 아직 받지 않음
