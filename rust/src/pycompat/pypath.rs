@@ -905,7 +905,7 @@ mod tests {
         assert!(PyPath::new(&PyStr::from("C:/A/b")) == PyPath::new(&PyStr::from("c:\\a\\B")));
     }
 
-    /// `tools/make_test_vectors.py`가 Python 3.12에서 뽑은 정답 표.
+    /// Python 3.12.0에서 뽑아 굳힌 정답 표.
     #[test]
     fn matches_names_like_fnmatch() {
         assert!(matches("session.json", "SESSION.JSON"));

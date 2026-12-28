@@ -160,16 +160,9 @@ python -X utf8 -m unittest parity.test_parity -v
 - During development, `python -X utf8 -m parity [--only group] [--case input]` (in `tests`) shows the differences and the records directly.
 - A record longer than 20,000 characters is stored in the frozen answers as its length and SHA-256 only.
 
-Regenerating the standard library tables:
+The standard library table and the character table (`rust/src/pycompat/unicode_table.rs`) are frozen values from CPython 3.12.0. The tools that generated them left the repository after 0.6.0, and the tables are not regenerated. The tools are still in `rust/tools` at the `v0.6.0` tag.
 
-```powershell
-py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
-py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
-```
-
-These tables record values from the CPython 3.12 standard library, so they are made with Python 3.12. `--scale N` multiplies the number of random inputs. The repository keeps the tables made at the default size.
-
-GitHub Actions runs, on Python 3.12.0: the check that the standard library tables match the repository, the Rust unit tests, the build and the process check. Pushing a tag that starts with `v` attaches an executable that passed the same checks, with its SHA-256, to a **draft** release. A person publishes it.
+GitHub Actions runs the Rust unit tests, the build and the process check. Pushing a tag that starts with `v` attaches an executable that passed the same checks, with its SHA-256, to a **draft** release. A person publishes it.
 
 ## Source layout
 
@@ -191,7 +184,7 @@ GitHub Actions runs, on Python 3.12.0: the check that the standard library table
 1. Change `rust/src`.
 2. Add inputs that show the new behavior to a group in `tests/parity`.
 3. In `tests`, freeze the answers again with `python -X utf8 -m parity --freeze` and check with `git diff` that only the intended lines changed.
-4. If the use of the standard library changed, regenerate the tables.
+4. If you added a rule that must match the Python standard library, write the expected values in that rule's unit tests (the tables are frozen and do not grow).
 5. Run the three layers above.
 
 ## Measurements

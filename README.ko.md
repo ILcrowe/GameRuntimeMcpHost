@@ -363,8 +363,7 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (표준 라이브러리 정답 표를 만드는 판)
-정답 표가 저장소의 것과 같은지 확인
+Python 3.12.0 (굳힌 답 검사 도구를 돌리는 판)
 cargo test
 cargo build
 실행 파일의 답을 굳혀 둔 답과 비교

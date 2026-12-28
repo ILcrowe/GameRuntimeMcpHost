@@ -280,8 +280,7 @@ compileall
 unittest discover
 
 Windows
-Python 3.12.0 (the version that generates the standard library tables)
-check that the generated tables match the repository
+Python 3.12.0 (runs the tooling of the frozen-answer check)
 cargo test
 cargo build
 compare the answers of the executable with the frozen answers

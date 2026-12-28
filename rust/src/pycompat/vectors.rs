@@ -1,5 +1,5 @@
 //! 단위 테스트가 견주는 정답 표(`testdata/python312_vectors.txt`).
-//! `tools/make_test_vectors.py`가 기준 판인 Python 3.12의 표준 라이브러리에서 뽑는다.
+//! 기준 판인 Python 3.12.0의 표준 라이브러리에서 뽑아 굳힌 자료다. 뽑던 도구는 0.6.0 뒤에 뺐고 표는 다시 만들지 않는다.
 
 use crate::pycompat::pystr::{self, PyStr};
 

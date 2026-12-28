@@ -160,16 +160,9 @@ python -X utf8 -m unittest parity.test_parity -v
 - 개발 중에는 `python -X utf8 -m parity [--only 묶음] [--case 입력]`으로 다름과 기록을 바로 본다 (`tests` 폴더에서)
 - 20,000자를 넘는 기록은 굳혀 둔 답 파일에 길이와 SHA-256만 적혀 있다
 
-표준 라이브러리 정답 표 다시 만들기:
+표준 라이브러리 정답 표와 문자 표(`rust/src/pycompat/unicode_table.rs`)는 CPython 3.12.0의 값을 굳힌 자료다. 뽑던 도구는 0.6.0 뒤에 저장소에서 뺐고 표는 다시 만들지 않는다. 도구가 필요하면 `v0.6.0` 태그의 `rust/tools`에 있다.
 
-```powershell
-py -3.12 -X utf8 rust\tools\make_unicode_table.py   # rust\src\pycompat\unicode_table.rs
-py -3.12 -X utf8 rust\tools\make_test_vectors.py    # rust\testdata\python312_vectors.txt
-```
-
-CPython 3.12 표준 라이브러리의 값을 적는 표라 Python 3.12로 만든다. `--scale N`을 주면 무작위 입력이 N배가 된다. 저장소에는 기본 크기로 만든 표를 둔다.
-
-GitHub Actions는 Python 3.12.0에서 표준 라이브러리 정답 표가 저장소의 것과 같은지, Rust 단위 테스트, 빌드, 프로세스 검사를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
+GitHub Actions는 Rust 단위 테스트, 빌드, 프로세스 검사를 차례로 돌린다. `v`로 시작하는 태그를 올리면 같은 검증을 거친 실행 파일과 SHA-256을 Release **초안**에 붙인다. 공개는 사람이 직접 누른다.
 
 ## 소스 구성
 
@@ -191,7 +184,7 @@ GitHub Actions는 Python 3.12.0에서 표준 라이브러리 정답 표가 저�
 1. `rust/src`를 고친다
 2. 새 동작을 보이는 입력을 `tests/parity`의 묶음에 더한다
 3. `tests` 폴더에서 `python -X utf8 -m parity --freeze`로 답을 다시 굳히고, 바뀐 줄이 의도한 것뿐인지 `git diff`로 확인한다
-4. 표준 라이브러리 쓰임이 바뀌었으면 정답 표를 다시 만든다
+4. Python 표준 라이브러리와 같아야 하는 규칙을 새로 더했으면, 기대하는 값을 그 규칙의 단위 테스트에 직접 적는다(정답 표는 굳힌 자료라 늘리지 않는다)
 5. 위 검증 세 겹을 돌린다
 
 ## 측정
