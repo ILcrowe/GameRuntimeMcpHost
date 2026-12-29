@@ -25,6 +25,8 @@ MCP client
 | `Runtime/GameRuntimeMcpBridgeTransport.cs` | The two ways the bridge listens (http, https) and the per-run certificate |
 | `Runtime/GameRuntimeAgentQueue.cs` | Optional queue of work the game hands to an AI, with the commands to ask for it and answer it |
 | `Runtime/GameRuntimeAgentHost.cs` | Optional component that starts the host executable in `agent` mode when play begins and ends it when play ends |
+| `Runtime/GameRuntimeAgentSettingsFile.cs` | Reads only the provider names and models from the settings file, for showing them on screen |
+| `Runtime/UI/GameRuntimeAgentPanel.*` | Optional sample screen (UI Toolkit) for choosing the provider and model in game and starting and stopping the executable |
 | `Runtime/SampleGameRuntimeHandler.cs` | State, surroundings, movement, interaction, chat |
 | `Runtime/SampleRuntimeMcpInteractable.cs` | Inspector-attachable interaction sample |
 | `game-runtime.tools.json` | MCP tool schemas and Unity RPC command mappings |
@@ -35,7 +37,7 @@ MCP client
 
 ## Setup
 
-1. Add this folder to the Unity project as a package in `Packages/manifest.json`: `"com.llcrowe.game-runtime-mcp-host": "file:<path to this repository>/examples/unity"`. Several projects then share one bridge. Reference `lLCroweTool.GameRuntimeMcpHost.UnitySample` from other assembly definitions. The package declares the built-in Unity modules it uses (Physics, JSON Serialize, Screen Capture, and Unity Web Request for the tests), so they are enabled with it. To keep the code inside the project instead, copy `Runtime` into it and enable those modules in the Package Manager yourself.
+1. Add this folder to the Unity project as a package in `Packages/manifest.json`: `"com.llcrowe.game-runtime-mcp-host": "file:<path to this repository>/examples/unity"`. Several projects then share one bridge. Reference `lLCroweTool.GameRuntimeMcpHost.UnitySample` from other assembly definitions. The package declares the built-in Unity modules it uses (Physics, JSON Serialize, Screen Capture, UI Toolkit for the sample panel, and Unity Web Request for the tests), so they are enabled with it. To keep the code inside the project instead, copy `Runtime` into it and enable those modules in the Package Manager yourself.
 2. Add `GameRuntimeMcpBridge` to a runtime-services object.
 3. Add `SampleGameRuntimeHandler` to the controlled entity.
 4. Assign `Controlled Entity`.
@@ -248,6 +250,19 @@ queue.TryEnqueue(request, OnAgentReply, out string requestId, out string error);
 - If the answer came with `meta`, `reply.Meta` holds it as JSON text. Otherwise it is an empty string.
 - The deadline is measured in real time. It passes even when `Time.timeScale` is 0.
 
+To change the provider and model the player chose in one place instead of on every request, set two values on the queue.
+
+```csharp
+queue.DefaultProvider = "claude";
+queue.DefaultModel = "claude-sonnet-5-6";
+```
+
+- Only work handed over with empty `Options` gets `{"provider":"…","model":"…"}`. Work with its own `Options` goes out unchanged; to combine them, put `provider` and `model` into the JSON object the game builds.
+- With both values empty nothing is attached and the settings file decides. Both are empty by default.
+- The values apply to work handed over after the change. Work already waiting keeps what it had.
+- A provider that is not in the settings file, or a model name with a wrong character, makes the executable close that work with `options_invalid`. `GameRuntimeAgentQueue.IsModelText` checks a model name beforehand (letters, digits, `.`, `_`, `-`, `:`; 1 to 64 characters), and `GameRuntimeAgentQueue.BuildOptions(provider, model)` builds the same options text.
+- `RequestClosed` is raised on the main thread each time work closes, after that work's own `onReply`. Answers, reported failures, passed deadlines and closing all arrive; work taken back with `Cancel` does not. Use it to show the last result in one place.
+
 | Tool | Example arguments | Behavior |
 |---|---|---|
 | `runtime_agent_pending` | `{}`, `{"limit":1}`, `{"idsOnly":true}` | Returns open work, oldest first. 8 by default, 64 at most. Taking work does not remove it. With `idsOnly` it returns only the IDs of open work |
@@ -353,6 +368,55 @@ Settings file:
 
 Every settings field, option, failure code and the storage layout are in [`EXTERNAL_AGENT_SESSIONS.md`](../../EXTERNAL_AGENT_SESSIONS.md). What the executable starts and refuses is in "Agent mode boundary" of [`SECURITY.md`](../../SECURITY.md).
 
+## Choosing the provider in game
+
+A sample screen where the player chooses the provider and model, starts and stops the executable, and sees the current state and the last result. It is built with UI Toolkit and is optional. All it does is set `DefaultProvider` and `DefaultModel` on the queue and call `Restart()` and `StopHostProcess()` on `GameRuntimeAgentHost`, so use it as a model when building the game's own screen.
+
+1. Add `GameRuntimeAgentHost` and `GameRuntimeAgentQueue` as described in [Keeping the executable running](#keeping-the-executable-running).
+2. Put `Runtime/UI/GameRuntimeAgentPanel.prefab` in the scene. With `Host` left empty it uses the enabled `GameRuntimeAgentHost` in the scene.
+3. In play a small button such as `AI  Ready` appears in the top right. Pressing it opens the panel and `Hide` folds it again.
+
+To match the game's reference resolution and font, replace `GameRuntimeAgentPanelSettings` on the prefab's `UIDocument` with the game's Panel Settings. The sample scales with screen height from 1920×1080 and uses `Sort Order` 100 so it draws above other screens. Colors, spacing and text sizes are named in `:root` of `GameRuntimeAgentPanel.uss`.
+
+| Choice | Values put on the queue | Result |
+|---|---|---|
+| `Default` | Both empty | The settings file decides, including kinds that name different providers |
+| A provider | `DefaultProvider` | All work without its own options goes to that provider |
+| A provider and a model | `DefaultProvider`, `DefaultModel` | That model is used. With the model field empty, the provider's model from the settings file is used |
+
+- `Default` is selected at first, so the settings file is not overridden before the player chooses.
+- Providers missing from `providers` in the settings file are greyed out. If the settings file cannot be read, all four stay selectable and a wrong choice is reported when the executable closes that work.
+- The model is remembered per provider, applied on Enter or when the field loses focus, and refused with a red note when a character is not allowed.
+- The provider and model travel with each request, so changing them does not restart the executable. Press `Restart` after the executable stopped or after editing the settings file.
+- The choice is saved in `PlayerPrefs` (`Remember Selection`, prefixed with `Preference Key`). Turn it off to let the game store the choice and set `DefaultProvider` and `DefaultModel` itself.
+- When a different provider is chosen, the `model` and `reasoningEffort` written on the kind are not carried over; the chosen provider's values are used. The kind's `conversation`, `stateless` and `timeoutSeconds` stay.
+
+| Inspector field | Meaning | Default |
+|---|---|---|
+| `Host` | The host to show, start and stop. Empty means the enabled one in the scene | empty |
+| `Expanded On Start` | Start as the open panel instead of the small button | off |
+| `Corner` | Screen corner (`TopRight`, `TopLeft`, `BottomRight`, `BottomLeft`) | `TopRight` |
+| `Remember Selection` | Save the choice in `PlayerPrefs` | on |
+| `Preference Key` | Prefix of the `PlayerPrefs` names | `GameRuntimeAgentPanel` |
+
+From code, `IsExpanded` opens and folds the panel and `IsVisible` hides it together with the small button.
+
+UI Toolkit does not remove clicks on a screen from the game's own `Input` reads. If the game clicks into the world with the mouse, ask the panel first:
+
+```csharp
+if (agentPanel != null && agentPanel.BlocksPointer(Input.mousePosition))
+{
+    return; // taken by the panel
+}
+```
+
+`BlocksPointer` is true over the visible panel or small button, and while a pointer pressed on them has not been released. It is false outside the panel and where a hidden panel used to be. The position uses the same origin as `Input.mousePosition` (bottom left is 0, 0).
+
+- The state reads `No host`, `Off`, `Starting`, `Ready` or `Working (n)`, and in red `Not started`, `Unavailable` or `Stopped` with the reason and the executable's last line below. The last closed work shows as `Last answer` with the provider and model, or `Last request failed` with the code and message.
+- State is not told by color alone: the mark changes shape (hollow circle, filled circle, diamond) together with the text.
+- The text is English. For another language, change the text in `GameRuntimeAgentPanel.uxml` and `GameRuntimeAgentPanel.cs` and add a font with that language's glyphs to the Text Settings of the Panel Settings.
+- Checked with the PlayMode tests and screenshots taken in the Unity editor. It has not been run in a built game yet.
+
 ## Boundaries
 
 - Numeric loopback only
@@ -392,11 +456,15 @@ GameRuntimeMcpTests.AgentHostWaitsForTheSessionAndReportsMissingFiles
 GameRuntimeMcpTests.AgentHostStartsStopsAndReportsTheRealHost
 GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHost
 GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHostOverHttps
+GameRuntimeMcpTests.AgentSettingsFileListsProvidersAndTheDefault
+GameRuntimeMcpTests.AgentQueueAttachesTheChosenProviderAndAnnouncesClosedRequests
+GameRuntimeMcpTests.AgentPanelChoosesTheProviderAndShowsTheHost
+GameRuntimeMcpTests.AgentPanelStartsAndStopsTheRealHost
 ```
 
 When the bridge is added as a package, list `com.llcrowe.game-runtime-mcp-host` under `testables` in `Packages/manifest.json` so the Test Runner shows these tests.
 
-The three tests with `RealHost` in their names start built programs, so they take the paths from environment variables and are skipped without them. Run `cargo build --release` in `rust` and set the variables before starting Unity.
+The four tests with `RealHost` in their names start built programs, so they take the paths from environment variables and are skipped without them. Run `cargo build --release` in `rust` and set the variables before starting Unity.
 
 | Environment variable | Value |
 |---|---|

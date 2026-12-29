@@ -116,7 +116,7 @@ Unity에서는 [`GameRuntimeAgentHost`](examples/unity/README.ko.md#exe를-켜-�
 | `seedHistory` | `[{"role":"user","content":"…"},{"role":"assistant","content":"…"}]` 모양의 지난 대화(200개까지). 이 기록으로 본 대화를 새로 엽니다. `roleHistory`가 켜져 있어야 합니다 |
 | `forkThrough` | `{"threadId":"…","turnId":"…"}`. 저장해 둔 대화를 그 턴까지 떠서 본 대화로 삼습니다. `seedHistory`와 함께 쓸 수 없습니다 |
 
-값을 고르는 순서는 `Options`, `kinds`, `providers`입니다. `seedHistory`와 `forkThrough`는 Codex에서만 씁니다.
+값을 고르는 순서는 `Options`, `kinds`, `providers`입니다. 다만 `kinds`에 적은 `model`과 `reasoningEffort`는 그 종류의 AI 프로그램에 맞춘 값이라, `Options`의 `provider`가 그 종류와 다른 AI 프로그램을 고르면 쓰지 않고 고른 AI 프로그램의 `providers` 값을 씁니다. `seedHistory`와 `forkThrough`는 Codex에서만 씁니다.
 
 #### 답과 실패
 
@@ -344,7 +344,7 @@ When `command` is a `.cmd` or `.bat` file it runs through `cmd.exe`. Arguments a
 | `seedHistory` | Earlier turns as `[{"role":"user","content":"…"},{"role":"assistant","content":"…"}]`, 200 at most. The primary conversation is opened anew from them. Needs `roleHistory` |
 | `forkThrough` | `{"threadId":"…","turnId":"…"}`. Forks a stored conversation through that turn and makes it the primary conversation. Cannot be combined with `seedHistory` |
 
-Values are chosen in the order `Options`, `kinds`, `providers`. `seedHistory` and `forkThrough` are for Codex only.
+Values are chosen in the order `Options`, `kinds`, `providers`. The `model` and `reasoningEffort` written on a kind belong to that kind's provider, though: when `provider` in `Options` chooses a different provider, they are not used and the chosen provider's values under `providers` are. `seedHistory` and `forkThrough` are for Codex only.
 
 #### Answers and failures
 

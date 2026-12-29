@@ -131,7 +131,8 @@ examples/unity/
 │  ├─ GameRuntimeAgentQueue.cs
 │  ├─ GameRuntimeAgentHost.cs
 │  ├─ SampleGameRuntimeHandler.cs
-│  └─ SampleRuntimeMcpInteractable.cs
+│  ├─ SampleRuntimeMcpInteractable.cs
+│  └─ UI/GameRuntimeAgentPanel.prefab
 ├─ Tests/
 │  └─ GameRuntimeMcpTests.cs
 ├─ runtime-input.tools.json
@@ -144,6 +145,7 @@ examples/unity/
 - `GameRuntimeMcpBridge`: Session·Token·Loopback Listener·Main Thread Queue·Command Registry·범용 진단
 - `GameRuntimeAgentQueue`: 게임이 AI에게 맡길 일의 대기 목록과 묻기·답 넣기 명령(선택). [사용법](examples/unity/README.ko.md#ai에게-맡길-일)
 - `GameRuntimeAgentHost`: 플레이가 시작될 때 실행 파일을 `agent` 방식으로 창 없이 켜고 끝날 때 끄는 구성 요소(선택, Windows). [사용법](examples/unity/README.ko.md#exe를-켜-두기)
+- `GameRuntimeAgentPanel`: 게임 안에서 AI 프로그램과 모델을 고르고 실행 파일을 켜고 끄는 견본 화면(선택, UI Toolkit). [사용법](examples/unity/README.ko.md#게임-안에서-ai-프로그램-고르기)
 - `SampleGameRuntimeHandler`: 상태·주변·이동·상호작용·채팅
 - `SampleRuntimeMcpInteractable`: Inspector 부착형 상호작용 예제
 - `game-runtime.tools.json`: MCP Tool Schema와 내부 RPC Command 매핑

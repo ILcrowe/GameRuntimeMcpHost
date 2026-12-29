@@ -415,12 +415,16 @@ impl Settings {
             self.provider_defaults(&provider).ok_or_else(|| format!("options.provider names a provider that is not listed: {provider}"))?;
         let conversation =
             fields.checked_text("conversation", is_conversation_name, CONVERSATION_RULE)?.unwrap_or_else(|| kind.conversation.clone());
+        // 종류에 적힌 모델과 추론량은 그 종류의 AI 프로그램에 맞춘 값이다. 요청이 다른 AI 프로그램을 고르면 따라가지 않는다.
+        let same_provider = provider == kind.provider;
         // Grok은 모델과 추론량을 비워 둘 수 있다. 그때는 빈 글로 두고 Grok이 고른 것을 쓴다.
-        let model =
-            fields.checked_text("model", is_model_text, MODEL_RULE)?.or_else(|| kind.model.clone()).unwrap_or_else(|| default_model.to_string());
+        let model = fields
+            .checked_text("model", is_model_text, MODEL_RULE)?
+            .or_else(|| kind.model.clone().filter(|_| same_provider))
+            .unwrap_or_else(|| default_model.to_string());
         let reasoning_effort = fields
             .checked_text("reasoningEffort", is_model_text, MODEL_RULE)?
-            .or_else(|| kind.reasoning_effort.clone())
+            .or_else(|| kind.reasoning_effort.clone().filter(|_| same_provider))
             .unwrap_or_else(|| default_effort.to_string());
         let output_schema = match fields.value("outputSchema") {
             None => kind.output_schema.clone(),
@@ -692,6 +696,20 @@ mod tests {
         // 요청이 AI 프로그램을 바꿔 고를 수 있다.
         let moved = both.plan(both.kind("turn").unwrap(), &options(r#"{"provider":"grok"}"#)).unwrap();
         assert_eq!((moved.provider.as_str(), moved.model.as_str()), ("grok", ""));
+        // 종류에 적힌 모델과 추론량은 그 종류의 AI 프로그램 것이라, 요청이 다른 AI 프로그램을 고르면 따라가지 않는다.
+        let pinned = load(
+            r#"{"providers":{"codex":{"model":"m","reasoningEffort":"low"},"claude":{"model":"c"}},
+                "defaultProvider":"codex",
+                "kinds":{"turn":{"model":"m-big","reasoningEffort":"high"}}}"#,
+        )
+        .unwrap();
+        let turn = pinned.kind("turn").unwrap();
+        let kept = pinned.plan(turn, &options(r#"{"provider":"codex"}"#)).unwrap();
+        assert_eq!((kept.provider.as_str(), kept.model.as_str(), kept.reasoning_effort.as_str()), ("codex", "m-big", "high"));
+        let other = pinned.plan(turn, &options(r#"{"provider":"claude"}"#)).unwrap();
+        assert_eq!((other.provider.as_str(), other.model.as_str(), other.reasoning_effort.as_str()), ("claude", "c", ""));
+        let chosen = pinned.plan(turn, &options(r#"{"provider":"claude","model":"c-2","reasoningEffort":"low"}"#)).unwrap();
+        assert_eq!((chosen.model.as_str(), chosen.reasoning_effort.as_str()), ("c-2", "low"));
 
         // Codex에만 있는 것은 Grok에서 거절한다.
         let cases = [

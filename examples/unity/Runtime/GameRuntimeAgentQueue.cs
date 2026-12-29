@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using Result = lLCroweTool.GameRuntimeMcpHost.GameRuntimeMcpBridge.RuntimeCommandResult;
 
@@ -44,6 +45,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         public const string DeadlineCode = "deadline_exceeded";
 
         private const int MaxKindLength = 64;
+        private const int MaxModelLength = 64;
         private const int MaxScopeLength = 260;
         private const int MaxOptionsLength = 200000;
         private const int MaxProgressLength = 200000;
@@ -206,6 +208,12 @@ namespace lLCroweTool.GameRuntimeMcpHost
         [SerializeField, Min(1)] private int maxContentLength = 200000;
         [SerializeField, Min(1)] private int maxReplyContentLength = 400000;
 
+        [Header("옵션을 적지 않은 일에 붙일 값")]
+        [Tooltip("옵션을 적지 않은 일에 쓸 AI 프로그램 이름입니다(codex, grok, claude, antigravity). 비우면 설정 파일이 정한 대로 돕니다.")]
+        [SerializeField] private string defaultProvider = "";
+        [Tooltip("옵션을 적지 않은 일에 쓸 모델 이름입니다. 비우면 설정 파일이 정한 모델로 돕니다.")]
+        [SerializeField] private string defaultModel = "";
+
         private readonly List<Entry> entryList = new List<Entry>();
         private GameRuntimeMcpBridge bridge;
         private double nearestDeadline = double.PositiveInfinity;
@@ -250,6 +258,94 @@ namespace lLCroweTool.GameRuntimeMcpHost
         {
             get => maxReplyContentLength;
             set => maxReplyContentLength = Mathf.Max(1, value);
+        }
+
+        /// <summary>
+        /// 옵션을 적지 않은 일에 쓸 AI 프로그램 이름입니다. 비우면 설정 파일이 정한 대로 돕니다.
+        /// 바꾼 뒤에 쌓는 일부터 적용됩니다. 옵션을 직접 적은 일에는 손대지 않습니다.
+        /// </summary>
+        public string DefaultProvider
+        {
+            get => defaultProvider;
+            set => defaultProvider = value?.Trim() ?? string.Empty;
+        }
+
+        /// <summary>
+        /// 옵션을 적지 않은 일에 쓸 모델 이름입니다. 비우면 설정 파일이 정한 모델로 돕니다.
+        /// 바꾼 뒤에 쌓는 일부터 적용됩니다. 옵션을 직접 적은 일에는 손대지 않습니다.
+        /// </summary>
+        public string DefaultModel
+        {
+            get => defaultModel;
+            set => defaultModel = value?.Trim() ?? string.Empty;
+        }
+
+        /// <summary>
+        /// 맡긴 일이 닫힐 때마다 메인 스레드에서 불립니다. 답, 실패 보고, 기한 지남, 닫힘이 모두 옵니다. Cancel로 거둔 일은 오지 않습니다.
+        /// 그 일의 onReply가 먼저 불리고 이것이 뒤에 불립니다. 화면에 마지막 결과를 보이는 데 씁니다.
+        /// </summary>
+        public event Action<AgentReply> RequestClosed;
+
+        /// <summary>
+        /// AI 프로그램과 모델만 담은 옵션 글을 만듭니다. 둘 다 비었으면 빈 문자열입니다.
+        /// 다른 옵션과 함께 보내려면 게임이 만든 JSON 객체에 "provider"와 "model"을 직접 넣습니다.
+        /// </summary>
+        public static string BuildOptions(string provider, string model)
+        {
+            provider = provider?.Trim() ?? string.Empty;
+            model = model?.Trim() ?? string.Empty;
+
+            if (provider.Length == 0 && model.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            var builder = new StringBuilder("{");
+            if (provider.Length > 0)
+            {
+                builder.Append("\"provider\":");
+                AppendJsonText(builder, provider);
+            }
+
+            if (model.Length > 0)
+            {
+                if (provider.Length > 0)
+                {
+                    builder.Append(',');
+                }
+
+                builder.Append("\"model\":");
+                AppendJsonText(builder, model);
+            }
+
+            return builder.Append('}').ToString();
+        }
+
+        /// <summary>
+        /// 모델 이름으로 쓸 수 있는 글인지 봅니다. 영문·숫자·'.'·'_'·'-'·':'만으로 된 1~64자입니다. exe가 받는 규칙과 같습니다.
+        /// </summary>
+        public static bool IsModelText(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > MaxModelLength)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < text.Length; index++)
+            {
+                char character = text[index];
+                bool allowed =
+                    (character >= 'a' && character <= 'z') ||
+                    (character >= 'A' && character <= 'Z') ||
+                    (character >= '0' && character <= '9') ||
+                    character == '.' || character == '_' || character == '-' || character == ':';
+                if (!allowed)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void OnEnable()
@@ -343,6 +439,12 @@ namespace lLCroweTool.GameRuntimeMcpHost
             string content = request.Content;
             string scope = request.Scope ?? string.Empty;
             string options = request.Options ?? string.Empty;
+            if (options.Length == 0)
+            {
+                // 게임이 옵션을 적지 않은 일에만 고른 AI 프로그램과 모델을 붙임
+                options = BuildOptions(defaultProvider, defaultModel);
+            }
+
             float timeoutSeconds = request.TimeoutSeconds;
             string normalizedKind = kind?.Trim() ?? string.Empty;
 
@@ -598,11 +700,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
             catch (Exception exception)
             {
                 Debug.LogException(exception, this);
+                NotifyClosed(reply);
                 return Result.Fail(
                     "reply_handler_failed",
                     $"게임이 결과를 처리하다 예외가 났습니다. {exception.GetType().Name}");
             }
 
+            NotifyClosed(reply);
             return Result.Ok(new AcceptedReply
             {
                 accepted = true,
@@ -648,20 +752,23 @@ namespace lLCroweTool.GameRuntimeMcpHost
             for (int index = 0; index < expiredList.Count; index++)
             {
                 Entry entry = expiredList[index];
+                var reply = new AgentReply(
+                    entry.RequestId,
+                    false,
+                    string.Empty,
+                    DeadlineCode,
+                    "기한 안에 답이 오지 않았습니다.");
 
                 try
                 {
-                    entry.OnReply(new AgentReply(
-                        entry.RequestId,
-                        false,
-                        string.Empty,
-                        DeadlineCode,
-                        "기한 안에 답이 오지 않았습니다."));
+                    entry.OnReply(reply);
                 }
                 catch (Exception exception)
                 {
                     Debug.LogException(exception, this);
                 }
+
+                NotifyClosed(reply);
             }
         }
 
@@ -680,21 +787,65 @@ namespace lLCroweTool.GameRuntimeMcpHost
             for (int index = 0; index < closedList.Length; index++)
             {
                 Entry entry = closedList[index];
+                var reply = new AgentReply(
+                    entry.RequestId,
+                    false,
+                    string.Empty,
+                    ClosedCode,
+                    "답을 받기 전에 맡길 일 구성 요소가 꺼졌습니다.");
 
                 try
                 {
-                    entry.OnReply(new AgentReply(
-                        entry.RequestId,
-                        false,
-                        string.Empty,
-                        ClosedCode,
-                        "답을 받기 전에 맡길 일 구성 요소가 꺼졌습니다."));
+                    entry.OnReply(reply);
                 }
                 catch (Exception exception)
                 {
                     Debug.LogException(exception, this);
                 }
+
+                NotifyClosed(reply);
             }
+        }
+
+        private void NotifyClosed(AgentReply reply)
+        {
+            Action<AgentReply> handler = RequestClosed;
+            if (handler == null)
+            {
+                return;
+            }
+
+            try
+            {
+                handler(reply);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, this);
+            }
+        }
+
+        private static void AppendJsonText(StringBuilder builder, string text)
+        {
+            builder.Append('"');
+            for (int index = 0; index < text.Length; index++)
+            {
+                char character = text[index];
+                if (character == '"' || character == '\\')
+                {
+                    builder.Append('\\').Append(character);
+                }
+                else if (character < ' ')
+                {
+                    builder.Append("\\u").Append(((int)character).ToString("x4"));
+                }
+                else
+                {
+                    builder.Append(character);
+                }
+            }
+
+            builder.Append('"');
         }
 
         private int FindIndex(string requestId)

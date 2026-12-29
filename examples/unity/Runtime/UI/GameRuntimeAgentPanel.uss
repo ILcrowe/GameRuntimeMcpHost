@@ -1,0 +1,431 @@
+/* AI 연결 패널의 겉모습. 값은 모두 아래 :root 한곳에 적고 이름으로 부름.
+   기준 화면은 1920x1080(PanelSettings의 Scale With Screen Size). */
+
+:root {
+    /* 간격 */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+
+    /* 글자: 1080 기준 PC 게임 화면의 가장 작은 글자를 18로 잡음 */
+    --text-m: 18px;
+    --text-l: 24px;
+
+    /* 모서리와 선 */
+    --radius-1: 4px;
+    --radius-2: 8px;
+    --radius-round: 999px;
+    --stroke-1: 1px;
+
+    /* 크기 */
+    --size-control: 40px;
+    --size-mark: 12px;
+    --size-card: 520px;
+    --size-button: 96px;
+
+    /* 바탕: 가까운 면일수록 밝게, 파인 면은 더 어둡게 */
+    --surface-0: rgba(24, 26, 31, 0.96);
+    --surface-1: rgb(38, 41, 49);
+    --surface-2: rgb(52, 56, 66);
+    --surface-sunk: rgb(15, 17, 21);
+
+    /* 글자: 주 / 보조 / 흐림 */
+    --ink-1: rgb(232, 234, 238);
+    --ink-2: rgb(176, 181, 191);
+    --ink-3: rgb(134, 140, 152);
+    --ink-on-accent: rgb(15, 17, 21);
+
+    /* 선 */
+    --edge: rgb(66, 70, 82);
+
+    /* 주색: 지금 고른 것과 주 단추에만 */
+    --accent: rgb(118, 172, 226);
+    --accent-strong: rgb(148, 192, 236);
+    --accent-tint: rgb(36, 52, 72);
+
+    /* 뜻 색: 실패와 끝남에만. 모양(마름모)과 글자를 함께 씀 */
+    --danger: rgb(238, 124, 114);
+}
+
+/* ---------- 바닥 ---------- */
+
+.agent-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    font-size: var(--text-m);
+    color: var(--ink-1);
+}
+
+.agent-root--hidden {
+    display: none;
+}
+
+.agent-hidden {
+    display: none;
+}
+
+/* ---------- 접은 단추 ---------- */
+
+.agent-root .agent-chip {
+    position: absolute;
+    top: var(--space-5);
+    right: var(--space-5);
+    height: var(--size-control);
+    margin: 0;
+    padding: 0 var(--space-4) 0 var(--space-3);
+    flex-direction: row;
+    align-items: center;
+    background-color: var(--surface-0);
+    border-width: var(--stroke-1);
+    border-color: var(--edge);
+    border-radius: var(--radius-1);
+    color: var(--ink-2);
+    font-size: var(--text-m);
+}
+
+.agent-root .agent-chip:hover {
+    background-color: var(--surface-1);
+    color: var(--ink-1);
+}
+
+.agent-root .agent-chip:active {
+    background-color: var(--surface-sunk);
+}
+
+.agent-root .agent-chip:focus {
+    border-color: var(--ink-2);
+}
+
+.agent-chip__label {
+    margin: 0 0 0 var(--space-2);
+    padding: 0;
+    color: var(--ink-2);
+    font-size: var(--text-m);
+}
+
+.agent-chip:hover .agent-chip__label {
+    color: var(--ink-1);
+}
+
+.agent-chip--problem .agent-chip__label {
+    color: var(--danger);
+}
+
+/* ---------- 판 ---------- */
+
+.agent-card {
+    position: absolute;
+    top: var(--space-5);
+    right: var(--space-5);
+    width: var(--size-card);
+    padding: var(--space-5);
+    background-color: var(--surface-0);
+    border-width: var(--stroke-1);
+    border-color: var(--edge);
+    border-radius: var(--radius-2);
+}
+
+/* 놓는 구석 */
+
+.agent-root--top-left .agent-chip,
+.agent-root--top-left .agent-card {
+    right: auto;
+    left: var(--space-5);
+}
+
+.agent-root--bottom-right .agent-chip,
+.agent-root--bottom-right .agent-card {
+    top: auto;
+    bottom: var(--space-5);
+}
+
+.agent-root--bottom-left .agent-chip,
+.agent-root--bottom-left .agent-card {
+    top: auto;
+    right: auto;
+    bottom: var(--space-5);
+    left: var(--space-5);
+}
+
+.agent-card__head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--size-control);
+}
+
+.agent-card__title {
+    margin: 0;
+    padding: 0;
+    color: var(--ink-2);
+    font-size: var(--text-m);
+}
+
+/* ---------- 상태 ---------- */
+
+.agent-status {
+    margin-top: var(--space-2);
+}
+
+.agent-status__line {
+    flex-direction: row;
+    align-items: center;
+}
+
+.agent-status__state {
+    margin: 0 0 0 var(--space-3);
+    padding: 0;
+    color: var(--ink-1);
+    font-size: var(--text-l);
+    -unity-font-style: bold;
+}
+
+.agent-status__state--quiet {
+    color: var(--ink-2);
+}
+
+.agent-status__state--problem {
+    color: var(--danger);
+}
+
+/* 상태 표식: 색만이 아니라 모양으로도 가름 (빈 원 / 찬 원 / 마름모) */
+
+.agent-mark {
+    width: var(--size-mark);
+    height: var(--size-mark);
+    flex-shrink: 0;
+    border-width: var(--stroke-1);
+    border-radius: var(--radius-round);
+    border-color: var(--ink-3);
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.agent-mark--ready {
+    background-color: var(--ink-3);
+}
+
+.agent-mark--starting {
+    border-color: var(--accent);
+}
+
+.agent-mark--busy {
+    border-color: var(--accent);
+    background-color: var(--accent);
+}
+
+.agent-mark--problem {
+    border-radius: 0;
+    border-color: var(--danger);
+    background-color: var(--danger);
+    rotate: 45deg;
+}
+
+/* ---------- 묶음 ---------- */
+
+.agent-group {
+    margin-top: var(--space-5);
+}
+
+.agent-group__label {
+    margin: 0 0 var(--space-2) 0;
+    padding: 0;
+    color: var(--ink-2);
+    font-size: var(--text-m);
+}
+
+.agent-group__label--problem {
+    color: var(--danger);
+}
+
+.agent-note {
+    margin: var(--space-2) 0 0 0;
+    padding: 0;
+    color: var(--ink-3);
+    font-size: var(--text-m);
+    white-space: normal;
+}
+
+.agent-note--detail {
+    color: var(--ink-2);
+}
+
+.agent-note--tight {
+    margin-top: 0;
+}
+
+.agent-note--problem {
+    color: var(--danger);
+}
+
+/* ---------- 고르는 단추 ---------- */
+
+.agent-choices {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.agent-root .agent-choice {
+    height: var(--size-control);
+    margin: 0 var(--space-1) 0 0;
+    padding: 0 var(--space-3);
+    background-color: var(--surface-1);
+    border-width: var(--stroke-1);
+    border-color: var(--edge);
+    border-radius: var(--radius-1);
+    color: var(--ink-2);
+    font-size: var(--text-m);
+}
+
+.agent-root .agent-choice:hover {
+    background-color: var(--surface-2);
+    color: var(--ink-1);
+}
+
+.agent-root .agent-choice:active {
+    background-color: var(--surface-sunk);
+}
+
+.agent-root .agent-choice:focus {
+    border-color: var(--ink-2);
+}
+
+.agent-root .agent-choice--selected,
+.agent-root .agent-choice--selected:hover,
+.agent-root .agent-choice--selected:focus {
+    background-color: var(--accent-tint);
+    border-color: var(--accent);
+    color: var(--ink-1);
+}
+
+.agent-root .agent-choice:disabled {
+    opacity: 1;
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--ink-3);
+}
+
+/* ---------- 입력 ---------- */
+
+.agent-root .agent-input {
+    height: var(--size-control);
+    margin: 0;
+    padding: 0;
+}
+
+.agent-root .agent-input > .unity-base-text-field__input {
+    margin: 0;
+    padding: 0 var(--space-3);
+    background-color: var(--surface-sunk);
+    border-width: var(--stroke-1);
+    border-color: var(--edge);
+    border-radius: var(--radius-1);
+    color: var(--ink-1);
+    font-size: var(--text-m);
+    --unity-cursor-color: var(--ink-1);
+    --unity-selection-color: var(--accent-tint);
+}
+
+.agent-root .agent-input:hover > .unity-base-text-field__input {
+    border-color: var(--ink-3);
+}
+
+.agent-root .agent-input:focus:enabled > .unity-base-text-field__input {
+    border-color: var(--accent);
+}
+
+.agent-root .agent-input--problem > .unity-base-text-field__input,
+.agent-root .agent-input--problem:focus:enabled > .unity-base-text-field__input {
+    border-color: var(--danger);
+}
+
+.agent-root .agent-input:disabled {
+    opacity: 1;
+}
+
+.agent-root .agent-input:disabled > .unity-base-text-field__input {
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--ink-3);
+}
+
+.agent-root .agent-input .unity-base-text-field__input--placeholder {
+    color: var(--ink-3);
+}
+
+/* ---------- 단추 ---------- */
+
+.agent-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+    margin-top: var(--space-5);
+}
+
+.agent-root .agent-button {
+    height: var(--size-control);
+    min-width: var(--size-button);
+    margin: 0 0 0 var(--space-2);
+    padding: 0 var(--space-4);
+    background-color: var(--surface-1);
+    border-width: var(--stroke-1);
+    border-color: var(--edge);
+    border-radius: var(--radius-1);
+    color: var(--ink-1);
+    font-size: var(--text-m);
+}
+
+.agent-root .agent-button:hover {
+    background-color: var(--surface-2);
+}
+
+.agent-root .agent-button:active {
+    background-color: var(--surface-sunk);
+}
+
+.agent-root .agent-button:focus {
+    border-color: var(--ink-2);
+}
+
+.agent-root .agent-button:disabled {
+    opacity: 1;
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--ink-3);
+}
+
+.agent-root .agent-button--quiet {
+    min-width: 0;
+    margin: 0;
+    background-color: rgba(0, 0, 0, 0);
+    border-color: rgba(0, 0, 0, 0);
+    color: var(--ink-2);
+}
+
+.agent-root .agent-button--quiet:hover {
+    background-color: var(--surface-1);
+    color: var(--ink-1);
+}
+
+.agent-root .agent-button--primary {
+    background-color: var(--accent);
+    border-color: var(--accent);
+    color: var(--ink-on-accent);
+    -unity-font-style: bold;
+}
+
+.agent-root .agent-button--primary:hover {
+    background-color: var(--accent-strong);
+    border-color: var(--accent-strong);
+}
+
+.agent-root .agent-button--primary:active {
+    background-color: var(--accent);
+}
+
+.agent-root .agent-button--primary:disabled {
+    background-color: rgba(0, 0, 0, 0);
+    border-color: var(--edge);
+    color: var(--ink-3);
+    -unity-font-style: normal;
+}

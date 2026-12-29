@@ -116,7 +116,8 @@ examples/unity/
 │  ├─ GameRuntimeAgentQueue.cs
 │  ├─ GameRuntimeAgentHost.cs
 │  ├─ SampleGameRuntimeHandler.cs
-│  └─ SampleRuntimeMcpInteractable.cs
+│  ├─ SampleRuntimeMcpInteractable.cs
+│  └─ UI/GameRuntimeAgentPanel.prefab
 ├─ Tests/
 │  └─ GameRuntimeMcpTests.cs
 ├─ runtime-agent.tools.json
@@ -126,6 +127,7 @@ examples/unity/
 - `GameRuntimeMcpBridge`: session, token, listener, main-thread queue, command registry, diagnostics
 - `GameRuntimeAgentQueue`: optional queue of work the game hands to an AI, with the commands to ask for it and answer it. [Usage](examples/unity/README.md#work-handed-to-an-ai)
 - `GameRuntimeAgentHost`: optional component that starts the executable in `agent` mode without a window when play begins and ends it when play ends (Windows). [Usage](examples/unity/README.md#keeping-the-executable-running)
+- `GameRuntimeAgentPanel`: optional sample screen (UI Toolkit) for choosing the provider and model in game and starting and stopping the executable. [Usage](examples/unity/README.md#choosing-the-provider-in-game)
 - `SampleGameRuntimeHandler`: state, surroundings, movement, interaction, chat
 - `SampleRuntimeMcpInteractable`: Inspector-attachable interaction sample
 - `game-runtime.tools.json`: MCP schemas and Unity RPC command mappings

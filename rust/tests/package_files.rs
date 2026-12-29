@@ -295,6 +295,104 @@ fn agent_manifest_payload_names_are_the_fields_the_bridge_reads() {
     }
 }
 
+// ---------------------------------------------------------------- 고르는 화면 (Runtime/UI)
+
+const PANEL_FILES: [&str; 6] = [
+    "GameRuntimeAgentPanel.cs",
+    "GameRuntimeAgentPanel.uxml",
+    "GameRuntimeAgentPanel.uss",
+    "GameRuntimeAgentPanel.tss",
+    "GameRuntimeAgentPanel.prefab",
+    "GameRuntimeAgentPanelSettings.asset",
+];
+
+/// 실행 파일이 받는 AI 프로그램 이름. `rust/src/agent/settings.rs`의 상수와 같다.
+const PROVIDERS: [&str; 4] = ["codex", "grok", "claude", "antigravity"];
+
+#[test]
+fn agent_panel_files_come_with_their_meta_files() {
+    let folder = unity().join("Runtime").join("UI");
+    for file in PANEL_FILES {
+        assert!(folder.join(file).is_file(), "{file} is missing");
+        // .meta가 없으면 프로젝트마다 다른 ID가 붙어 프리팹이 화면 구조와 설정을 잃는다.
+        assert!(folder.join(format!("{file}.meta")).is_file(), "{file} has no .meta file");
+    }
+    assert!(read(&unity().join("package.json")).contains("\"com.unity.modules.uielements\""), "the package does not depend on UI Toolkit");
+}
+
+#[test]
+fn agent_panel_code_asks_only_for_elements_the_layout_names() {
+    let folder = unity().join("Runtime").join("UI");
+    let panel = read(&folder.join("GameRuntimeAgentPanel.cs"));
+    let layout = read(&folder.join("GameRuntimeAgentPanel.uxml"));
+    let mut asked = 0;
+    for line in panel.lines().filter(|line| line.contains("GetQueryElement(root,")) {
+        let name = line.split('"').nth(1).unwrap_or_else(|| panic!("no element name in {line:?}"));
+        if line.contains("\" +") {
+            // 이름 앞부분만 적힌 줄: AI 프로그램 단추
+            for provider in PROVIDERS {
+                assert!(layout.contains(&format!("name=\"{name}{provider}\"")), "the layout has no element {name}{provider}");
+                assert!(panel.contains(&format!("\"{provider}\"")), "the panel does not know the provider {provider}");
+            }
+        } else {
+            assert!(layout.contains(&format!("name=\"{name}\"")), "the layout has no element {name}");
+        }
+        asked += 1;
+    }
+    assert!(asked >= 18, "only {asked} element lookups were found, so this check is reading the wrong lines");
+    assert!(layout.contains("src=\"GameRuntimeAgentPanel.uss\""), "the layout does not load its style sheet");
+}
+
+#[test]
+fn agent_queue_defaults_and_panel_surface_are_documented() {
+    let queue = source("GameRuntimeAgentQueue.cs");
+    let panel = read(&unity().join("Runtime").join("UI").join("GameRuntimeAgentPanel.cs"));
+    let settings = source("GameRuntimeAgentSettingsFile.cs");
+    for (text, member) in [
+        (&queue, "public string DefaultProvider"),
+        (&queue, "public string DefaultModel"),
+        (&queue, "public event Action<AgentReply> RequestClosed"),
+        (&queue, "public static string BuildOptions(string provider, string model)"),
+        (&queue, "public static bool IsModelText(string text)"),
+        (&panel, "public bool BlocksPointer(Vector2 screenPosition)"),
+        (&panel, "public bool IsExpanded"),
+        (&panel, "public bool IsVisible"),
+        (&settings, "public static bool TryRead(string path, out Summary summary, out string error)"),
+    ] {
+        assert!(text.contains(member), "{member:?} is gone, and the documents still describe it");
+    }
+    for path in [unity().join("README.ko.md"), unity().join("README.md")] {
+        let text = read(&path);
+        for name in ["DefaultProvider", "DefaultModel", "RequestClosed", "BuildOptions", "IsModelText", "BlocksPointer", "IsExpanded", "IsVisible", "GameRuntimeAgentPanel.prefab", "GameRuntimeAgentSettingsFile"] {
+            assert!(text.contains(name), "{path:?} does not mention {name}");
+        }
+    }
+}
+
+#[test]
+fn readmes_list_every_play_mode_test() {
+    let tests = read(&unity().join("Tests").join("GameRuntimeMcpTests.cs"));
+    let lines: Vec<&str> = tests.lines().collect();
+    let mut names = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if !matches!(line.trim(), "[Test]" | "[UnityTest]") {
+            continue;
+        }
+        let declaration = lines[index + 1].trim();
+        let name = declaration.rsplit(' ').next().unwrap_or_default().trim_end_matches("()");
+        assert!(declaration.starts_with("public ") && !name.is_empty(), "no test method after line {}", index + 1);
+        names.push(name);
+    }
+    assert!(names.len() >= 17, "only {} tests were found", names.len());
+    for path in [unity().join("README.ko.md"), unity().join("README.md")] {
+        let text = read(&path);
+        for name in &names {
+            assert!(text.contains(&format!("GameRuntimeMcpTests.{name}\n")), "{path:?} does not list {name}");
+        }
+        assert_eq!(text.matches("\nGameRuntimeMcpTests.").count(), names.len(), "{path:?} lists a test that is gone");
+    }
+}
+
 // ---------------------------------------------------------------- 실행 파일을 띄우는 검사
 
 /// 가짜 게임 하나와, 견본 명령 목록을 받은 실행 파일 하나.

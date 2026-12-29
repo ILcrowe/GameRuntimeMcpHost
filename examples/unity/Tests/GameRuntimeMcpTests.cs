@@ -8,6 +8,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 
 namespace lLCroweTool.GameRuntimeMcpHost.Tests
 {
@@ -1819,6 +1820,513 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         {
             public string answer;
         }
+
+        /// <summary>
+        /// 설정 파일에서 화면에 보일 것(적힌 AI 프로그램, 그 모델, 기본 AI 프로그램)만 읽는지 검증
+        /// </summary>
+        [Test]
+        public void AgentSettingsFileListsProvidersAndTheDefault()
+        {
+            Assert.That(GameRuntimeAgentSettingsFile.TryParse(
+                "\uFEFF{ \"kinds\": {\"turn\": {\"timeoutSeconds\": 20, \"tags\": [1, [2, {\"a\": null}], \"x\"]}},\n" +
+                "  \"providers\": {\"codex\": {\"command\": \"C:\\\\tools\\\\codex.cmd\", \"model\": \"gpt-\\u0035\", \"roleHistory\": true},\n" +
+                "                \"grok\": {}, \"claude\": {\"model\": \"claude-x\", \"systemPrompt\": \"say \\\"hi\\\"\"}},\n" +
+                "  \"defaultProvider\": \"claude\" }",
+                out GameRuntimeAgentSettingsFile.Summary summary, out string error), Is.True, error);
+            Assert.That(summary.DefaultProvider, Is.EqualTo("claude"));
+            Assert.That(summary.Providers.Count, Is.EqualTo(3));
+            Assert.That(summary.Providers[0].Name, Is.EqualTo("codex"));
+            Assert.That(summary.ModelOf("codex"), Is.EqualTo("gpt-5"));
+            Assert.That(summary.Has("grok"), Is.True);
+            Assert.That(summary.ModelOf("grok"), Is.EqualTo(string.Empty));
+            Assert.That(summary.ModelOf("claude"), Is.EqualTo("claude-x"));
+            Assert.That(summary.Has("antigravity"), Is.False);
+
+            // AI 프로그램이 하나뿐이면 적지 않아도 그것이 기본
+            Assert.That(GameRuntimeAgentSettingsFile.TryParse(
+                "{\"providers\":{\"grok\":{}},\"kinds\":{}}", out summary, out error), Is.True, error);
+            Assert.That(summary.DefaultProvider, Is.EqualTo("grok"));
+            Assert.That(GameRuntimeAgentSettingsFile.TryParse(
+                "{\"providers\":{\"grok\":{},\"codex\":{\"model\":\"m\"}}}", out summary, out error), Is.True, error);
+            Assert.That(summary.DefaultProvider, Is.EqualTo(string.Empty));
+
+            foreach (string broken in new[] { "", "[]", "{", "{\"providers\":{\"codex\":{\"model\":\"m\"}", "{\"providers\":{\"codex\":{\"model\":\"m\\q\"}}}", "{\"a\":1,}" })
+            {
+                Assert.That(GameRuntimeAgentSettingsFile.TryParse(broken, out summary, out error), Is.False, broken);
+                Assert.That(summary, Is.Null, broken);
+                Assert.That(error, Is.Not.Empty, broken);
+            }
+
+            Assert.That(GameRuntimeAgentSettingsFile.TryRead(
+                Path.Combine(Path.GetTempPath(), $"grmh-missing-{Guid.NewGuid():N}.json"), out summary, out error), Is.False);
+        }
+
+        /// <summary>
+        /// 옵션을 적지 않은 일에만 고른 AI 프로그램과 모델이 붙는지, 닫힌 일마다 알림이 한 번씩 오는지 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentQueueAttachesTheChosenProviderAndAnnouncesClosedRequests()
+        {
+            Assert.That(GameRuntimeAgentQueue.BuildOptions(null, " "), Is.EqualTo(string.Empty));
+            Assert.That(GameRuntimeAgentQueue.BuildOptions(" claude ", null), Is.EqualTo("{\"provider\":\"claude\"}"));
+            Assert.That(GameRuntimeAgentQueue.BuildOptions("", "m-1"), Is.EqualTo("{\"model\":\"m-1\"}"));
+            Assert.That(GameRuntimeAgentQueue.BuildOptions("a\"b\\c\n", "m"), Is.EqualTo("{\"provider\":\"a\\\"b\\\\c\",\"model\":\"m\"}"));
+            Assert.That(GameRuntimeAgentQueue.IsModelText("gpt-5.6_sol:x"), Is.True);
+            Assert.That(GameRuntimeAgentQueue.IsModelText(new string('a', 64)), Is.True);
+            foreach (string wrong in new[] { null, "", "a b", "모델", "a/b", new string('a', 65) })
+            {
+                Assert.That(GameRuntimeAgentQueue.IsModelText(wrong), Is.False, wrong);
+            }
+
+            var services = new GameObject("AgentDefaultsServices");
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-runtime-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19905;
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                yield return null;
+
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                var orderList = new List<string>();
+                queue.RequestClosed += reply => orderList.Add($"closed:{reply.RequestId}:{reply.Code}");
+                Action<GameRuntimeAgentQueue.AgentReply> onReply = reply => orderList.Add($"reply:{reply.RequestId}:{reply.Code}");
+
+                Assert.That(queue.TryEnqueue("turn", "고르기 전", onReply, out string plainId, out string error), Is.True, error);
+                queue.DefaultProvider = " claude ";
+                queue.DefaultModel = "claude-x";
+                Assert.That(queue.DefaultProvider, Is.EqualTo("claude"));
+                Assert.That(queue.TryEnqueue("turn", "고른 뒤", onReply, out string chosenId, out error), Is.True, error);
+                Assert.That(queue.TryEnqueue(
+                    new GameRuntimeAgentQueue.AgentRequest { Kind = "turn", Content = "직접 적음", Options = "{\"conversation\":\"notes\"}" },
+                    onReply, out string ownId, out error), Is.True, error);
+                queue.DefaultModel = string.Empty;
+                Assert.That(queue.TryEnqueue("turn", "모델 비움", onReply, out string providerOnlyId, out error), Is.True, error);
+
+                string json = null;
+                yield return PostRpc(descriptor, Rpc(GameRuntimeAgentQueue.PendingCommand), value => json = value);
+                AgentPendingResponse pending = JsonUtility.FromJson<AgentPendingResponse>(json);
+                Assert.That(pending.ok, Is.True, json);
+                Assert.That(pending.result.requests.Length, Is.EqualTo(4));
+                Assert.That(pending.result.requests[0].options, Is.EqualTo(string.Empty));
+                Assert.That(pending.result.requests[1].options, Is.EqualTo("{\"provider\":\"claude\",\"model\":\"claude-x\"}"));
+                Assert.That(pending.result.requests[2].options, Is.EqualTo("{\"conversation\":\"notes\"}"));
+                Assert.That(pending.result.requests[3].options, Is.EqualTo("{\"provider\":\"claude\"}"));
+
+                // 일의 onReply가 먼저, 닫힘 알림이 뒤에 한 번씩
+                yield return PostRpc(descriptor,
+                    Rpc(GameRuntimeAgentQueue.SubmitCommand, $"\"requestId\":\"{plainId}\",\"result\":\"답\""),
+                    value => json = value);
+                yield return PostRpc(descriptor,
+                    Rpc(GameRuntimeAgentQueue.FailCommand, $"\"requestId\":\"{chosenId}\",\"code\":\"options_invalid\",\"message\":\"x\""),
+                    value => json = value);
+                Assert.That(queue.Cancel(ownId), Is.True);
+                queue.enabled = false;
+                Assert.That(orderList, Is.EqualTo(new[]
+                {
+                    $"reply:{plainId}:OK",
+                    $"closed:{plainId}:OK",
+                    $"reply:{chosenId}:options_invalid",
+                    $"closed:{chosenId}:options_invalid",
+                    $"reply:{providerOnlyId}:{GameRuntimeAgentQueue.ClosedCode}",
+                    $"closed:{providerOnlyId}:{GameRuntimeAgentQueue.ClosedCode}"
+                }));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(services);
+            }
+
+            yield return null;
+        }
+
+#if UNITY_EDITOR
+        private const string AgentPanelPrefabPath =
+            "Packages/com.llcrowe.game-runtime-mcp-host/Runtime/UI/GameRuntimeAgentPanel.prefab";
+
+        // 프리팹을 꺼진 부모 아래에 놓아, 켜지기 전에 값을 바꿀 수 있게 함
+        private static GameRuntimeAgentPanel NewAgentPanel(out GameObject holder)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(AgentPanelPrefabPath);
+            Assert.That(prefab, Is.Not.Null, AgentPanelPrefabPath);
+            holder = new GameObject("AgentPanelHolder");
+            holder.SetActive(false);
+            GameObject panelObject = UnityEngine.Object.Instantiate(prefab, holder.transform);
+            return panelObject.GetComponent<GameRuntimeAgentPanel>();
+        }
+
+        private static VisualElement PanelRoot(GameRuntimeAgentPanel panel)
+        {
+            return panel.GetComponent<UIDocument>().rootVisualElement;
+        }
+
+        // 화면의 그 자리를 누르고 떼는 포인터 사건을 패널에 보냄. 단추의 메서드를 직접 부르지 않음
+        private static void PressAt(IPanel panel, Vector2 panelPosition)
+        {
+            var systemEvent = new Event { type = EventType.MouseDown, mousePosition = panelPosition, button = 0, clickCount = 1 };
+            using (var pointerEvent = PointerDownEvent.GetPooled(systemEvent))
+            {
+                panel.visualTree.SendEvent(pointerEvent);
+            }
+        }
+
+        private static void ReleaseAt(IPanel panel, Vector2 panelPosition)
+        {
+            var systemEvent = new Event { type = EventType.MouseUp, mousePosition = panelPosition, button = 0, clickCount = 1 };
+            using (var pointerEvent = PointerUpEvent.GetPooled(systemEvent))
+            {
+                panel.visualTree.SendEvent(pointerEvent);
+            }
+        }
+
+        private static void Click(VisualElement element)
+        {
+            Vector2 center = element.worldBound.center;
+            PressAt(element.panel, center);
+            ReleaseAt(element.panel, center);
+        }
+
+        // 패널 좌표를 Input.mousePosition과 같은 화면 좌표(왼쪽 아래가 0,0)로 바꿈
+        private static Vector2 PanelToScreen(IPanel panel, Vector2 panelPosition)
+        {
+            Vector2 panelSize = RuntimePanelUtils.ScreenToPanel(
+                panel, new Vector2(Screen.width, Screen.height));
+            return new Vector2(
+                panelPosition.x / panelSize.x * Screen.width,
+                Screen.height - panelPosition.y / panelSize.y * Screen.height);
+        }
+
+        private static bool IsShown(VisualElement element)
+        {
+            return element.resolvedStyle.display != DisplayStyle.None;
+        }
+
+        /// <summary>
+        /// 패널에서 AI 프로그램과 모델을 고르면 옵션을 적지 않은 일에 붙는지, 설정 파일에 없는 것은 고를 수 없는지,
+        /// 호스트의 상태와 마지막으로 닫힌 일을 보이는지, 보이는 자리의 포인터만 가져가는지, 고른 것을 다음에도 쓰는지 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentPanelChoosesTheProviderAndShowsTheHost()
+        {
+            string folder = NewAgentHostFolder();
+            string settingsPath = Path.Combine(folder, "agent settings.json");
+            File.WriteAllText(
+                settingsPath,
+                "{\"providers\":{\"codex\":{\"model\":\"codex-model\"},\"claude\":{\"model\":\"claude-model\"}}," +
+                "\"defaultProvider\":\"codex\",\"kinds\":{\"turn\":{}}}",
+                new UTF8Encoding(false));
+            string preferenceKey = $"GameRuntimeAgentPanelTest{Guid.NewGuid():N}";
+            var services = new GameObject("AgentPanelServices");
+            services.SetActive(false);
+            GameObject holder = null;
+            GameObject secondHolder = null;
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-panel-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19895;
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                var host = services.AddComponent<GameRuntimeAgentHost>();
+                host.StartOnEnable = false;
+                host.HostExecutablePath = Path.Combine(folder, "missing-host.exe");
+                host.SettingsFilePath = settingsPath;
+                host.StateFolderPath = Path.Combine(folder, "state");
+                services.SetActive(true);
+
+                GameRuntimeAgentPanel panel = NewAgentPanel(out holder);
+                panel.PreferenceKey = preferenceKey;
+                holder.SetActive(true);
+                var root = PanelRoot(panel);
+                var chip = root.Q<Button>("agent-chip");
+                var card = root.Q("agent-card");
+                yield return WaitUntil(() => chip.worldBound.width > 1f, "패널 배치");
+                Assert.That(panel.Host, Is.SameAs(host));
+
+                // 접힌 채로 시작하고, 작은 단추 자리의 포인터만 가져감
+                Assert.That(panel.IsExpanded, Is.False);
+                Assert.That(IsShown(chip), Is.True);
+                Assert.That(IsShown(card), Is.False);
+                Vector2 chipScreen = PanelToScreen(root.panel, chip.worldBound.center);
+                Vector2 emptyScreen = PanelToScreen(root.panel, new Vector2(40f, root.worldBound.height - 40f));
+                Assert.That(panel.BlocksPointer(chipScreen), Is.True);
+                Assert.That(panel.BlocksPointer(emptyScreen), Is.False);
+
+                Click(chip);
+                yield return WaitUntil(() => card.worldBound.width > 1f, "펼친 판 배치");
+                Assert.That(panel.IsExpanded, Is.True);
+                Assert.That(IsShown(chip), Is.False);
+                Vector2 cardPanelPoint = new Vector2(card.worldBound.xMin + 8f, card.worldBound.yMax - 8f);
+                Vector2 cardScreen = PanelToScreen(root.panel, cardPanelPoint);
+                Assert.That(panel.BlocksPointer(cardScreen), Is.True);
+                Assert.That(panel.BlocksPointer(emptyScreen), Is.False);
+
+                // 판 위에서 누르기 시작하면 밖으로 나가 뗄 때까지 가져감
+                PressAt(root.panel, cardPanelPoint);
+                Assert.That(panel.BlocksPointer(emptyScreen), Is.True);
+                ReleaseAt(root.panel, new Vector2(40f, root.worldBound.height - 40f));
+                Assert.That(panel.BlocksPointer(emptyScreen), Is.False);
+
+                // 처음에는 설정 파일을 따름. 설정 파일에 없는 것은 고를 수 없음
+                var defaultButton = root.Q<Button>("agent-provider-default");
+                var claudeButton = root.Q<Button>("agent-provider-claude");
+                var grokButton = root.Q<Button>("agent-provider-grok");
+                var modelField = root.Q<TextField>("agent-model");
+                var modelNote = root.Q<Label>("agent-model-note");
+                Assert.That(panel.SelectedProvider, Is.EqualTo(string.Empty));
+                Assert.That(defaultButton.ClassListContains("agent-choice--selected"), Is.True);
+                Assert.That(claudeButton.enabledSelf, Is.True);
+                Assert.That(grokButton.enabledSelf, Is.False);
+                Assert.That(root.Q<Button>("agent-provider-antigravity").enabledSelf, Is.False);
+                Assert.That(modelField.enabledSelf, Is.False);
+                StringAssert.Contains("Codex", root.Q<Label>("agent-provider-note").text);
+                Click(grokButton);
+                Assert.That(panel.SelectedProvider, Is.EqualTo(string.Empty));
+                Assert.That(queue.DefaultProvider, Is.EqualTo(string.Empty));
+
+                Click(claudeButton);
+                Assert.That(panel.SelectedProvider, Is.EqualTo("claude"));
+                Assert.That(queue.DefaultProvider, Is.EqualTo("claude"));
+                Assert.That(queue.DefaultModel, Is.EqualTo(string.Empty));
+                Assert.That(claudeButton.ClassListContains("agent-choice--selected"), Is.True);
+                Assert.That(defaultButton.ClassListContains("agent-choice--selected"), Is.False);
+                Assert.That(modelField.enabledSelf, Is.True);
+                StringAssert.Contains("claude-model", modelNote.text);
+
+                // 쓸 수 없는 모델 글은 적용하지 않고 까닭을 보임
+                modelField.value = "claude model!";
+                Assert.That(queue.DefaultModel, Is.EqualTo(string.Empty));
+                Assert.That(modelNote.ClassListContains("agent-note--problem"), Is.True);
+                StringAssert.StartsWith("Not applied", modelNote.text);
+                modelField.value = " claude-big ";
+                Assert.That(queue.DefaultModel, Is.EqualTo("claude-big"));
+                Assert.That(modelNote.ClassListContains("agent-note--problem"), Is.False);
+                StringAssert.Contains("claude-big", modelNote.text);
+
+                var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
+                Assert.That(queue.TryEnqueue("turn", "첫 일", replyList.Add, out string firstId, out string error), Is.True, error);
+                Assert.That(queue.TryEnqueue("turn", "둘째 일", replyList.Add, out string secondId, out error), Is.True, error);
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                string json = null;
+                yield return PostRpc(descriptor, Rpc(GameRuntimeAgentQueue.PendingCommand), value => json = value);
+                AgentPendingResponse pending = JsonUtility.FromJson<AgentPendingResponse>(json);
+                Assert.That(pending.result.requests[0].options, Is.EqualTo("{\"provider\":\"claude\",\"model\":\"claude-big\"}"));
+
+                // 마지막으로 닫힌 일: 실패는 코드와 까닭, 답은 누가 어떤 모델로 답했는지
+                var lastGroup = root.Q("agent-last");
+                var lastTitle = root.Q<Label>("agent-last-title");
+                var lastDetail = root.Q<Label>("agent-last-detail");
+                Assert.That(IsShown(lastGroup), Is.False);
+                yield return PostRpc(descriptor,
+                    Rpc(GameRuntimeAgentQueue.FailCommand, $"\"requestId\":\"{firstId}\",\"code\":\"model_rejected\",\"message\":\"unknown model\""),
+                    value => json = value);
+                yield return null;
+                Assert.That(IsShown(lastGroup), Is.True);
+                Assert.That(lastTitle.text, Is.EqualTo("Last request failed"));
+                Assert.That(lastDetail.text, Is.EqualTo("model_rejected: unknown model"));
+                yield return PostRpc(descriptor,
+                    Rpc(GameRuntimeAgentQueue.SubmitCommand,
+                        $"\"requestId\":\"{secondId}\",\"result\":\"답\"," +
+                        "\"meta\":\"{\\\"provider\\\":\\\"claude\\\",\\\"model\\\":\\\"claude-big\\\",\\\"confirmedModel\\\":\\\"claude-big-1\\\"}\""),
+                    value => json = value);
+                Assert.That(lastTitle.text, Is.EqualTo("Last answer"));
+                Assert.That(lastDetail.text, Is.EqualTo("Answered by Claude with claude-big-1."));
+
+                // 호스트: 꺼짐 → 켜는 중(주 단추 못 누름) → exe가 없어 켜지 못함
+                var stateLabel = root.Q<Label>("agent-state");
+                var startButton = root.Q<Button>("agent-start");
+                var stopButton = root.Q<Button>("agent-stop");
+                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+                Assert.That(startButton.text, Is.EqualTo("Start"));
+                Assert.That(startButton.enabledSelf, Is.True);
+                Assert.That(stopButton.enabledSelf, Is.False);
+                bridge.enabled = false;
+                yield return null;
+                var changeList = new List<string>();
+                host.StateChanged += changed => changeList.Add($"{changed.State}:{changed.StateReason}");
+                Click(startButton);
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Starting));
+                Assert.That(stateLabel.text, Is.EqualTo("Starting"));
+                Assert.That(startButton.enabledSelf, Is.False);
+                Assert.That(stopButton.enabledSelf, Is.True);
+                // 켜는 중에 거듭 눌러도 다시 켜지 않음
+                Click(startButton);
+                Assert.That(changeList, Is.EqualTo(new[] { "Starting:waiting_for_session" }));
+                Click(stopButton);
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
+                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+
+                bridge.enabled = true;
+                Click(startButton);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Ended,
+                    "exe 없음 상태");
+                Assert.That(stateLabel.text, Is.EqualTo("Not started"));
+                Assert.That(stateLabel.ClassListContains("agent-status__state--problem"), Is.True);
+                StringAssert.Contains("missing-host.exe", root.Q<Label>("agent-state-detail").text);
+                Assert.That(startButton.text, Is.EqualTo("Start"));
+                Assert.That(startButton.enabledSelf, Is.True);
+
+                // 접으면 판 자리는 더 막지 않고, 작은 단추가 문제를 알림
+                Click(root.Q<Button>("agent-collapse"));
+                Assert.That(panel.IsExpanded, Is.False);
+                yield return null;
+                yield return null;
+                Assert.That(panel.BlocksPointer(cardScreen), Is.False);
+                Assert.That(chip.ClassListContains("agent-chip--problem"), Is.True);
+                StringAssert.Contains("Not started", root.Q<Label>("agent-chip-label").text);
+                panel.IsVisible = false;
+                yield return null;
+                Assert.That(panel.BlocksPointer(chipScreen), Is.False);
+
+                // 다시 만든 패널이 고른 것을 이어 씀
+                UnityEngine.Object.DestroyImmediate(holder);
+                holder = null;
+                queue.DefaultProvider = string.Empty;
+                queue.DefaultModel = string.Empty;
+                GameRuntimeAgentPanel secondPanel = NewAgentPanel(out secondHolder);
+                secondPanel.PreferenceKey = preferenceKey;
+                secondPanel.ExpandedOnStart = true;
+                secondHolder.SetActive(true);
+                yield return null;
+                Assert.That(secondPanel.IsExpanded, Is.True);
+                Assert.That(secondPanel.SelectedProvider, Is.EqualTo("claude"));
+                Assert.That(queue.DefaultProvider, Is.EqualTo("claude"));
+                Assert.That(queue.DefaultModel, Is.EqualTo("claude-big"));
+                Assert.That(PanelRoot(secondPanel).Q<TextField>("agent-model").value, Is.EqualTo("claude-big"));
+            }
+            finally
+            {
+                if (holder != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
+
+                if (secondHolder != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(secondHolder);
+                }
+
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+
+                PlayerPrefs.DeleteKey(preferenceKey + ".provider");
+                foreach (string provider in new[] { "codex", "grok", "claude", "antigravity" })
+                {
+                    PlayerPrefs.DeleteKey(preferenceKey + ".model." + provider);
+                }
+
+                PlayerPrefs.Save();
+                DeleteAgentHostFolder(folder);
+            }
+
+            yield return null;
+            Assert.That(Directory.Exists(folder), Is.False, "테스트 폴더가 남음");
+        }
+
+        /// <summary>
+        /// 패널의 단추로 진짜 호스트 exe를 켜고 끄는지, 켜진 동안 기다리는 일의 수를 보이는지 검증
+        /// 환경 변수 GAME_RUNTIME_MCP_HOST_EXE에 exe 경로가 있을 때만 실행
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentPanelStartsAndStopsTheRealHost()
+        {
+            string hostPath = RequireProgram(HostExeVariable);
+            string folder = NewAgentHostFolder();
+            string settingsPath = Path.Combine(folder, "agent settings.json");
+            // 모르는 종류의 일은 AI 프로그램을 켜지 않고 exe가 바로 닫음
+            File.WriteAllText(
+                settingsPath,
+                "{\"providers\":{\"codex\":{\"command\":" +
+                JsonText(Path.Combine(folder, "codex-never-started.cmd")) +
+                ",\"model\":\"test-model\"}},\"kinds\":{\"turn\":{\"timeoutSeconds\":20}}}",
+                new UTF8Encoding(false));
+            var services = new GameObject("AgentPanelRealServices");
+            services.SetActive(false);
+            GameObject holder = null;
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"agent-panel-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19885;
+                var queue = services.AddComponent<GameRuntimeAgentQueue>();
+                var host = services.AddComponent<GameRuntimeAgentHost>();
+                host.StartOnEnable = false;
+                host.HostExecutablePath = hostPath;
+                host.SettingsFilePath = settingsPath;
+                host.StateFolderPath = Path.Combine(folder, "state");
+                services.SetActive(true);
+
+                GameRuntimeAgentPanel panel = NewAgentPanel(out holder);
+                panel.RememberSelection = false;
+                panel.ExpandedOnStart = true;
+                holder.SetActive(true);
+                var root = PanelRoot(panel);
+                var stateLabel = root.Q<Label>("agent-state");
+                var startButton = root.Q<Button>("agent-start");
+                var stopButton = root.Q<Button>("agent-stop");
+                yield return WaitUntil(() => startButton.worldBound.width > 1f, "패널 배치");
+                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+
+                Click(startButton);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "단추로 켜짐");
+                int firstId = host.HostProcessId;
+                Assert.That(IsProcessAlive(firstId), Is.True);
+                Assert.That(stateLabel.text, Is.EqualTo("Ready"));
+                Assert.That(startButton.text, Is.EqualTo("Restart"));
+                Assert.That(stopButton.enabledSelf, Is.True);
+
+                // 기다리는 일이 있는 동안에는 건수를 보이고, exe가 닫으면 실패를 보임
+                var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
+                Assert.That(queue.TryEnqueue("no-such-kind", "닫힐 일", replyList.Add, out _, out string error), Is.True, error);
+                yield return null;
+                Assert.That(stateLabel.text, Is.EqualTo("Working (1)"));
+                yield return WaitUntil(() => replyList.Count == 1, "exe가 닫은 일");
+                yield return null;
+                Assert.That(stateLabel.text, Is.EqualTo("Ready"));
+                Assert.That(root.Q<Label>("agent-last-title").text, Is.EqualTo("Last request failed"));
+                StringAssert.StartsWith("kind_unknown", root.Q<Label>("agent-last-detail").text);
+
+                Click(startButton);
+                Assert.That(IsProcessAlive(firstId), Is.False);
+                yield return WaitUntil(
+                    () => host.State == GameRuntimeAgentHost.HostState.Running,
+                    "단추로 다시 켜짐");
+                int secondId = host.HostProcessId;
+                Assert.That(secondId, Is.Not.EqualTo(firstId));
+                StringAssert.Contains(secondId.ToString(), root.Q<Label>("agent-state-detail").text);
+
+                Click(stopButton);
+                Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
+                Assert.That(IsProcessAlive(secondId), Is.False);
+                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+                Assert.That(stopButton.enabledSelf, Is.False);
+            }
+            finally
+            {
+                if (holder != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
+
+                // 띄운 exe가 폴더를 잡고 있으므로 구성 요소를 바로 없애 exe를 끝낸 뒤에 지운다.
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+
+                DeleteAgentHostFolder(folder);
+            }
+
+            yield return null;
+            Assert.That(Directory.Exists(folder), Is.False, "테스트 폴더가 남음");
+        }
+#endif
 
         private static string RequireProgram(string variable)
         {
