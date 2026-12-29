@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
     /// </summary>
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed class GameRuntimeMcpBridge : MonoBehaviour
+    public sealed partial class GameRuntimeMcpBridge : MonoBehaviour
     {
         /// <summary>
         /// 등록된 런타임 명령을 Unity 메인 스레드에서 실행하는 대리자입니다.
@@ -200,6 +201,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         {
             /// <summary>
             /// 요청을 받은 직후 듣는 스레드에서 불립니다. 0이 아닌 값을 돌려주면 이후 시점에 그 값이 전달됩니다.
+            /// https로 들을 때(UseHttps)는 request가 null입니다.
             /// </summary>
             long OnAccepted(HttpListenerRequest request);
 
@@ -317,7 +319,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         }
 
         [Serializable]
-        private sealed class SessionDescriptor
+        private class SessionDescriptor
         {
             public int protocolVersion = ProtocolVersion;
             public string endpoint;
@@ -326,6 +328,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
             public string rpcPath = DefaultRpcPath;
             public string product;
             public int processId;
+        }
+
+        // https로 들을 때의 세션 기술자. 호스트는 이 지문과 같은 인증서를 내는 서버에만 토큰을 보낸다.
+        [Serializable]
+        private sealed class SecureSessionDescriptor : SessionDescriptor
+        {
+            public string tlsCertificateSha256;
         }
 
         [Serializable]
@@ -379,7 +388,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         // StartBridge 한 번이 만든 Listener와 그 요청들. 늦게 도는 작업 스레드가 다음 세션을 건드리지 못하게 묶는다.
         private sealed class ListenerRun
         {
-            public HttpListener Listener;
+            public Doorway Doorway;
             public string Token;
             public string TokenHeaderName;
             public int Capacity;
@@ -395,7 +404,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private sealed class HttpWork
         {
             public ListenerRun Run;
-            public HttpListenerContext Context;
+            public Exchange Exchange;
             public long Ticket;
             public bool Started;
             public bool HttpFinished;
@@ -453,6 +462,9 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         private const int ProtocolVersion = 1;
         private const int DefaultPort = 18765;
+
+        // https로 들을 때, 받았지만 아직 처리에 들어가지 않은 연결을 이만큼까지 둔다.
+        private const int MinimumPendingConnections = 8;
         private const int MaximumLogCapacity = 4096;
         private const int MaximumLogReadCount = 200;
         private const int DefaultLogReadCount = 50;
@@ -486,6 +498,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         [SerializeField, Min(1)] private int portSearchCount = 10;
         [SerializeField] private string rpcPath = DefaultRpcPath;
         [SerializeField] private string tokenHeaderName = TokenHeader;
+        [SerializeField] private bool useHttps;
 
         [Header("요청 제한")]
         [SerializeField, Min(1024)] private int maxRequestBytes = 65536;
@@ -517,8 +530,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private readonly object logGate = new object();
         private readonly Queue<LogRecord> logQueue = new Queue<LogRecord>();
 
-        private HttpListener listener;
+        private Doorway doorway;
         private Thread listenerThread;
+
+        // https로 시작하는 동안 인증서를 만드는 작업. 끝나면 Update가 듣기를 연다.
+        private Task<SessionIdentity> identityTask;
         private ListenerRun activeRun;
         private volatile IRequestObserver requestObserver;
         private string sessionToken = string.Empty;
@@ -537,8 +553,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
         /// 로컬 HTTP Listener가 실행 중인지 여부입니다.
         /// </summary>
         public bool IsListenerRunning =>
-            listener != null &&
-            listener.IsListening;
+            doorway != null &&
+            doorway.IsListening;
 
         /// <summary>
         /// 현재 선택된 로컬 포트입니다.
@@ -593,6 +609,17 @@ namespace lLCroweTool.GameRuntimeMcpHost
         {
             get => tokenHeaderName;
             set => tokenHeaderName = value;
+        }
+
+        /// <summary>
+        /// 켜면 https(TLS 1.2)로 듣고 세션 파일에 인증서 지문(tlsCertificateSha256)을 적습니다. StartBridge 전에 정합니다.
+        /// 인증서는 시작할 때마다 새로 만들고 개인 키는 파일로 쓰지 않습니다.
+        /// 만드는 데 몇 초 걸리므로 그동안은 세션 파일이 없고 IsListenerRunning이 false입니다.
+        /// </summary>
+        public bool UseHttps
+        {
+            get => useHttps;
+            set => useHttps = value;
         }
 
         /// <summary>
@@ -717,6 +744,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
             while (warningQueue.TryDequeue(out string warning))
             {
                 Debug.LogWarning($"[GameRuntimeMcpBridge] {warning}", this);
+            }
+
+            if (identityTask != null && identityTask.IsCompleted)
+            {
+                FinishSecureStart();
             }
 
             if (processRequestsInUpdate)
@@ -981,12 +1013,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         /// <summary>
         /// Listener를 시작하고 새 세션 기술자를 게시합니다.
+        /// UseHttps가 켜져 있으면 인증서를 만든 뒤에 듣기 시작하므로, true는 시작했다는 뜻이고 세션 파일은 조금 뒤에 생깁니다.
         /// </summary>
         public bool StartBridge()
         {
             if (started)
             {
-                return IsListenerRunning;
+                return IsListenerRunning || identityTask != null;
             }
 
             if (!Application.isPlaying)
@@ -1002,8 +1035,65 @@ namespace lLCroweTool.GameRuntimeMcpHost
             ResetLogBuffer();
             SubscribeLogs();
 
-            if (!TryStartListener(out string endpoint, out string failure))
+            if (useHttps)
             {
+                // 키를 만드는 데 몇 초 걸려 메인 스레드 밖에서 한다.
+                identityTask = Task.Run(SessionIdentity.Create);
+                return true;
+            }
+
+            return OpenListener(null);
+        }
+
+        private void FinishSecureStart()
+        {
+            Task<SessionIdentity> task = identityTask;
+            identityTask = null;
+
+            if (task.Status != TaskStatus.RanToCompletion)
+            {
+                string reason =
+                    task.Exception?.GetBaseException().Message ??
+                    "취소되었습니다.";
+
+                StopBridge();
+                Debug.LogWarning(
+                    $"[GameRuntimeMcpBridge] https 인증서를 만들지 못했습니다: {reason}",
+                    this);
+                return;
+            }
+
+            OpenListener(task.Result);
+        }
+
+        // 쓰이지 않게 된 인증서 작업을 치운다. 아직 만드는 중이면 끝난 뒤에 치운다.
+        private static void DiscardIdentity(Task<SessionIdentity> task)
+        {
+            task.ContinueWith(
+                finished =>
+                {
+                    if (finished.Status == TaskStatus.RanToCompletion)
+                    {
+                        finished.Result.Dispose();
+                    }
+                    else
+                    {
+                        // 실패를 읽어 두어 관찰되지 않은 예외로 남지 않게 한다.
+                        _ = finished.Exception;
+                    }
+                },
+                TaskContinuationOptions.ExecuteSynchronously);
+        }
+
+        // identity가 있으면 https로, 없으면 http로 듣는다.
+        private bool OpenListener(SessionIdentity identity)
+        {
+            if (!TryStartListener(
+                    identity,
+                    out string endpoint,
+                    out string failure))
+            {
+                identity?.Dispose();
                 StopBridge();
                 Debug.LogWarning(
                     $"[GameRuntimeMcpBridge] {failure}",
@@ -1013,7 +1103,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             try
             {
-                WriteSessionDescriptor(endpoint);
+                WriteSessionDescriptor(endpoint, identity?.Fingerprint);
             }
             catch (Exception exception)
             {
@@ -1027,7 +1117,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             int capacity = Mathf.Max(1, maxConcurrentRequests);
             var run = new ListenerRun
             {
-                Listener = listener,
+                Doorway = doorway,
                 Token = sessionToken,
                 TokenHeaderName = GetTokenHeaderName(),
                 Capacity = capacity,
@@ -1061,6 +1151,12 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             UnsubscribeLogs();
+
+            if (identityTask != null)
+            {
+                DiscardIdentity(identityTask);
+                identityTask = null;
+            }
 
             ListenerRun run = activeRun;
             activeRun = null;
@@ -1107,7 +1203,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             try
             {
-                listener?.Stop();
+                doorway?.Stop();
             }
             catch (ObjectDisposedException)
             {
@@ -1118,7 +1214,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             for (int index = 0; index < workArray.Length; index++)
             {
-                CloseHttpContext(workArray[index].Context, true);
+                CloseExchange(workArray[index].Exchange, true);
             }
 
             Thread stoppedThread = listenerThread;
@@ -1132,13 +1228,13 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             try
             {
-                listener?.Close();
+                doorway?.Close();
             }
             catch (ObjectDisposedException)
             {
             }
 
-            listener = null;
+            doorway = null;
 
             if (run != null)
             {
@@ -1203,6 +1299,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         }
 
         private bool TryStartListener(
+            SessionIdentity identity,
             out string endpoint,
             out string failure)
         {
@@ -1218,13 +1315,50 @@ namespace lLCroweTool.GameRuntimeMcpHost
                  offset++)
             {
                 int port = firstPort + offset;
+
+                if (identity != null)
+                {
+                    var secureCandidate =
+                        new TcpListener(IPAddress.Loopback, port);
+
+                    try
+                    {
+                        secureCandidate.Start();
+                        doorway = new SecureDoorway(
+                            secureCandidate,
+                            identity,
+                            () => Math.Max(1024, maxRequestBytes),
+                            Math.Max(1, requestTimeoutSeconds) * 1000,
+                            Math.Max(
+                                MinimumPendingConnections,
+                                Mathf.Max(1, maxConcurrentRequests) * 2));
+                        activePort = port;
+                        endpoint = $"https://127.0.0.1:{port}/";
+                        return true;
+                    }
+                    catch (Exception exception)
+                    {
+                        lastException = exception;
+
+                        try
+                        {
+                            secureCandidate.Stop();
+                        }
+                        catch (Exception)
+                        {
+                        }
+                    }
+
+                    continue;
+                }
+
                 var candidate = new HttpListener();
                 candidate.Prefixes.Add($"http://127.0.0.1:{port}/");
 
                 try
                 {
                     candidate.Start();
-                    listener = candidate;
+                    doorway = new PlainDoorway(candidate);
                     activePort = port;
                     endpoint = $"http://127.0.0.1:{port}/";
                     return true;
@@ -1241,7 +1375,9 @@ namespace lLCroweTool.GameRuntimeMcpHost
             return false;
         }
 
-        private void WriteSessionDescriptor(string endpoint)
+        private void WriteSessionDescriptor(
+            string endpoint,
+            string certificateFingerprint)
         {
             string safeFileName = Path.GetFileName(sessionFileName);
             if (string.IsNullOrWhiteSpace(safeFileName))
@@ -1256,17 +1392,23 @@ namespace lLCroweTool.GameRuntimeMcpHost
             string temporaryPath =
                 sessionPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
-            var descriptor = new SessionDescriptor
-            {
-                endpoint = endpoint,
-                token = sessionToken,
-                tokenHeader = GetTokenHeaderName(),
-                rpcPath = NormalizePath(rpcPath),
-                product = GetSessionProductName(),
-                processId = System.Diagnostics.Process
-                    .GetCurrentProcess()
-                    .Id
-            };
+            // http 세션 파일은 지문 칸 없이 예전 모양 그대로 쓴다.
+            SessionDescriptor descriptor =
+                certificateFingerprint == null
+                    ? new SessionDescriptor()
+                    : new SecureSessionDescriptor
+                    {
+                        tlsCertificateSha256 = certificateFingerprint
+                    };
+
+            descriptor.endpoint = endpoint;
+            descriptor.token = sessionToken;
+            descriptor.tokenHeader = GetTokenHeaderName();
+            descriptor.rpcPath = NormalizePath(rpcPath);
+            descriptor.product = GetSessionProductName();
+            descriptor.processId = System.Diagnostics.Process
+                .GetCurrentProcess()
+                .Id;
 
             string json = JsonUtility.ToJson(descriptor, true);
 
@@ -1347,16 +1489,18 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             // 한 번에 하나씩: 듣는 스레드가 받은 요청을 끝까지 처리한 뒤 다음 요청을 받는다.
             while (!run.Stopping &&
-                   run.Listener.IsListening)
+                   run.Doorway.IsListening)
             {
+                Exchange exchange = null;
+
                 try
                 {
-                    HttpListenerContext context = run.Listener.GetContext();
+                    exchange = run.Doorway.Accept();
                     HandleHttp(
                         run,
-                        context,
+                        exchange,
                         null,
-                        ObserveAccepted(context.Request));
+                        ObserveAccepted(exchange.ListenerRequest));
                 }
                 catch (HttpListenerException)
                 {
@@ -1378,18 +1522,28 @@ namespace lLCroweTool.GameRuntimeMcpHost
                             $"Listener 오류: {exception.Message}");
                     }
                 }
+                finally
+                {
+                    // 답을 보내지 못한 연결은 끊는다.
+                    if (exchange != null)
+                    {
+                        CloseExchange(
+                            exchange,
+                            run.Stopping || !exchange.Replied);
+                    }
+                }
             }
         }
 
         private void ListenConcurrently(ListenerRun run)
         {
             while (!run.Stopping &&
-                   run.Listener.IsListening)
+                   run.Doorway.IsListening)
             {
                 bool slotHeld = false;
                 bool registered = false;
                 bool scheduled = false;
-                HttpListenerContext context = null;
+                Exchange exchange = null;
                 HttpWork work = null;
 
                 try
@@ -1403,12 +1557,12 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         return;
                     }
 
-                    context = run.Listener.GetContext();
+                    exchange = run.Doorway.Accept();
                     work = new HttpWork
                     {
                         Run = run,
-                        Context = context,
-                        Ticket = ObserveAccepted(context.Request)
+                        Exchange = exchange,
+                        Ticket = ObserveAccepted(exchange.ListenerRequest)
                     };
 
                     lock (run.Gate)
@@ -1460,7 +1614,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 {
                     if (!scheduled)
                     {
-                        CloseHttpContext(context, true);
+                        CloseExchange(exchange, true);
 
                         if (registered)
                         {
@@ -1493,7 +1647,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     work.Started = true;
                 }
 
-                HandleHttp(run, work.Context, work, work.Ticket);
+                HandleHttp(run, work.Exchange, work, work.Ticket);
             }
             catch (OperationCanceledException) when (run.Stopping)
             {
@@ -1508,7 +1662,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
             finally
             {
-                CloseHttpContext(work.Context, run.Stopping);
+                CloseExchange(work.Exchange, run.Stopping);
                 FinishHttp(work);
             }
         }
@@ -1701,33 +1855,18 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
         }
 
-        private static void CloseHttpContext(
-            HttpListenerContext context,
+        private static void CloseExchange(
+            Exchange exchange,
             bool abort)
         {
-            if (context == null)
+            if (exchange == null)
             {
                 return;
             }
 
             try
             {
-                if (abort)
-                {
-                    context.Response.Abort();
-                }
-                else
-                {
-                    context.Response.Close();
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            try
-            {
-                context.Request.InputStream.Close();
+                exchange.Close(abort);
             }
             catch (Exception)
             {
@@ -1796,7 +1935,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private void Reply(
             ListenerRun run,
             HttpWork work,
-            HttpListenerContext context,
+            Exchange exchange,
             long ticket,
             HttpReply reply)
         {
@@ -1806,7 +1945,9 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return;
             }
 
-            WriteHttp(context.Response, reply);
+            exchange.Write(
+                reply.StatusCode,
+                Encoding.UTF8.GetBytes(reply.Body));
 
             IRequestObserver observer = requestObserver;
             if (observer == null || ticket == 0)
@@ -1825,20 +1966,20 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
         private void HandleHttp(
             ListenerRun run,
-            HttpListenerContext context,
+            Exchange exchange,
             HttpWork work,
             long ticket)
         {
-            HttpListenerRequest request = context.Request;
             string path = NormalizePath(rpcPath);
+            IPAddress remoteAddress = exchange.RemoteAddress;
 
-            if (request.RemoteEndPoint != null &&
-                !IPAddress.IsLoopback(request.RemoteEndPoint.Address))
+            if (remoteAddress != null &&
+                !IPAddress.IsLoopback(remoteAddress))
             {
                 Reply(
                     run,
                     work,
-                    context,
+                    exchange,
                     ticket,
                     ErrorReply(
                         403,
@@ -1847,20 +1988,34 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 return;
             }
 
+            if (exchange.Malformed)
+            {
+                Reply(
+                    run,
+                    work,
+                    exchange,
+                    ticket,
+                    ErrorReply(
+                        400,
+                        "bad_request",
+                        "HTTP 요청을 읽지 못했습니다."));
+                return;
+            }
+
             if (!string.Equals(
-                    request.HttpMethod,
+                    exchange.Method,
                     "POST",
                     StringComparison.OrdinalIgnoreCase) ||
-                request.Url == null ||
+                exchange.Path == null ||
                 !string.Equals(
-                    request.Url.AbsolutePath,
+                    exchange.Path,
                     path,
                     StringComparison.Ordinal))
             {
                 Reply(
                     run,
                     work,
-                    context,
+                    exchange,
                     ticket,
                     ErrorReply(
                         404,
@@ -1871,14 +2026,14 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             if (string.IsNullOrEmpty(run.Token) ||
                 !string.Equals(
-                    request.Headers[run.TokenHeaderName],
+                    exchange.Header(run.TokenHeaderName),
                     run.Token,
                     StringComparison.Ordinal))
             {
                 Reply(
                     run,
                     work,
-                    context,
+                    exchange,
                     ticket,
                     ErrorReply(
                         401,
@@ -1888,12 +2043,12 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             int bodyLimit = Math.Max(1024, maxRequestBytes);
-            if (!TryReadBody(request, bodyLimit, out string requestJson))
+            if (!exchange.TryReadBody(bodyLimit, out string requestJson))
             {
                 Reply(
                     run,
                     work,
-                    context,
+                    exchange,
                     ticket,
                     ErrorReply(
                         413,
@@ -1951,7 +2106,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 Reply(
                     run,
                     work,
-                    context,
+                    exchange,
                     ticket,
                     ErrorReply(
                         504,
@@ -1967,56 +2122,9 @@ namespace lLCroweTool.GameRuntimeMcpHost
             Reply(
                 run,
                 work,
-                context,
+                exchange,
                 ticket,
                 pending.Completion.Task.Result);
-        }
-
-        private static bool TryReadBody(
-            HttpListenerRequest request,
-            int maxBytes,
-            out string body)
-        {
-            body = string.Empty;
-
-            if (request.ContentLength64 > maxBytes)
-            {
-                return false;
-            }
-
-            using (var memory = new MemoryStream())
-            {
-                byte[] buffer = new byte[4096];
-                int totalBytes = 0;
-
-                while (true)
-                {
-                    int readBytes =
-                        request.InputStream.Read(
-                            buffer,
-                            0,
-                            buffer.Length);
-
-                    if (readBytes <= 0)
-                    {
-                        break;
-                    }
-
-                    totalBytes += readBytes;
-                    if (totalBytes > maxBytes)
-                    {
-                        return false;
-                    }
-
-                    memory.Write(buffer, 0, readBytes);
-                }
-
-                Encoding encoding =
-                    request.ContentEncoding ?? Encoding.UTF8;
-
-                body = encoding.GetString(memory.ToArray());
-                return true;
-            }
         }
 
         private HttpReply Dispatch(
@@ -2800,25 +2908,6 @@ namespace lLCroweTool.GameRuntimeMcpHost
             }
 
             return builder.ToString();
-        }
-
-        private static void WriteHttp(
-            HttpListenerResponse response,
-            HttpReply reply)
-        {
-            byte[] bytes =
-                Encoding.UTF8.GetBytes(reply.Body);
-
-            response.StatusCode = reply.StatusCode;
-            response.ContentType =
-                "application/json; charset=utf-8";
-            response.ContentLength64 = bytes.Length;
-            response.Headers["Cache-Control"] = "no-store";
-
-            using (Stream output = response.OutputStream)
-            {
-                output.Write(bytes, 0, bytes.Length);
-            }
         }
     }
 }

@@ -24,6 +24,32 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             public string tokenHeader;
             public string rpcPath;
             public string product;
+            public string tlsCertificateSha256;
+        }
+
+        // 세션 파일의 지문과 같은 인증서일 때만 연결을 받아들임. 호스트 exe가 하는 것과 같은 검사
+        private sealed class PinnedCertificate : CertificateHandler
+        {
+            private readonly string fingerprint;
+
+            public PinnedCertificate(string fingerprint)
+            {
+                this.fingerprint = fingerprint;
+            }
+
+            protected override bool ValidateCertificate(byte[] certificateData)
+            {
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    var builder = new StringBuilder();
+                    foreach (byte value in sha.ComputeHash(certificateData))
+                    {
+                        builder.Append(value.ToString("x2"));
+                    }
+
+                    return builder.ToString() == fingerprint;
+                }
+            }
         }
 
         [Serializable]
@@ -997,6 +1023,124 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         /// <summary>
         /// 화면 캡처 PNG가 크기 상한을 넘으면 가로세로를 반씩 줄이는지 검증
         /// </summary>
+        /// <summary>
+        /// https로 켠 브리지가 세션 파일의 지문과 같은 인증서로 답하고, 평문 요청에는 HTTP로 답하지 않으며,
+        /// 말없이 붙어 있는 연결에 막히지 않는지 검증. http로 켠 세션 파일은 예전 모양 그대로인지도 함께 확인
+        /// </summary>
+        [UnityTest]
+        public IEnumerator HttpsBridgeAnswersOnlyOverItsPinnedCertificate()
+        {
+            var services = new GameObject("HttpsBridgeServices");
+            services.SetActive(false);
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"https-bridge-test-{Guid.NewGuid():N}.json";
+                bridge.SessionProductName = "UnityGameRuntimeHttpsTest";
+                bridge.PreferredPort = 19915;
+                bridge.UseHttps = true;
+                services.SetActive(true);
+                yield return null;
+
+                // 인증서를 만드는 동안에는 세션 파일이 없고, 다 만든 뒤에 듣기 시작함
+                yield return WaitUntil(
+                    () => bridge.IsListenerRunning && File.Exists(bridge.SessionPath),
+                    "https 세션 파일");
+                SessionDescriptor descriptor =
+                    JsonUtility.FromJson<SessionDescriptor>(
+                        File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                Assert.That(descriptor.endpoint, Is.EqualTo($"https://127.0.0.1:{bridge.ActivePort}/"));
+                Assert.That(descriptor.tlsCertificateSha256, Does.Match("^[0-9a-f]{64}$"));
+
+                string json = null;
+                yield return PostRpc(descriptor, Rpc("runtime.status"), value => json = value);
+                StatusResponse status = JsonUtility.FromJson<StatusResponse>(json);
+                Assert.That(status.ok, Is.True, json);
+                Assert.That(status.result.product, Is.EqualTo("UnityGameRuntimeHttpsTest"));
+
+                // 토큰 검사는 https에서도 같음
+                yield return PostRpc(
+                    descriptor,
+                    Rpc("runtime.status"),
+                    value => json = value,
+                    token: "invalid-token",
+                    expectedStatusCode: 401);
+                Assert.That(
+                    JsonUtility.FromJson<StatusResponse>(json).error.code,
+                    Is.EqualTo("unauthorized"));
+
+                // 붙기만 하고 아무것도 보내지 않는 연결이 있어도 다음 요청은 지나감
+                using (var silent = new System.Net.Sockets.TcpClient())
+                {
+                    silent.Connect(System.Net.IPAddress.Loopback, bridge.ActivePort);
+                    yield return PostRpc(descriptor, Rpc("runtime.status"), value => json = value);
+                    Assert.That(JsonUtility.FromJson<StatusResponse>(json).ok, Is.True, json);
+                }
+
+                // 암호화하지 않은 요청은 토큰이 맞아도 HTTP 답을 받지 못함
+                using (var plain = new System.Net.Sockets.TcpClient())
+                {
+                    plain.Connect(System.Net.IPAddress.Loopback, bridge.ActivePort);
+                    System.Net.Sockets.NetworkStream stream = plain.GetStream();
+                    byte[] request = Encoding.ASCII.GetBytes(
+                        $"POST {descriptor.rpcPath} HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                        $"{descriptor.tokenHeader}: {descriptor.token}\r\nContent-Length: 2\r\n\r\n{{}}");
+                    stream.Write(request, 0, request.Length);
+                    byte[] buffer = new byte[256];
+                    System.Threading.Tasks.Task<int> read =
+                        stream.ReadAsync(buffer, 0, buffer.Length);
+                    yield return WaitUntil(() => read.IsCompleted, "평문 요청이 끊김", 15f);
+
+                    // 연결이 끊기거나 TLS 경고만 돌아옴
+                    if (read.Status == System.Threading.Tasks.TaskStatus.RanToCompletion &&
+                        read.Result > 0)
+                    {
+                        StringAssert.DoesNotStartWith(
+                            "HTTP/",
+                            Encoding.ASCII.GetString(buffer, 0, read.Result));
+                    }
+                }
+
+                // 멈추면 세션 파일이 없어지고, http로 다시 켜면 세션 파일에 지문 칸이 없음
+                string sessionPath = bridge.SessionPath;
+                bridge.StopBridge();
+                Assert.That(File.Exists(sessionPath), Is.False);
+                Assert.That(bridge.IsListenerRunning, Is.False);
+
+                bridge.UseHttps = false;
+                Assert.That(bridge.StartBridge(), Is.True);
+                Assert.That(bridge.IsListenerRunning, Is.True);
+                string plainSession = File.ReadAllText(bridge.SessionPath, Encoding.UTF8);
+                StringAssert.DoesNotContain("tlsCertificateSha256", plainSession);
+                descriptor = JsonUtility.FromJson<SessionDescriptor>(plainSession);
+                Assert.That(descriptor.endpoint, Is.EqualTo($"http://127.0.0.1:{bridge.ActivePort}/"));
+                yield return PostRpc(descriptor, Rpc("runtime.status"), value => json = value);
+                Assert.That(JsonUtility.FromJson<StatusResponse>(json).ok, Is.True, json);
+                bridge.StopBridge();
+
+                // 인증서를 만드는 중에 멈추면 듣기를 열지 않고 세션 파일도 만들지 않음
+                bridge.UseHttps = true;
+                Assert.That(bridge.StartBridge(), Is.True);
+                bridge.StopBridge();
+                float settleUntil = Time.realtimeSinceStartup + 6f;
+                while (Time.realtimeSinceStartup < settleUntil)
+                {
+                    Assert.That(bridge.IsListenerRunning, Is.False);
+                    Assert.That(bridge.SessionPath, Is.Empty);
+                    yield return null;
+                }
+            }
+            finally
+            {
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+            }
+
+            yield return null;
+        }
+
         [Test]
         public void ScreenshotShrinksUntilItFitsTheLimit()
         {
@@ -1323,6 +1467,21 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         [UnityTest]
         public IEnumerator AgentHostCarriesOneRequestThroughTheRealHost()
         {
+            yield return CarryOneRequestThroughTheRealHost(false);
+        }
+
+        /// <summary>
+        /// 브리지를 https로 켰을 때도 진짜 호스트 exe가 세션 파일의 지문으로 붙어 일 하나를 나르는지 검증
+        /// 환경 변수 GAME_RUNTIME_MCP_HOST_EXE와 GAME_RUNTIME_MCP_FAKE_AGENT_EXE가 있을 때만 실행
+        /// </summary>
+        [UnityTest]
+        public IEnumerator AgentHostCarriesOneRequestThroughTheRealHostOverHttps()
+        {
+            yield return CarryOneRequestThroughTheRealHost(true);
+        }
+
+        private IEnumerator CarryOneRequestThroughTheRealHost(bool useHttps)
+        {
             string hostPath = RequireProgram(HostExeVariable);
             string fakeAgentPath = RequireProgram(FakeAgentExeVariable);
             string folder = NewAgentHostFolder();
@@ -1360,7 +1519,8 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             {
                 var bridge = services.AddComponent<GameRuntimeMcpBridge>();
                 bridge.SessionFileName = $"agent-host-test-{Guid.NewGuid():N}.json";
-                bridge.PreferredPort = 19935;
+                bridge.PreferredPort = useHttps ? 19925 : 19935;
+                bridge.UseHttps = useHttps;
                 var queue = services.AddComponent<GameRuntimeAgentQueue>();
                 var host = services.AddComponent<GameRuntimeAgentHost>();
                 host.HostExecutablePath = hostPath;
@@ -1370,6 +1530,9 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 yield return WaitUntil(
                     () => host.State == GameRuntimeAgentHost.HostState.Running,
                     "exe 켜짐");
+                StringAssert.Contains(
+                    useHttps ? "\"https://127.0.0.1:" : "\"http://127.0.0.1:",
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
 
                 var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
                 Assert.That(queue.TryEnqueue("turn", "hello from the game", replyList.Add,
@@ -1564,6 +1727,13 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 request.SetRequestHeader(
                     descriptor.tokenHeader,
                     token ?? descriptor.token);
+
+                // https 세션이면 호스트처럼 세션 파일의 지문으로 서버를 확인함
+                if (!string.IsNullOrEmpty(descriptor.tlsCertificateSha256))
+                {
+                    request.certificateHandler =
+                        new PinnedCertificate(descriptor.tlsCertificateSha256);
+                }
 
                 yield return request.SendWebRequest();
 

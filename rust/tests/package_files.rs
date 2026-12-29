@@ -133,7 +133,8 @@ fn game_manifest_requires_the_minimum_inputs() {
 fn bridge_source_has_the_registry_and_diagnostics_surface() {
     let bridge = source("GameRuntimeMcpBridge.cs");
     for text in [
-        "public sealed class GameRuntimeMcpBridge",
+        "public sealed partial class GameRuntimeMcpBridge",
+        "public bool UseHttps",
         "public bool RegisterAll(",
         "public int UnregisterAll(",
         r#"private const string RuntimeStatusCommand = "runtime.status";"#,
@@ -150,6 +151,16 @@ fn bridge_source_has_the_registry_and_diagnostics_surface() {
         "main_thread_timeout_unknown",
     ] {
         assert!(bridge.contains(text), "the bridge lacks {text:?}");
+    }
+    // https로 듣는 길: 플레이마다 만드는 인증서와 TLS 1.2. 세션 파일에는 지문만 적는다.
+    let transport = source("GameRuntimeMcpBridgeTransport.cs");
+    assert!(bridge.contains("new TcpListener(IPAddress.Loopback, port)"), "the https listener must bind to loopback");
+    for text in ["public sealed partial class GameRuntimeMcpBridge", "SslProtocols.Tls12", "PersistKeyInCsp = false", "RSACertificateExtensions.CopyWithPrivateKey("] {
+        assert!(transport.contains(text), "the transport lacks {text:?}");
+    }
+    // 개인 키와 인증서를 파일이나 인증서 저장소에 쓰지 않는다.
+    for text in ["File.Write", "X509Store", ".Export(", "ExportParameters(true)", "IPAddress.Any"] {
+        assert!(!transport.contains(text), "the transport must not have {text:?}");
     }
     for text in [
         "Thread.Abort",

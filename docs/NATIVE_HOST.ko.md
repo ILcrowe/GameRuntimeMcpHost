@@ -129,7 +129,7 @@ Runtime이 받는 요청 (요청 줄, 헤더 순서와 값, 본문)
 
 연결 경계: http와 https만 받는 `endpoint`(https는 인증서 지문 고정), 숫자 loopback 주소와 숫자만으로 적은 포트, 프록시 미사용, Runtime 응답 상한 64 MiB, UTF-8로 쓸 수 없는 글자의 `\uXXXX` 표기. 기준은 [`SECURITY.md`](../SECURITY.md), 입력과 기대 답은 `rust/tests/data/frozen_cases.txt`의 `boundary` 줄.
 
-`https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 검사에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을 쓴다. 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인하지만 실제 TLS 서버에 붙여 보지는 않았다. `https`는 Windows 10 1809 이상이 필요하다.
+`https` 연결(TLS 맺기, 지문 확인, 맺어진 뒤의 실패)은 프로세스 검사에 아직 들어 있지 않다. 실행 파일은 Windows SChannel을 쓴다. 단위 테스트가 연결 전 검사, 첫 인사(TLS 1.2, ECDHE + AES-GCM 조합만, 서버 이름 없음), 연결 실패 결과까지 확인한다. 실제 TLS 서버에 붙는 것은 Unity PlayMode 테스트(`AgentHostCarriesOneRequestThroughTheRealHostOverHttps`)가 https로 켠 Unity Bridge 앞에서 확인한다. `https`는 Windows 10 1809 이상이 필요하다.
 
 `User-Agent`는 값만 가리고 요청의 나머지를 바이트 그대로 견준다. `--help`는 종료 코드만 견주고 stderr는 견주지 않는다. Windows가 지어 주는 오류 문장(`[WinError N]` 뒤)은 표시 언어에 따라 달라 번호까지만 견준다.
 

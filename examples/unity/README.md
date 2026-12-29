@@ -22,6 +22,7 @@ MCP client
 | File | Purpose |
 |---|---|
 | `Runtime/GameRuntimeMcpBridge.cs` | Session, token, listener, main-thread queue, command registry, diagnostics |
+| `Runtime/GameRuntimeMcpBridgeTransport.cs` | The two ways the bridge listens (http, https) and the per-run certificate |
 | `Runtime/GameRuntimeAgentQueue.cs` | Optional queue of work the game hands to an AI, with the commands to ask for it and answer it |
 | `Runtime/GameRuntimeAgentHost.cs` | Optional component that starts the host executable in `agent` mode when play begins and ends it when play ends |
 | `Runtime/SampleGameRuntimeHandler.cs` | State, surroundings, movement, interaction, chat |
@@ -47,6 +48,18 @@ game-runtime-mcp-host.exe `
   --session-product UnityGameRuntime `
   --tools-file C:\path\to\GameRuntimeMcpHost\examples\unity\game-runtime.tools.json
 ```
+
+## Listening over https
+
+Turn on `Use Https` on the bridge (or set `bridge.UseHttps = true` before `StartBridge`) and it listens on `https://127.0.0.1:<port>/` and writes the certificate fingerprint (`tlsCertificateSha256`) into the session file. The host sends the token and the commands only to a server that presents the certificate with that fingerprint. It is off by default, and with it off the bridge listens over http exactly as before.
+
+- The certificate is self-signed (RSA 2048) and made anew on every start. The private key stays in the game process's memory. It is not written to a file or to the Windows certificate store, and no administrator rights are needed
+- Making the certificate takes a few seconds (1.5 to 3.5 seconds in the Unity 6000.7 editor). It is made off the main thread so play does not stall. Until it is ready there is no session file and `IsListenerRunning` is false. `GameRuntimeAgentHost` waits for the session file
+- One request per connection. The request body length is taken from `Content-Length` only
+- A request that is not encrypted gets no answer, even with the right token
+- The `request` passed to `IRequestObserver.OnAccepted` is null over https
+- Checked in the Unity 6000.7 editor (Mono). Not checked in an IL2CPP build
+- The host needs Windows 10 version 1809 or later for https
 
 ## Tools
 
@@ -343,6 +356,7 @@ Every settings field, option, failure code and the storage layout are in [`EXTER
 ## Boundaries
 
 - Numeric loopback only
+- With `Use Https` on, answers over TLS 1.2 only and gives no answer to a plain request
 - Per-run unlogged token
 - Bounded request body, timeout, and per-frame dispatch
 - Main-thread game command execution
@@ -370,16 +384,18 @@ GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 GameRuntimeMcpTests.AgentQueueCarriesScopeDeadlineProgressAndMeta
 GameRuntimeMcpTests.DeferredCommandsReplyLaterOrClose
+GameRuntimeMcpTests.HttpsBridgeAnswersOnlyOverItsPinnedCertificate
 GameRuntimeMcpTests.ScreenshotShrinksUntilItFitsTheLimit
 GameRuntimeMcpTests.AgentHostResolvesPathsAndQuotesTheCommandLine
 GameRuntimeMcpTests.AgentHostWaitsForTheSessionAndReportsMissingFiles
 GameRuntimeMcpTests.AgentHostStartsStopsAndReportsTheRealHost
 GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHost
+GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHostOverHttps
 ```
 
 When the bridge is added as a package, list `com.llcrowe.game-runtime-mcp-host` under `testables` in `Packages/manifest.json` so the Test Runner shows these tests.
 
-The last two tests start built programs, so they take the paths from environment variables and are skipped without them. Run `cargo build --release` in `rust` and set the variables before starting Unity.
+The three tests with `RealHost` in their names start built programs, so they take the paths from environment variables and are skipped without them. Run `cargo build --release` in `rust` and set the variables before starting Unity.
 
 | Environment variable | Value |
 |---|---|

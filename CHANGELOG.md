@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## 미출시
 
+- Unity Bridge: https로 듣는 선택지를 더함(`Use Https`, 코드에서는 `UseHttps`). 켜면 `https://127.0.0.1:<포트>/`로 듣고 Session 파일에 인증서 지문(`tlsCertificateSha256`)을 적어, Host가 그 인증서를 내는 서버에만 Token과 명령을 보냄. 기본값은 꺼짐이고 끈 채로는 http 동작과 Session 파일 모양이 그대로
+  - 인증서는 시작할 때마다 새로 만드는 자체 서명 인증서(RSA 2048). 개인 키는 게임 프로세스 메모리에만 두고 파일이나 Windows 인증서 저장소에 넣지 않음. 관리자 권한 불필요
+  - 인증서를 만드는 데 Unity 6000.7 편집기에서 1.5~3.5초가 걸려 메인 스레드 밖에서 만듦. 그동안은 Session 파일이 없음
+  - `HttpListener`는 메모리에만 있는 키로 https를 열 수 없어, https는 `TcpListener` 위에 TLS 1.2(`SslStream`)를 얹고 HTTP 요청을 직접 읽음. TLS 악수와 요청 읽기는 작업 스레드에서 5초 안에 끝내고 다 읽은 요청만 넘겨, 말없이 붙어 있는 연결이 다음 요청을 막지 못함
+  - 요청 처리 코드는 두 전송이 함께 쓰도록 고침(`Runtime/GameRuntimeMcpBridgeTransport.cs`). `IRequestObserver.OnAccepted`의 `request`는 https일 때 null
+  - Unity PlayMode 테스트 2건 추가(전체 12건): 지문에 맞는 인증서로만 답함·평문 요청 거절·http Session 파일 모양 유지, 진짜 실행 파일이 https로 붙어 일 한 건 왕복. Unity 6000.7 편집기(Mono)에서 확인했고 IL2CPP 빌드는 확인하지 않음
 - 단일 실행 파일: `agent` 실행 방식이 Antigravity CLI(`agy`)를 받음. 설정 파일에 `providers.antigravity`(`command`, `model` 필수, `reasoningEffort`, `systemPrompt`)를 적으면 그 종류의 일을 켜 둔 Antigravity(`agy acp`)에 이어 보냄. Rust로 새로 씀(`rust/src/provider/antigravity.rs`)
   - 프로세스 하나를 모든 대화 이름과 `Scope`가 함께 쓰고 대화만 바꿈
   - Antigravity에는 도구를 빼고 켜는 인자가 없어, 모든 도구 호출을 거절하는 훅 파일(`.agents/hooks.json`) 하나만 둔 작업 폴더에서 켬. 그 폴더에 다른 것이 있으면 켜지 않음. 턴마다 도구 호출을 지켜보다 끝까지 돈 도구나 거절로 끝나지 않은 호출이 보이면 Antigravity를 끄고 답을 받지 않음(`generation_failed`)

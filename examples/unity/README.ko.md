@@ -31,6 +31,7 @@ examples/unity/
 │
 ├─ Runtime/
 │  ├─ GameRuntimeMcpBridge.cs
+│  ├─ GameRuntimeMcpBridgeTransport.cs
 │  ├─ GameRuntimeInputHandler.cs
 │  ├─ GameRuntimeAgentQueue.cs
 │  ├─ GameRuntimeAgentHost.cs
@@ -82,7 +83,8 @@ Boot Scene
 ├─ Session File Name
 ├─ Preferred Port
 ├─ Port Search Count
-└─ RPC Path
+├─ RPC Path
+└─ Use Https
 
 요청 제한
 ├─ Max Request Bytes
@@ -96,6 +98,19 @@ Boot Scene
 ├─ Diagnostics Folder Name
 └─ Source Revision
 ```
+
+### https로 듣기
+
+`Use Https`를 켜면 Bridge가 `https://127.0.0.1:<포트>/`로 듣고, Session 파일에 인증서 지문(`tlsCertificateSha256`)을 함께 적는다. Host는 그 지문과 같은 인증서를 내는 서버에만 Token과 명령을 보낸다. 기본값은 꺼짐이고, 끈 채로는 예전과 같은 http로 듣는다.
+
+- 인증서는 시작할 때마다 새로 만드는 자체 서명 인증서(RSA 2048). 개인 키는 게임 프로세스 메모리에만 두고 파일이나 Windows 인증서 저장소에 넣지 않음. 관리자 권한 불필요
+- 인증서를 만드는 데 몇 초 걸림(Unity 6000.7 편집기에서 1.5~3.5초). 플레이가 멈추지 않도록 뒤에서 만들며, 그동안은 Session 파일이 없고 `IsListenerRunning`이 false. `GameRuntimeAgentHost`는 Session 파일이 생길 때까지 기다림
+- 연결 하나에 요청 하나. 요청 본문 길이는 `Content-Length`로만 받음
+- 암호화하지 않은 요청에는 Token이 맞아도 답하지 않음
+- `IRequestObserver.OnAccepted`가 받는 `request`는 https일 때 null
+- 코드로 만들 때는 `StartBridge` 전에 `bridge.UseHttps = true`
+- Unity 6000.7 편집기(Mono)에서 확인. IL2CPP 빌드에서는 미확인
+- Host의 https는 Windows 10 1809 이상에서만 동작
 
 ## 제공 Tool
 
@@ -545,6 +560,7 @@ runtime_logs_read(sinceSequence = 0)
 ## 보안·실행 경계
 
 - 숫자형 Loopback `127.0.0.1` 전용
+- `Use Https`를 켜면 TLS 1.2로만 답하고 평문 요청에는 답하지 않음
 - 실행별 비공개 Session Token
 - 요청 Body·Timeout·프레임당 처리량 제한
 - 상태 변경 전 Main Thread 이동
@@ -574,16 +590,18 @@ GameRuntimeMcpTests.InputRequiresHandlerAndSessionToken
 GameRuntimeMcpTests.AgentQueueCarriesRequestsAndReplies
 GameRuntimeMcpTests.AgentQueueCarriesScopeDeadlineProgressAndMeta
 GameRuntimeMcpTests.DeferredCommandsReplyLaterOrClose
+GameRuntimeMcpTests.HttpsBridgeAnswersOnlyOverItsPinnedCertificate
 GameRuntimeMcpTests.ScreenshotShrinksUntilItFitsTheLimit
 GameRuntimeMcpTests.AgentHostResolvesPathsAndQuotesTheCommandLine
 GameRuntimeMcpTests.AgentHostWaitsForTheSessionAndReportsMissingFiles
 GameRuntimeMcpTests.AgentHostStartsStopsAndReportsTheRealHost
 GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHost
+GameRuntimeMcpTests.AgentHostCarriesOneRequestThroughTheRealHostOverHttps
 ```
 
 패키지로 붙인 프로젝트에서는 `Packages/manifest.json`의 `testables`에 `com.llcrowe.game-runtime-mcp-host`를 넣어야 Test Runner에 표시.
 
-마지막 두 테스트는 빌드한 프로그램을 실제로 띄우므로 경로를 환경 변수로 받고, 없으면 건너뜀. `rust` 폴더에서 `cargo build --release`를 한 뒤 Unity를 켜기 전에 지정.
+이름에 `RealHost`가 든 세 테스트는 빌드한 프로그램을 실제로 띄우므로 경로를 환경 변수로 받고, 없으면 건너뜀. `rust` 폴더에서 `cargo build --release`를 한 뒤 Unity를 켜기 전에 지정.
 
 | 환경 변수 | 값 |
 |---|---|
@@ -608,6 +626,7 @@ Token 인증
 + Session 정리
 + AI에게 맡길 일의 대기 목록
 + 호스트 exe 켜기·끄기·상태와 일 한 건의 왕복
++ https로 듣기(지문에 맞는 인증서, 평문 요청 거절, 호스트 exe가 https로 붙어 일 한 건 왕복)
 ```
 
 ## A/B 테스트
