@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## 미출시
+## 0.7.0 — 2026-12-30
 
 - Unity Bridge: https로 듣는 선택지를 더함(`Use Https`, 코드에서는 `UseHttps`). 켜면 `https://127.0.0.1:<포트>/`로 듣고 Session 파일에 인증서 지문(`tlsCertificateSha256`)을 적어, Host가 그 인증서를 내는 서버에만 Token과 명령을 보냄. 기본값은 꺼짐이고 끈 채로는 http 동작과 Session 파일 모양이 그대로
   - 인증서는 시작할 때마다 새로 만드는 자체 서명 인증서(RSA 2048). 개인 키는 게임 프로세스 메모리에만 두고 파일이나 Windows 인증서 저장소에 넣지 않음. 관리자 권한 불필요
