@@ -39,16 +39,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
 
             protected override bool ValidateCertificate(byte[] certificateData)
             {
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    var builder = new StringBuilder();
-                    foreach (byte value in sha.ComputeHash(certificateData))
-                    {
-                        builder.Append(value.ToString("x2"));
-                    }
-
-                    return builder.ToString() == fingerprint;
-                }
+                return Fingerprint(certificateData) == fingerprint;
             }
         }
 
@@ -1021,9 +1012,6 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
         }
 
         /// <summary>
-        /// 화면 캡처 PNG가 크기 상한을 넘으면 가로세로를 반씩 줄이는지 검증
-        /// </summary>
-        /// <summary>
         /// https로 켠 브리지가 세션 파일의 지문과 같은 인증서로 답하고, 평문 요청에는 HTTP로 답하지 않으며,
         /// 말없이 붙어 있는 연결에 막히지 않는지 검증. http로 켠 세션 파일은 예전 모양 그대로인지도 함께 확인
         /// </summary>
@@ -1141,6 +1129,254 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
             yield return null;
         }
 
+        /// <summary>
+        /// https로 켠 브리지가 여러 요청을 함께 받는지, 답을 기다리는 중에 멈추면 연결을 끊는지,
+        /// 나눠서 온 요청·HTTP 모양이 아닌 요청·너무 큰 요청·토큰이 틀린 요청에 무엇을 답하는지 검증
+        /// </summary>
+        [UnityTest]
+        public IEnumerator HttpsBridgeHandlesConcurrentHeldAndOddRequests()
+        {
+            var services = new GameObject("HttpsOddRequestServices");
+            services.SetActive(false);
+            try
+            {
+                var bridge = services.AddComponent<GameRuntimeMcpBridge>();
+                bridge.SessionFileName = $"https-odd-test-{Guid.NewGuid():N}.json";
+                bridge.PreferredPort = 19905;
+                bridge.UseHttps = true;
+                bridge.MaxConcurrentRequests = 4;
+                bridge.RequestTimeoutSeconds = 6;
+                bridge.MaxRequestBytes = 2048;
+                services.SetActive(true);
+                yield return null;
+                yield return WaitUntil(
+                    () => bridge.IsListenerRunning && File.Exists(bridge.SessionPath),
+                    "https 세션 파일");
+                SessionDescriptor descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                int port = bridge.ActivePort;
+
+                var heldList = new List<GameRuntimeMcpBridge.RuntimeReply>();
+                Assert.That(bridge.RegisterAll(services, out string error,
+                    GameRuntimeMcpBridge.BindDeferred("test.https.hold", (_, reply) =>
+                        heldList.Add(reply)),
+                    GameRuntimeMcpBridge.BindDeferred("test.https.echo", (_, reply) =>
+                        reply.Send(GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                            new DeferredValue { value = "echo" }))),
+                    GameRuntimeMcpBridge.BindDeferred("test.https.big", (_, reply) =>
+                        reply.Send(GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                            new DeferredValue { value = new string('x', 1500000) })))), Is.True, error);
+
+                string tokenLine = $"{descriptor.tokenHeader}: {descriptor.token}\r\n";
+                string Post(string body, string headers) =>
+                    $"POST {descriptor.rpcPath} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}" +
+                    $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}";
+
+                // 세 요청이 답을 기다리는 동안 함께 받아져 있음
+                var holdTaskList = new List<System.Threading.Tasks.Task<string>>();
+                for (int index = 0; index < 3; index++)
+                {
+                    holdTaskList.Add(SendRawOverTls(
+                        descriptor, port, Post(Rpc("test.https.hold"), tokenLine)));
+                }
+
+                yield return WaitUntil(() => heldList.Count == 3, "세 요청이 함께 받아짐");
+                for (int index = 0; index < heldList.Count; index++)
+                {
+                    Assert.That(heldList[index].Send(GameRuntimeMcpBridge.RuntimeCommandResult.Ok(
+                        new DeferredValue { value = "held" + index })), Is.True);
+                }
+
+                foreach (System.Threading.Tasks.Task<string> task in holdTaskList)
+                {
+                    yield return WaitUntil(() => task.IsCompleted, "기다리던 요청의 답");
+                    StringAssert.StartsWith("HTTP/1.1 200 OK\r\n", task.Result);
+                    StringAssert.Contains("\"value\":\"held", task.Result);
+                    StringAssert.Contains("Connection: close", task.Result);
+                }
+
+                // 머리와 본문이 따로 와도 한 요청으로 읽음
+                string whole = Post(Rpc("test.https.echo"), tokenLine);
+                int split = whole.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4;
+                System.Threading.Tasks.Task<string> answer = SendRawOverTls(
+                    descriptor, port, whole.Substring(0, 20), whole.Substring(20, split - 20), whole.Substring(split));
+                yield return WaitUntil(() => answer.IsCompleted, "나눠 보낸 요청의 답");
+                StringAssert.StartsWith("HTTP/1.1 200 OK\r\n", answer.Result);
+                StringAssert.Contains("\"value\":\"echo\"", answer.Result);
+
+                var oddCaseList = new List<(string what, string request, string status, string code)>
+                {
+                    ("HTTP 모양이 아닌 요청", "hello there\r\n\r\n",
+                        "400 Bad Request", "bad_request"),
+                    ("이어 쓴 헤더", $"POST {descriptor.rpcPath} HTTP/1.1\r\nX-A: 1\r\n folded\r\n{tokenLine}\r\n",
+                        "400 Bad Request", "bad_request"),
+                    ("chunked 본문", $"POST {descriptor.rpcPath} HTTP/1.1\r\n{tokenLine}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                        "400 Bad Request", "bad_request"),
+                    ("숫자가 아닌 길이", $"POST {descriptor.rpcPath} HTTP/1.1\r\n{tokenLine}Content-Length: 1e3\r\n\r\n",
+                        "400 Bad Request", "bad_request"),
+                    ("다른 길이가 두 번", $"POST {descriptor.rpcPath} HTTP/1.1\r\n{tokenLine}Content-Length: 2\r\nContent-Length: 3\r\n\r\n{{}}",
+                        "400 Bad Request", "bad_request"),
+                    ("너무 큰 본문", $"POST {descriptor.rpcPath} HTTP/1.1\r\n{tokenLine}Content-Length: 5000\r\n\r\n",
+                        "413 Request Entity Too Large", "request_too_large"),
+                    ("다른 경로", $"POST /other HTTP/1.1\r\n{tokenLine}Content-Length: 0\r\n\r\n",
+                        "404 Not Found", "not_found"),
+                    ("GET", $"GET {descriptor.rpcPath} HTTP/1.1\r\n{tokenLine}\r\n",
+                        "404 Not Found", "not_found"),
+                    ("토큰 없음", Post(Rpc("test.https.echo"), string.Empty),
+                        "401 Unauthorized", "unauthorized"),
+                    ("토큰이 두 번", Post(Rpc("test.https.echo"), tokenLine + tokenLine),
+                        "401 Unauthorized", "unauthorized"),
+                };
+
+                foreach ((string what, string request, string statusLine, string code) in oddCaseList)
+                {
+                    float oddStartedAt = Time.realtimeSinceStartup;
+                    System.Threading.Tasks.Task<string> odd =
+                        SendRawOverTls(descriptor, port, request);
+                    yield return WaitUntil(() => odd.IsCompleted, what);
+                    // 틀린 요청에도 기다리게 하지 않고 바로 답함
+                    Assert.That(Time.realtimeSinceStartup - oddStartedAt, Is.LessThan(3f), what);
+                    StringAssert.StartsWith($"HTTP/1.1 {statusLine}\r\n", odd.Result, what);
+                    StringAssert.Contains($"\"code\":\"{code}\"", odd.Result, what);
+                }
+
+                // 틀린 요청들 뒤에도 다음 요청은 그대로 지나감
+                string json = null;
+                yield return PostRpc(descriptor, Rpc("test.https.echo"), value => json = value);
+                StringAssert.Contains("\"value\":\"echo\"", json);
+
+                // 상한(2048바이트)에 가까운 본문과 큰 답(1.5MB)도 그대로 오감
+                string padded = Rpc("test.https.echo", "\"pad\":\"" + new string('p', 1900) + "\"");
+                Assert.That(Encoding.UTF8.GetByteCount(padded), Is.InRange(1900, 2048));
+                yield return PostRpc(descriptor, padded, value => json = value);
+                StringAssert.Contains("\"value\":\"echo\"", json);
+                yield return PostRpc(descriptor, Rpc("test.https.big"), value => json = value);
+                Assert.That(json.Length, Is.GreaterThan(1500000));
+                StringAssert.Contains("xxxx\",\"waitedFrames\":0}", json);
+
+                // 답을 기다리는 중에 브리지가 멈추면 창구가 닫히고 연결이 끊김
+                heldList.Clear();
+                System.Threading.Tasks.Task<string> cut = SendRawOverTls(
+                    descriptor, port, Post(Rpc("test.https.hold"), tokenLine));
+                yield return WaitUntil(() => heldList.Count == 1, "멈추기 전에 받아진 요청");
+                float stopStartedAt = Time.realtimeSinceStartup;
+                bridge.StopBridge();
+                Assert.That(Time.realtimeSinceStartup - stopStartedAt, Is.LessThan(2f));
+                Assert.That(heldList[0].IsOpen, Is.False);
+                yield return WaitUntil(() => cut.IsCompleted, "끊긴 요청", 10f);
+                StringAssert.DoesNotContain("200 OK", cut.Result);
+
+                // 다시 켜면 인증서를 새로 만들어 지문이 달라짐
+                string firstFingerprint = descriptor.tlsCertificateSha256;
+                Assert.That(bridge.StartBridge(), Is.True);
+                yield return WaitUntil(
+                    () => bridge.IsListenerRunning && File.Exists(bridge.SessionPath),
+                    "다시 켠 https 세션 파일");
+                descriptor = JsonUtility.FromJson<SessionDescriptor>(
+                    File.ReadAllText(bridge.SessionPath, Encoding.UTF8));
+                Assert.That(descriptor.tlsCertificateSha256, Is.Not.EqualTo(firstFingerprint));
+                yield return PostRpc(descriptor, Rpc("test.https.echo"), value => json = value);
+                StringAssert.Contains("\"value\":\"echo\"", json);
+            }
+            finally
+            {
+                if (services != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(services);
+                }
+            }
+
+            yield return null;
+        }
+
+        // 세션 파일의 지문으로 서버를 확인한 TLS 연결에 글을 그대로 보내고, 연결이 닫힐 때까지 받은 것을 돌려줌
+        // 조각을 여러 개 주면 사이를 두고 나눠 보냄. 연결이 중간에 끊기면 그때까지 받은 것을 돌려줌
+        private static System.Threading.Tasks.Task<string> SendRawOverTls(
+            SessionDescriptor descriptor,
+            int port,
+            params string[] parts)
+        {
+            string fingerprint = descriptor.tlsCertificateSha256;
+            return System.Threading.Tasks.Task.Run(() =>
+            {
+                var received = new MemoryStream();
+                using (var client = new System.Net.Sockets.TcpClient())
+                {
+                    client.Connect(System.Net.IPAddress.Loopback, port);
+                    client.ReceiveTimeout = 15000;
+                    client.SendTimeout = 15000;
+                    using (var stream = new System.Net.Security.SslStream(
+                               client.GetStream(),
+                               false,
+                               (sender, certificate, chain, errors) =>
+                                   certificate != null &&
+                                   Fingerprint(certificate.GetRawCertData()) == fingerprint))
+                    {
+                        stream.AuthenticateAsClient(
+                            "127.0.0.1",
+                            null,
+                            System.Security.Authentication.SslProtocols.Tls12,
+                            false);
+
+                        try
+                        {
+                            for (int index = 0; index < parts.Length; index++)
+                            {
+                                if (index > 0)
+                                {
+                                    System.Threading.Thread.Sleep(80);
+                                }
+
+                                byte[] bytes = Encoding.UTF8.GetBytes(parts[index]);
+                                stream.Write(bytes, 0, bytes.Length);
+                                stream.Flush();
+                            }
+
+                            byte[] buffer = new byte[4096];
+                            while (true)
+                            {
+                                int read = stream.Read(buffer, 0, buffer.Length);
+                                if (read <= 0)
+                                {
+                                    break;
+                                }
+
+                                received.Write(buffer, 0, read);
+                            }
+                        }
+                        catch (IOException)
+                        {
+                        }
+                        catch (System.Net.Sockets.SocketException)
+                        {
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
+                    }
+                }
+
+                return Encoding.UTF8.GetString(received.ToArray());
+            });
+        }
+
+        private static string Fingerprint(byte[] certificateData)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                var builder = new StringBuilder();
+                foreach (byte value in sha.ComputeHash(certificateData))
+                {
+                    builder.Append(value.ToString("x2"));
+                }
+
+                return builder.ToString();
+            }
+        }
+
+        /// <summary>
+        /// 화면 캡처 PNG가 크기 상한을 넘으면 가로세로를 반씩 줄이는지 검증
+        /// </summary>
         [Test]
         public void ScreenshotShrinksUntilItFitsTheLimit()
         {
