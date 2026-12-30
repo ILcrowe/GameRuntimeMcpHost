@@ -2,18 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 0.8.0 — 2026-12-30
 
 - Unity: 게임 안에서 AI 프로그램과 모델을 고르는 견본 화면을 더함(`Runtime/UI/GameRuntimeAgentPanel.prefab`, UI Toolkit). 구석의 작은 단추를 누르면 펼쳐지고, AI 프로그램 넷 가운데 설정 파일에 있는 것과 모델을 고르고, exe를 켜고 끄고, 지금 상태와 마지막으로 닫힌 일의 결과를 보임. 쓰지 않으면 달라지는 것 없음
-  - 처음에는 `Default`(설정 파일을 따름)가 골라져 있어 플레이어가 고르기 전에는 아무것도 덮지 않음. 고른 것은 `PlayerPrefs`에 적음(끌 수 있음)
+  - 처음에는 `기본`(설정 파일을 따름)이 골라져 있어 플레이어가 고르기 전에는 아무것도 덮지 않음. 고른 것은 `PlayerPrefs`에 적음(끌 수 있음)
   - 화면 뒤의 월드 입력을 막을 수 있도록 `BlocksPointer(screenPosition)`를 둠. 보이는 판·단추 위와, 그 위에서 누르기 시작해 아직 떼지 않은 동안 true
-  - 화면의 글은 영어. 색·간격·글자 크기는 `GameRuntimeAgentPanel.uss`의 `:root`에 모음
+  - 화면의 글은 한국어. 글꼴은 싣지 않아 한글은 OS의 글꼴로 그려짐. 색·간격·글자 크기는 `GameRuntimeAgentPanel.uss`의 `:root`에 모음
   - 패키지가 `com.unity.modules.uielements`에 기댐
 - `GameRuntimeAgentQueue`: `DefaultProvider`·`DefaultModel`을 더함. `Options`를 비운 채 맡긴 일에만 `{"provider":…,"model":…}`을 붙이고, 둘 다 비어 있으면(기본값) 동작이 그대로임. `BuildOptions`·`IsModelText`도 더함
 - `GameRuntimeAgentQueue`: 맡긴 일이 닫힐 때마다 불리는 `RequestClosed`를 더함. 그 일의 `onReply` 뒤에 불리고 `Cancel`로 거둔 일은 오지 않음
 - Unity: 설정 파일에서 AI 프로그램 이름·모델·기본 AI 프로그램만 읽는 `GameRuntimeAgentSettingsFile`을 더함
 - 단일 실행 파일: 요청의 `Options`가 그 종류와 다른 AI 프로그램을 고르면 종류에 적힌 `model`·`reasoningEffort`를 쓰지 않고 고른 AI 프로그램의 값을 씀. 전에는 다른 AI 프로그램용 모델 이름이 딸려 가 그 일이 실패했음. 같은 AI 프로그램이면 전과 같음
-- Unity PlayMode 테스트 4건 추가(전체 17건): 설정 파일 요약 읽기, 고른 AI 프로그램·모델 붙이기와 닫힌 일 알림, 고르는 화면(고르기·모델 적기·기억하기·펼치고 접기·화면 뒤 입력 막기), 화면에서 진짜 실행 파일 켜고 끄기. Unity 편집기에서 확인했고 빌드한 게임에서는 확인하지 않음
+- Unity PlayMode 테스트 4건 추가(전체 17건): 설정 파일 요약 읽기, 고른 AI 프로그램·모델 붙이기와 닫힌 일 알림, 고르는 화면(고르기·모델 적기·기억하기·펼치고 접기·화면 뒤 입력 막기), 화면에서 진짜 실행 파일 켜고 끄기. Unity 6000.3·6000.5·6000.7 편집기에서 통과
+- 견본 화면을 빌드한 게임(Windows, Unity 6000.7, Mono와 IL2CPP)에서 돌려 봄: 화면이 빌드에 들어가고, 한글이 그려지고, 단추로 실행 파일을 켜고 끄고, AI 프로그램과 모델을 골라 맡긴 일의 답이 돌아옴. 실행 파일은 절대 경로로 켰고, 창을 띄운 실행과 한글 글꼴이 없는 PC에서는 확인하지 않음
+- 버전을 0.8.0으로 올림(`rust/Cargo.toml`, `examples/unity/package.json`). 실행 파일 크기 약 1.6 MB
 
 ## 0.7.0 — 2026-12-30
 

@@ -12,15 +12,15 @@
         <ui:VisualElement name="agent-card" class="agent-card">
 
             <ui:VisualElement class="agent-card__head">
-                <ui:Label class="agent-card__title" text="AI connection" />
-                <ui:Button name="agent-collapse" class="agent-button agent-button--quiet" text="Hide" />
+                <ui:Label class="agent-card__title" text="AI 연결" />
+                <ui:Button name="agent-collapse" class="agent-button agent-button--quiet" text="접기" />
             </ui:VisualElement>
 
             <!-- 상태: 이 판에서 가장 먼저 읽히는 값 -->
             <ui:VisualElement class="agent-status">
                 <ui:VisualElement class="agent-status__line">
                     <ui:VisualElement name="agent-state-mark" class="agent-mark" />
-                    <ui:Label name="agent-state" class="agent-status__state" text="Off" />
+                    <ui:Label name="agent-state" class="agent-status__state" text="꺼짐" />
                 </ui:VisualElement>
                 <ui:Label name="agent-state-detail" class="agent-note" />
                 <ui:Label name="agent-host-line" class="agent-note agent-note--detail" />
@@ -28,9 +28,9 @@
 
             <!-- AI 프로그램 고르기 -->
             <ui:VisualElement name="agent-provider-group" class="agent-group">
-                <ui:Label class="agent-group__label" text="Provider" />
+                <ui:Label class="agent-group__label" text="AI 프로그램" />
                 <ui:VisualElement class="agent-choices">
-                    <ui:Button name="agent-provider-default" class="agent-choice" text="Default" />
+                    <ui:Button name="agent-provider-default" class="agent-choice" text="기본" />
                     <ui:Button name="agent-provider-codex" class="agent-choice" text="Codex" />
                     <ui:Button name="agent-provider-grok" class="agent-choice" text="Grok" />
                     <ui:Button name="agent-provider-claude" class="agent-choice" text="Claude" />
@@ -41,20 +41,20 @@
 
             <!-- 모델 -->
             <ui:VisualElement name="agent-model-group" class="agent-group">
-                <ui:Label class="agent-group__label" text="Model" />
+                <ui:Label class="agent-group__label" text="모델" />
                 <ui:TextField name="agent-model" class="agent-input" is-delayed="true" max-length="64" />
                 <ui:Label name="agent-model-note" class="agent-note" />
             </ui:VisualElement>
 
             <!-- 마지막으로 닫힌 일 -->
             <ui:VisualElement name="agent-last" class="agent-group">
-                <ui:Label name="agent-last-title" class="agent-group__label" text="Last answer" />
+                <ui:Label name="agent-last-title" class="agent-group__label" text="마지막 답" />
                 <ui:Label name="agent-last-detail" class="agent-note agent-note--detail agent-note--tight" />
             </ui:VisualElement>
 
             <ui:VisualElement class="agent-actions">
-                <ui:Button name="agent-stop" class="agent-button" text="Stop" />
-                <ui:Button name="agent-start" class="agent-button agent-button--primary" text="Start" />
+                <ui:Button name="agent-stop" class="agent-button" text="끄기" />
+                <ui:Button name="agent-start" class="agent-button agent-button--primary" text="켜기" />
             </ui:VisualElement>
 
         </ui:VisualElement>

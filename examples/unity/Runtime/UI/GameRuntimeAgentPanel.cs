@@ -29,7 +29,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
         /// 고르는 단추의 차례와 같은 AI 프로그램 이름입니다. 첫 칸의 빈 이름은 설정 파일을 따르는 것입니다.
         /// </summary>
         private static readonly string[] ProviderNames = { "", "codex", "grok", "claude", "antigravity" };
-        private static readonly string[] ProviderLabels = { "Default", "Codex", "Grok", "Claude", "Antigravity" };
+        private static readonly string[] ProviderLabels = { "기본", "Codex", "Grok", "Claude", "Antigravity" };
         private static readonly string[] CornerClasses =
         {
             "agent-root--top-right",
@@ -471,7 +471,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             hasLastReply = true;
             lastReplyFailed = !reply.Success;
-            lastTitle.text = reply.Success ? "Last answer" : "Last request failed";
+            lastTitle.text = reply.Success ? "마지막 답" : "마지막 요청 실패";
             lastTitle.EnableInClassList(ProblemLabelClass, !reply.Success);
             lastDetail.text = reply.Success ? DescribeAnswer(reply) : DescribeFailure(reply);
             lastGroup.EnableInClassList(HiddenClass, false);
@@ -489,7 +489,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
                     {
                         string model = !string.IsNullOrEmpty(meta.confirmedModel) ? meta.confirmedModel : meta.model;
                         string name = LabelOf(meta.provider);
-                        return string.IsNullOrEmpty(model) ? $"Answered by {name}." : $"Answered by {name} with {model}.";
+                        return string.IsNullOrEmpty(model) ? $"답한 AI 프로그램: {name}" : $"답한 AI 프로그램: {name} · 모델: {model}";
                     }
                 }
                 catch (ArgumentException)
@@ -498,14 +498,14 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 }
             }
 
-            return "Answered.";
+            return "답을 받았습니다.";
         }
 
         private static string DescribeFailure(GameRuntimeAgentQueue.AgentReply reply)
         {
             if (reply.Code == GameRuntimeAgentQueue.DeadlineCode)
             {
-                return "deadline_exceeded: no answer arrived in time.";
+                return "deadline_exceeded: 제때 답이 오지 않았습니다.";
             }
 
             return string.IsNullOrEmpty(reply.Message) ? reply.Code : $"{reply.Code}: {reply.Message}";
@@ -706,22 +706,22 @@ namespace lLCroweTool.GameRuntimeMcpHost
             string note;
             if (!hasQueue)
             {
-                note = "No request queue is running in this scene.";
+                note = "이 장면에 켜져 있는 요청 대기 목록이 없습니다.";
             }
             else if (selectedIndex == FollowSettings)
             {
                 note = settings != null && settings.DefaultProvider.Length > 0
-                    ? $"Requests follow the settings file. Its default is {LabelOf(settings.DefaultProvider)}."
-                    : "Requests follow the settings file.";
+                    ? $"요청은 설정 파일을 따릅니다. 설정 파일의 기본 AI 프로그램은 {LabelOf(settings.DefaultProvider)}입니다."
+                    : "요청은 설정 파일을 따릅니다.";
             }
             else
             {
-                note = $"Requests without their own options go to {ProviderLabels[selectedIndex]}.";
+                note = $"옵션을 따로 주지 않은 요청은 {ProviderLabels[selectedIndex]}에 보냅니다.";
             }
 
             if (hasQueue && anyUnlisted)
             {
-                note += " Greyed-out providers are not in the settings file.";
+                note += " 흐린 단추의 AI 프로그램은 설정 파일에 없습니다.";
             }
 
             providerNote.text = note;
@@ -748,11 +748,11 @@ namespace lLCroweTool.GameRuntimeMcpHost
             string note;
             if (boundQueue == null || selectedIndex == FollowSettings)
             {
-                note = "Choose a provider to set its model.";
+                note = "모델을 정하려면 AI 프로그램을 고르세요.";
             }
             else if (modelTextInvalid)
             {
-                note = "Not applied. Use letters, digits and . _ - : only, 64 at most.";
+                note = "적용하지 않았습니다. 영문자, 숫자와 . _ - : 만 쓸 수 있고 64자까지입니다.";
             }
             else
             {
@@ -761,14 +761,14 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 if (chosen.Length > 0)
                 {
                     note = fromSettings.Length > 0 && fromSettings != chosen
-                        ? $"Using {chosen} instead of {fromSettings}."
-                        : $"Using {chosen}.";
+                        ? $"쓰는 모델: {chosen} (설정 파일의 {fromSettings} 대신)"
+                        : $"쓰는 모델: {chosen}";
                 }
                 else
                 {
                     note = fromSettings.Length > 0
-                        ? $"Empty uses the settings file model, {fromSettings}. Press Enter to apply a new one."
-                        : "Empty lets the provider pick its model. Press Enter to apply a new one.";
+                        ? $"비워 두면 설정 파일의 모델({fromSettings})을 씁니다. 새 모델은 Enter를 눌러 적용합니다."
+                        : "비워 두면 AI 프로그램이 모델을 고릅니다. 새 모델은 Enter를 눌러 적용합니다.";
                 }
             }
 
@@ -785,7 +785,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
             string detail = string.Empty;
             string lastLine = string.Empty;
             string markClass = string.Empty;
-            string startText = "Start";
+            string startText = "켜기";
             bool quiet = false;
             bool canStart = false;
             bool canStop = false;
@@ -793,8 +793,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             if (boundHost == null)
             {
-                stateText = "No host";
-                detail = "Add GameRuntimeAgentHost next to the bridge to start the host from here.";
+                stateText = "호스트 없음";
+                detail = "여기서 호스트를 켜려면 브리지 옆에 GameRuntimeAgentHost를 더하세요.";
                 quiet = true;
             }
             else
@@ -802,31 +802,31 @@ namespace lLCroweTool.GameRuntimeMcpHost
                 switch (boundHost.State)
                 {
                     case HostState.Starting:
-                        stateText = "Starting";
+                        stateText = "켜는 중";
                         detail = boundHost.StateReason == GameRuntimeAgentHost.WaitingForAttachReason
-                            ? "Connecting to the game."
-                            : "Waiting for the game bridge.";
+                            ? "게임에 연결하는 중입니다."
+                            : "게임 브리지를 기다리는 중입니다.";
                         markClass = StartingMarkClass;
-                        startText = "Starting";
+                        startText = "켜는 중";
                         canStop = true;
                         break;
 
                     case HostState.Running:
                         if (shownPendingCount > 0)
                         {
-                            stateText = $"Working ({shownPendingCount})";
+                            stateText = $"일하는 중 ({shownPendingCount})";
                             markClass = BusyMarkClass;
                         }
                         else
                         {
-                            stateText = "Ready";
+                            stateText = "준비됨";
                             markClass = ReadyMarkClass;
                             quiet = true;
                         }
 
                         // 상태가 바뀔 때 아래 단추들이 밀리지 않도록 이 줄은 늘 채워 둠
-                        detail = $"Host process {boundHost.HostProcessId}.";
-                        startText = "Restart";
+                        detail = $"호스트 프로세스 {boundHost.HostProcessId}";
+                        startText = "다시 켜기";
                         canStart = true;
                         canStop = true;
                         break;
@@ -846,8 +846,8 @@ namespace lLCroweTool.GameRuntimeMcpHost
                         break;
 
                     default:
-                        stateText = "Off";
-                        detail = "The host is not running.";
+                        stateText = "꺼짐";
+                        detail = "호스트가 꺼져 있습니다.";
                         quiet = true;
                         canStart = true;
                         break;
@@ -867,7 +867,7 @@ namespace lLCroweTool.GameRuntimeMcpHost
 
             // 접은 단추는 곁눈으로 보는 것이라, 끝남과 실패만 색과 모양을 바꿈
             bool chipProblem = hostProblem || lastReplyFailed;
-            chipLabel.text = lastReplyFailed && !hostProblem ? "AI  Request failed" : "AI  " + stateText;
+            chipLabel.text = lastReplyFailed && !hostProblem ? "AI  요청 실패" : "AI  " + stateText;
             chip.EnableInClassList(ProblemChipClass, chipProblem);
             SetMark(chipMark, chipProblem ? ProblemMarkClass : markClass);
         }
@@ -876,33 +876,33 @@ namespace lLCroweTool.GameRuntimeMcpHost
         private bool DescribeEnded(out string stateText, out string detail)
         {
             hostProblem = true;
-            stateText = "Not started";
+            stateText = "켜지 못함";
 
             switch (boundHost.StateReason)
             {
                 case GameRuntimeAgentHost.HostMissingReason:
-                    detail = $"Host executable not found: {boundHost.ResolvedHostExecutablePath}";
+                    detail = $"호스트 실행 파일을 찾지 못했습니다: {boundHost.ResolvedHostExecutablePath}";
                     return true;
 
                 case GameRuntimeAgentHost.SettingsMissingReason:
-                    detail = $"Settings file not found: {boundHost.ResolvedSettingsFilePath}";
+                    detail = $"설정 파일을 찾지 못했습니다: {boundHost.ResolvedSettingsFilePath}";
                     return true;
 
                 case GameRuntimeAgentHost.PlatformUnsupportedReason:
-                    stateText = "Unavailable";
-                    detail = "The host runs on Windows only.";
+                    stateText = "쓸 수 없음";
+                    detail = "호스트는 Windows에서만 돕니다.";
                     return false;
 
                 case GameRuntimeAgentHost.ExitedReason:
-                    stateText = "Stopped";
+                    stateText = "멈춤";
                     hostProblem = boundHost.ExitCode != 0;
                     detail = hostProblem
-                        ? $"The host exited with code {boundHost.ExitCode}."
-                        : "The host exited.";
+                        ? $"호스트가 끝났습니다. 종료 코드 {boundHost.ExitCode}"
+                        : "호스트가 끝났습니다.";
                     return true;
 
                 default:
-                    detail = "The host could not be started.";
+                    detail = "호스트를 켜지 못했습니다.";
                     return true;
             }
         }

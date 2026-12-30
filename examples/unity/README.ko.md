@@ -396,7 +396,7 @@ host.StateChanged += changed =>
 - 게임이 비정상 종료해도 exe는 게임 프로세스가 없어진 것을 보고 스스로 끝납니다.
 - `LastHostMessage`는 exe가 알린 마지막 한 줄입니다. 요청 ID, 종류, 결과 코드, 걸린 시간만 있고 맡긴 내용과 답은 들어 있지 않습니다.
 - exe의 표준 입력과 출력은 빈 장치(NUL)에, 표준 오류는 알림 통로에 잇고 그 두 손잡이만 물려줍니다. 게임이 열어 둔 파일이나 소켓은 물려주지 않습니다.
-- IL2CPP 빌드에서도 쓸 수 있도록 `System.Diagnostics.Process` 대신 Windows 함수를 직접 불러 exe를 띄웁니다. 확인한 것은 Unity 편집기의 PlayMode 테스트까지이고, IL2CPP 빌드에서는 아직 돌려 보지 않았습니다.
+- IL2CPP 빌드에서도 쓸 수 있도록 `System.Diagnostics.Process` 대신 Windows 함수를 직접 불러 exe를 띄웁니다. Unity 편집기의 PlayMode 테스트와, 빌드한 게임(Windows, Unity 6000.7, Mono와 IL2CPP)에서 exe를 켜고 끄고 일 한 건의 답을 받는 것까지 확인했습니다.
 
 ### 설정 파일과 답
 
@@ -436,7 +436,7 @@ host.StateChanged += changed =>
 
 1. `GameRuntimeAgentHost`와 `GameRuntimeAgentQueue`를 [exe를 켜 두기](#exe를-켜-두기)대로 붙여 둡니다.
 2. `Runtime/UI/GameRuntimeAgentPanel.prefab`을 장면에 놓습니다. 호스트를 비워 두면 장면에서 켜져 있는 `GameRuntimeAgentHost`를 찾아 씁니다.
-3. 플레이하면 오른쪽 위에 `AI  Ready` 같은 작은 단추가 보입니다. 누르면 판이 펼쳐지고 `Hide`를 누르면 다시 접힙니다.
+3. 플레이하면 오른쪽 위에 `AI  준비됨` 같은 작은 단추가 보입니다. 누르면 판이 펼쳐지고 `접기`를 누르면 다시 접힙니다.
 
 게임의 화면 크기 기준과 글꼴에 맞추려면 프리팹의 `UIDocument`가 쓰는 `GameRuntimeAgentPanelSettings`를 게임의 Panel Settings로 바꿉니다. 견본은 1920×1080을 기준으로 화면 높이에 맞춰 커지고, 다른 화면보다 위에 그려지도록 `Sort Order`가 100입니다. 색·간격·글자 크기는 `GameRuntimeAgentPanel.uss`의 `:root`에 이름 붙여 모아 두었습니다.
 
@@ -444,14 +444,14 @@ host.StateChanged += changed =>
 
 | 고른 것 | 대기 목록에 들어가는 값 | 결과 |
 |---|---|---|
-| `Default` | 둘 다 비움 | 설정 파일이 정한 대로 돕니다. 종류마다 다른 AI 프로그램을 적어 둔 설정도 그대로입니다 |
+| `기본` | 둘 다 비움 | 설정 파일이 정한 대로 돕니다. 종류마다 다른 AI 프로그램을 적어 둔 설정도 그대로입니다 |
 | AI 프로그램 하나 | `DefaultProvider` | 옵션을 적지 않은 일이 모두 그 AI 프로그램으로 갑니다 |
 | AI 프로그램과 모델 | `DefaultProvider`, `DefaultModel` | 그 모델로 돕니다. 모델 칸을 비우면 설정 파일에 적힌 그 AI 프로그램의 모델을 씁니다 |
 
-- 처음에는 `Default`가 골라져 있습니다. 플레이어가 고르기 전에는 설정 파일을 덮지 않습니다.
+- 처음에는 `기본`이 골라져 있습니다. 플레이어가 고르기 전에는 설정 파일을 덮지 않습니다.
 - 설정 파일의 `providers`에 없는 AI 프로그램은 흐리게 보이고 고를 수 없습니다. 설정 파일을 읽지 못하면 넷 다 고를 수 있게 두고, 틀린 선택은 exe가 그 일을 닫으면서 알립니다.
 - 모델은 AI 프로그램마다 따로 기억합니다. 글자 규칙에 맞지 않으면 붉은 줄로 알리고 적용하지 않습니다. Enter를 누르거나 칸을 벗어날 때 적용됩니다.
-- AI 프로그램과 모델은 일마다 실려 가므로 바꿔도 exe를 다시 켜지 않습니다. `Restart`는 exe가 멈췄거나 설정 파일을 고친 뒤에 누릅니다.
+- AI 프로그램과 모델은 일마다 실려 가므로 바꿔도 exe를 다시 켜지 않습니다. `다시 켜기`는 exe가 멈췄거나 설정 파일을 고친 뒤에 누릅니다.
 - 고른 것은 `PlayerPrefs`에 적어 다음 실행에도 씁니다(`Remember Selection`, 이름 앞 글은 `Preference Key`). 저장을 게임이 맡으려면 끄고 `DefaultProvider`·`DefaultModel`을 게임이 넣습니다.
 - 다른 AI 프로그램을 고르면 그 종류에 적어 둔 `model`·`reasoningEffort`는 따라가지 않고 고른 AI 프로그램의 값이 쓰입니다. 종류의 `conversation`·`stateless`·`timeoutSeconds`는 그대로입니다.
 
@@ -484,14 +484,16 @@ if (agentPanel != null && agentPanel.BlocksPointer(Input.mousePosition))
 
 | 자리 | 글 | 뜻 |
 |---|---|---|
-| 상태 | `No host` | 장면에 `GameRuntimeAgentHost`가 없습니다 |
-| 상태 | `Off`, `Starting`, `Ready`, `Working (n)` | 꺼짐, 켜는 중, 붙어서 기다림, 기다리는 일 n건 |
-| 상태(붉은 글) | `Not started`, `Unavailable`, `Stopped` | exe나 설정 파일이 없음·띄우지 못함, Windows가 아님, exe가 스스로 끝남. 아랫줄에 까닭과 exe의 마지막 한 줄을 보입니다 |
-| 마지막 결과 | `Last answer`, `Last request failed` | 가장 최근에 닫힌 일. 답이면 답한 AI 프로그램과 모델, 실패면 코드와 메시지 |
+| 상태 | `호스트 없음` | 장면에 `GameRuntimeAgentHost`가 없습니다 |
+| 상태 | `꺼짐`, `켜는 중`, `준비됨`, `일하는 중 (n)` | exe가 꺼져 있음, 켜는 중, 붙어서 기다림, 기다리는 일 n건 |
+| 상태(붉은 글) | `켜지 못함`, `쓸 수 없음`, `멈춤` | exe나 설정 파일이 없음·띄우지 못함, Windows가 아님, exe가 스스로 끝남. 아랫줄에 까닭과 exe의 마지막 한 줄을 보입니다 |
+| 마지막 결과 | `마지막 답`, `마지막 요청 실패` | 가장 최근에 닫힌 일. 답이면 답한 AI 프로그램과 모델, 실패면 코드와 메시지 |
 
-- 글은 영어입니다. 다른 언어로 바꾸려면 `GameRuntimeAgentPanel.uxml`과 `GameRuntimeAgentPanel.cs`의 글을 고치고, 그 언어의 글자가 든 글꼴을 Panel Settings의 Text Settings에 넣습니다.
+- 단추는 `켜기`(켜져 있으면 `다시 켜기`), `끄기`, `접기`입니다.
+- 글은 한국어입니다. 견본은 글꼴을 싣지 않아 한글은 Unity 기본 테마가 OS에서 찾은 글꼴로 그려집니다. 한글 글꼴이 없는 PC에서는 글자가 비어 보일 수 있으므로, 배포하는 게임에서는 한글이 든 글꼴을 Panel Settings의 Text Settings에 넣습니다. 다른 언어로 바꾸려면 `GameRuntimeAgentPanel.uxml`과 `GameRuntimeAgentPanel.cs`의 글을 고치고 그 언어의 글꼴을 같은 자리에 넣습니다.
 - 상태는 색만으로 가르지 않습니다. 표식의 모양(빈 원, 찬 원, 마름모)과 글이 함께 바뀝니다.
-- 확인한 것은 Unity 편집기의 PlayMode 테스트와 편집기에서 찍은 화면까지입니다. 빌드한 게임에서는 아직 돌려 보지 않았습니다.
+- 화면에서 종류에 적힌 것과 다른 AI 프로그램을 고르려면 exe 0.8.0 이상을 씁니다. 0.7.0은 종류에 적힌 모델 이름을 그대로 보내 그 일이 실패할 수 있습니다.
+- 확인한 것은 Unity 편집기의 PlayMode 테스트(6000.3·6000.5·6000.7)와 빌드한 게임(Windows, Unity 6000.7, Mono와 IL2CPP)입니다. 빌드에서는 창 없이 돌려 화면을 찍어 보았고 exe는 절대 경로로 켰습니다. 창을 띄운 실행, 다른 OS, 한글 글꼴이 없는 PC에서는 돌려 보지 않았습니다.
 
 ## Codex MCP 등록
 

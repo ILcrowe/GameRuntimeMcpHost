@@ -2097,7 +2097,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 modelField.value = "claude model!";
                 Assert.That(queue.DefaultModel, Is.EqualTo(string.Empty));
                 Assert.That(modelNote.ClassListContains("agent-note--problem"), Is.True);
-                StringAssert.StartsWith("Not applied", modelNote.text);
+                StringAssert.StartsWith("적용하지 않았습니다", modelNote.text);
                 modelField.value = " claude-big ";
                 Assert.That(queue.DefaultModel, Is.EqualTo("claude-big"));
                 Assert.That(modelNote.ClassListContains("agent-note--problem"), Is.False);
@@ -2123,22 +2123,22 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                     value => json = value);
                 yield return null;
                 Assert.That(IsShown(lastGroup), Is.True);
-                Assert.That(lastTitle.text, Is.EqualTo("Last request failed"));
+                Assert.That(lastTitle.text, Is.EqualTo("마지막 요청 실패"));
                 Assert.That(lastDetail.text, Is.EqualTo("model_rejected: unknown model"));
                 yield return PostRpc(descriptor,
                     Rpc(GameRuntimeAgentQueue.SubmitCommand,
                         $"\"requestId\":\"{secondId}\",\"result\":\"답\"," +
                         "\"meta\":\"{\\\"provider\\\":\\\"claude\\\",\\\"model\\\":\\\"claude-big\\\",\\\"confirmedModel\\\":\\\"claude-big-1\\\"}\""),
                     value => json = value);
-                Assert.That(lastTitle.text, Is.EqualTo("Last answer"));
-                Assert.That(lastDetail.text, Is.EqualTo("Answered by Claude with claude-big-1."));
+                Assert.That(lastTitle.text, Is.EqualTo("마지막 답"));
+                Assert.That(lastDetail.text, Is.EqualTo("답한 AI 프로그램: Claude · 모델: claude-big-1"));
 
                 // 호스트: 꺼짐 → 켜는 중(주 단추 못 누름) → exe가 없어 켜지 못함
                 var stateLabel = root.Q<Label>("agent-state");
                 var startButton = root.Q<Button>("agent-start");
                 var stopButton = root.Q<Button>("agent-stop");
-                Assert.That(stateLabel.text, Is.EqualTo("Off"));
-                Assert.That(startButton.text, Is.EqualTo("Start"));
+                Assert.That(stateLabel.text, Is.EqualTo("꺼짐"));
+                Assert.That(startButton.text, Is.EqualTo("켜기"));
                 Assert.That(startButton.enabledSelf, Is.True);
                 Assert.That(stopButton.enabledSelf, Is.False);
                 bridge.enabled = false;
@@ -2147,7 +2147,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 host.StateChanged += changed => changeList.Add($"{changed.State}:{changed.StateReason}");
                 Click(startButton);
                 Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Starting));
-                Assert.That(stateLabel.text, Is.EqualTo("Starting"));
+                Assert.That(stateLabel.text, Is.EqualTo("켜는 중"));
                 Assert.That(startButton.enabledSelf, Is.False);
                 Assert.That(stopButton.enabledSelf, Is.True);
                 // 켜는 중에 거듭 눌러도 다시 켜지 않음
@@ -2155,17 +2155,17 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 Assert.That(changeList, Is.EqualTo(new[] { "Starting:waiting_for_session" }));
                 Click(stopButton);
                 Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
-                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+                Assert.That(stateLabel.text, Is.EqualTo("꺼짐"));
 
                 bridge.enabled = true;
                 Click(startButton);
                 yield return WaitUntil(
                     () => host.State == GameRuntimeAgentHost.HostState.Ended,
                     "exe 없음 상태");
-                Assert.That(stateLabel.text, Is.EqualTo("Not started"));
+                Assert.That(stateLabel.text, Is.EqualTo("켜지 못함"));
                 Assert.That(stateLabel.ClassListContains("agent-status__state--problem"), Is.True);
                 StringAssert.Contains("missing-host.exe", root.Q<Label>("agent-state-detail").text);
-                Assert.That(startButton.text, Is.EqualTo("Start"));
+                Assert.That(startButton.text, Is.EqualTo("켜기"));
                 Assert.That(startButton.enabledSelf, Is.True);
 
                 // 접으면 판 자리는 더 막지 않고, 작은 단추가 문제를 알림
@@ -2175,7 +2175,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 yield return null;
                 Assert.That(panel.BlocksPointer(cardScreen), Is.False);
                 Assert.That(chip.ClassListContains("agent-chip--problem"), Is.True);
-                StringAssert.Contains("Not started", root.Q<Label>("agent-chip-label").text);
+                StringAssert.Contains("켜지 못함", root.Q<Label>("agent-chip-label").text);
                 panel.IsVisible = false;
                 yield return null;
                 Assert.That(panel.BlocksPointer(chipScreen), Is.False);
@@ -2269,7 +2269,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 var startButton = root.Q<Button>("agent-start");
                 var stopButton = root.Q<Button>("agent-stop");
                 yield return WaitUntil(() => startButton.worldBound.width > 1f, "패널 배치");
-                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+                Assert.That(stateLabel.text, Is.EqualTo("꺼짐"));
 
                 Click(startButton);
                 yield return WaitUntil(
@@ -2277,19 +2277,19 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                     "단추로 켜짐");
                 int firstId = host.HostProcessId;
                 Assert.That(IsProcessAlive(firstId), Is.True);
-                Assert.That(stateLabel.text, Is.EqualTo("Ready"));
-                Assert.That(startButton.text, Is.EqualTo("Restart"));
+                Assert.That(stateLabel.text, Is.EqualTo("준비됨"));
+                Assert.That(startButton.text, Is.EqualTo("다시 켜기"));
                 Assert.That(stopButton.enabledSelf, Is.True);
 
                 // 기다리는 일이 있는 동안에는 건수를 보이고, exe가 닫으면 실패를 보임
                 var replyList = new List<GameRuntimeAgentQueue.AgentReply>();
                 Assert.That(queue.TryEnqueue("no-such-kind", "닫힐 일", replyList.Add, out _, out string error), Is.True, error);
                 yield return null;
-                Assert.That(stateLabel.text, Is.EqualTo("Working (1)"));
+                Assert.That(stateLabel.text, Is.EqualTo("일하는 중 (1)"));
                 yield return WaitUntil(() => replyList.Count == 1, "exe가 닫은 일");
                 yield return null;
-                Assert.That(stateLabel.text, Is.EqualTo("Ready"));
-                Assert.That(root.Q<Label>("agent-last-title").text, Is.EqualTo("Last request failed"));
+                Assert.That(stateLabel.text, Is.EqualTo("준비됨"));
+                Assert.That(root.Q<Label>("agent-last-title").text, Is.EqualTo("마지막 요청 실패"));
                 StringAssert.StartsWith("kind_unknown", root.Q<Label>("agent-last-detail").text);
 
                 Click(startButton);
@@ -2304,7 +2304,7 @@ namespace lLCroweTool.GameRuntimeMcpHost.Tests
                 Click(stopButton);
                 Assert.That(host.State, Is.EqualTo(GameRuntimeAgentHost.HostState.Off));
                 Assert.That(IsProcessAlive(secondId), Is.False);
-                Assert.That(stateLabel.text, Is.EqualTo("Off"));
+                Assert.That(stateLabel.text, Is.EqualTo("꺼짐"));
                 Assert.That(stopButton.enabledSelf, Is.False);
             }
             finally

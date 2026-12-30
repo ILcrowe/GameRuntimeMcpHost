@@ -336,7 +336,7 @@ host.StateChanged += changed =>
 - If the game ends abnormally, the executable notices that the game process is gone and ends by itself.
 - `LastHostMessage` is the last line the executable reported. It carries the request ID, the kind, a result code and the elapsed time, never the request content or the answer.
 - The executable's standard input and output go to the null device (NUL) and its standard error to the report pipe; only those two handles are inherited. Files and sockets the game has open are not inherited.
-- The executable is started through Windows functions instead of `System.Diagnostics.Process` so that it also works in IL2CPP builds. So far this was checked with PlayMode tests in the Unity editor; it has not been run in an IL2CPP build yet.
+- The executable is started through Windows functions instead of `System.Diagnostics.Process` so that it also works in IL2CPP builds. This was checked with PlayMode tests in the Unity editor and in built games (Windows, Unity 6000.7, Mono and IL2CPP), where the executable was started, stopped and answered one request.
 
 Settings file:
 
@@ -374,20 +374,20 @@ A sample screen where the player chooses the provider and model, starts and stop
 
 1. Add `GameRuntimeAgentHost` and `GameRuntimeAgentQueue` as described in [Keeping the executable running](#keeping-the-executable-running).
 2. Put `Runtime/UI/GameRuntimeAgentPanel.prefab` in the scene. With `Host` left empty it uses the enabled `GameRuntimeAgentHost` in the scene.
-3. In play a small button such as `AI  Ready` appears in the top right. Pressing it opens the panel and `Hide` folds it again.
+3. In play a small button such as `AI  준비됨` (ready) appears in the top right. Pressing it opens the panel and `접기` (hide) folds it again.
 
 To match the game's reference resolution and font, replace `GameRuntimeAgentPanelSettings` on the prefab's `UIDocument` with the game's Panel Settings. The sample scales with screen height from 1920×1080 and uses `Sort Order` 100 so it draws above other screens. Colors, spacing and text sizes are named in `:root` of `GameRuntimeAgentPanel.uss`.
 
 | Choice | Values put on the queue | Result |
 |---|---|---|
-| `Default` | Both empty | The settings file decides, including kinds that name different providers |
+| `기본` (default) | Both empty | The settings file decides, including kinds that name different providers |
 | A provider | `DefaultProvider` | All work without its own options goes to that provider |
 | A provider and a model | `DefaultProvider`, `DefaultModel` | That model is used. With the model field empty, the provider's model from the settings file is used |
 
-- `Default` is selected at first, so the settings file is not overridden before the player chooses.
+- `기본` is selected at first, so the settings file is not overridden before the player chooses.
 - Providers missing from `providers` in the settings file are greyed out. If the settings file cannot be read, all four stay selectable and a wrong choice is reported when the executable closes that work.
 - The model is remembered per provider, applied on Enter or when the field loses focus, and refused with a red note when a character is not allowed.
-- The provider and model travel with each request, so changing them does not restart the executable. Press `Restart` after the executable stopped or after editing the settings file.
+- The provider and model travel with each request, so changing them does not restart the executable. Press `다시 켜기` (restart) after the executable stopped or after editing the settings file.
 - The choice is saved in `PlayerPrefs` (`Remember Selection`, prefixed with `Preference Key`). Turn it off to let the game store the choice and set `DefaultProvider` and `DefaultModel` itself.
 - When a different provider is chosen, the `model` and `reasoningEffort` written on the kind are not carried over; the chosen provider's values are used. The kind's `conversation`, `stateless` and `timeoutSeconds` stay.
 
@@ -412,10 +412,11 @@ if (agentPanel != null && agentPanel.BlocksPointer(Input.mousePosition))
 
 `BlocksPointer` is true over the visible panel or small button, and while a pointer pressed on them has not been released. It is false outside the panel and where a hidden panel used to be. The position uses the same origin as `Input.mousePosition` (bottom left is 0, 0).
 
-- The state reads `No host`, `Off`, `Starting`, `Ready` or `Working (n)`, and in red `Not started`, `Unavailable` or `Stopped` with the reason and the executable's last line below. The last closed work shows as `Last answer` with the provider and model, or `Last request failed` with the code and message.
+- The text on the screen is Korean. The state reads `호스트 없음` (no host), `꺼짐` (off), `켜는 중` (starting), `준비됨` (ready) or `일하는 중 (n)` (working, n waiting), and in red `켜지 못함` (not started), `쓸 수 없음` (unavailable) or `멈춤` (stopped) with the reason and the executable's last line below. The last closed work shows as `마지막 답` (last answer) with the provider and model, or `마지막 요청 실패` (last request failed) with the code and message. The buttons are `켜기` (start; `다시 켜기` while running), `끄기` (stop) and `접기` (hide).
 - State is not told by color alone: the mark changes shape (hollow circle, filled circle, diamond) together with the text.
-- The text is English. For another language, change the text in `GameRuntimeAgentPanel.uxml` and `GameRuntimeAgentPanel.cs` and add a font with that language's glyphs to the Text Settings of the Panel Settings.
-- Checked with the PlayMode tests and screenshots taken in the Unity editor. It has not been run in a built game yet.
+- The sample ships no font, so Korean is drawn with a font the default Unity theme finds on the OS. On a PC without a Korean font the text can come out blank, so a shipped game should add a font with Korean glyphs to the Text Settings of the Panel Settings. For another language, change the text in `GameRuntimeAgentPanel.uxml` and `GameRuntimeAgentPanel.cs` and add that language's font in the same place.
+- Choosing a provider other than the one written on a kind needs executable 0.8.0 or later. 0.7.0 sends the kind's model name along, so that request can fail.
+- Checked with the PlayMode tests in the Unity editor (6000.3, 6000.5, 6000.7) and in built games (Windows, Unity 6000.7, Mono and IL2CPP). The builds ran without a window while the screen was captured, and the executable was started from an absolute path. Not run with a visible window, on another OS, or on a PC without a Korean font.
 
 ## Boundaries
 

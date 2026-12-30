@@ -1,6 +1,6 @@
 {
   "name": "com.llcrowe.game-runtime-mcp-host",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "displayName": "lLcrowe GameRuntimeMcpHost Bridge",
   "description": "In-game loopback bridge for GameRuntimeMcpHost: listener, session descriptor, token check, main-thread command registry, runtime diagnostics, virtual input, a queue of work handed to an AI, a component that keeps the host executable running in agent mode and a sample UI Toolkit panel for choosing the AI provider in game.",
   "author": { "name": "lLcrowe" },
