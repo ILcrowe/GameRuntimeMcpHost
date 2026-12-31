@@ -15,7 +15,7 @@ MCP Client
 | 항목 | 값 |
 |---|---|
 | 대상 | Windows x64 (Windows 10 이상, 확인은 Windows 11) |
-| 크기 | 약 1.5 MB |
+| 크기 | 약 1.6 MB |
 | 필요한 것 | 없음. Python·Visual C++ 재배포 패키지 불필요 (C 런타임 포함, Windows 기본 DLL만 사용) |
 | 외부 Rust crate | 없음 |
 | 서명 | 없음 |

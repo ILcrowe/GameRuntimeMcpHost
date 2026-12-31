@@ -240,7 +240,8 @@ MCP 등록은 호출 가능한 Tool 제공. Skill은 선택·재시도·검증 �
 - Antigravity CLI는 설정 파일에 `providers.antigravity`를 적으면 켬: [Antigravity를 쓸 때](EXTERNAL_AGENT_SESSIONS.md#antigravity를-쓸-때)
 - Unity에서는 `GameRuntimeAgentHost`가 실행 파일을 켜고 끔: [exe를 켜 두기](examples/unity/README.ko.md#exe를-켜-두기)
 - 설정 파일 견본: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- 자동 테스트는 가짜 AI 프로그램과 Unity PlayMode 테스트로 확인. Codex CLI 0.177.4와 Grok CLI 1.0.116은 플레이 중인 Unity 게임에 붙여 한 건씩 답을 받아 봄(대기 목록은 플레이 중에 붙였고 실행 파일은 손으로 켬). Claude Code 2.1.357과 Antigravity CLI 1.6.1은 가짜 게임 앞에서 손으로 붙여 답을 받아 봄. `GameRuntimeAgentHost`로 켜고 끄는 것은 실제 게임에서 아직 돌려 보지 않음
+- 자동 테스트는 가짜 AI 프로그램과 Unity PlayMode 테스트로 확인. Codex CLI 0.177.4, Grok CLI 1.0.116, Claude Code 2.1.357, Antigravity CLI 1.6.1은 플레이 중인 Unity 게임에 붙여 답을 받아 봄(https로 듣는 게임에서는 Claude만 확인). `GameRuntimeAgentHost`는 그 게임에 붙여, 플레이를 켜면 실행 파일이 켜지고 끄면 실행 파일과 켜 둔 AI 프로그램이 함께 꺼지는 것을 봄
+- GitHub Release에서 받은 0.8.0 실행 파일만 빈 폴더에 두고, Unity 패키지만 붙인 새 Unity 6000.7 프로젝트에서 PlayMode 테스트 17건이 통과하는 것을 봄(AI 프로그램 자리는 테스트용 가짜 프로그램)
 - 게임과 이 저장소의 책임 경계, 설정 파일, 저장 구조: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP Client 설정
@@ -365,7 +366,7 @@ cargo test --release
 | Runtime Session 없음 | 게임 실행, Session Name, Product, Instance, Role |
 | 잘못된 Player 연결 | `--session-instance`, `--session-role`, `runtime_status` |
 | Connection Refused | Runtime Listener, 최신 Descriptor Port |
-| Endpoint 거부 | `http://` 주소, `127.0.0.1` 또는 `::1`, 숫자만으로 적은 포트 |
+| Endpoint 거부 | `http://` 또는 `https://` 주소, `127.0.0.1` 또는 `::1`, 숫자만으로 적은 포트. `https://`면 Descriptor의 `tlsCertificateSha256` |
 | 다른 PC의 Runtime 연결 | 미지원. Host와 Runtime의 동일 PC 실행 |
 | Runtime 응답 상한 초과 | 호출 하나의 응답을 64 MiB 이하로. 상태를 바꾸는 Tool이면 재호출 전에 읽기 Tool로 실행 여부 확인 |
 | 인증 실패 | Runtime 재시작 여부, 읽기 Tool 재호출을 통한 최신 Token 재로딩 |

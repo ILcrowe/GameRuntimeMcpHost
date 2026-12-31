@@ -9,6 +9,7 @@ skills/game-runtime-mcp-host/
    ├─ connection.md
    ├─ diagnostics.md
    ├─ gameplay-control.md
+   ├─ optional-tools.md
    ├─ unity-sample.md
    └─ verification.md
 ```

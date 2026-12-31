@@ -15,7 +15,7 @@ MCP client
 | Item | Value |
 |---|---|
 | Target | Windows x64 (Windows 10 or later; checked on Windows 11) |
-| Size | About 1.5 MB |
+| Size | About 1.6 MB |
 | Needs | Nothing. No Python and no Visual C++ redistributable (the C runtime is linked in; only DLLs that ship with Windows are used) |
 | External Rust crates | None |
 | Signature | None |

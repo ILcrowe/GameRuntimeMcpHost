@@ -197,7 +197,8 @@ game code -> GameRuntimeAgentQueue (queue inside the game) <- game-runtime-mcp-h
 - The Antigravity CLI is used when the settings file lists `providers.antigravity`: [Using Antigravity](EXTERNAL_AGENT_SESSIONS.md#using-antigravity)
 - In Unity, `GameRuntimeAgentHost` starts and ends the executable: [Keeping the executable running](examples/unity/README.md#keeping-the-executable-running)
 - Settings example: [`examples/agent-settings.example.json`](examples/agent-settings.example.json)
-- The automated tests use a fake AI program and Unity PlayMode tests. Codex CLI 0.177.4 and Grok CLI 1.0.116 each answered one request from a Unity game in play mode (the queue was attached during play and the executable was started by hand). Claude Code 2.1.357 and Antigravity CLI 1.6.1 were run by hand in front of a fake game and returned answers. Starting and ending the executable with `GameRuntimeAgentHost` has not been run with a real game yet.
+- The automated tests use a fake AI program and Unity PlayMode tests. Codex CLI 0.177.4, Grok CLI 1.0.116, Claude Code 2.1.357 and Antigravity CLI 1.6.1 each answered requests from a Unity game in play mode (with the game listening over https, only Claude was checked). `GameRuntimeAgentHost` was attached to that game: entering play started the executable, and leaving play ended the executable together with the AI programs it had started.
+- The 0.8.0 executable downloaded from the GitHub release, alone in an empty folder, passed the 17 PlayMode tests in a new Unity 6000.7 project that had only the Unity package added (a fake test program stood in for the AI program).
 - Who owns what, the settings file and the storage layout: [`EXTERNAL_AGENT_SESSIONS.md`](EXTERNAL_AGENT_SESSIONS.md)
 
 ## MCP registration

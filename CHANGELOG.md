@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Agent Skill: 게임이 붙였을 때만 노출되는 Tool 두 묶음(가상 입력 `runtime_input_*`, 맡길 일 `runtime_agent_*`)의 사용 기준·순서·오류 처리를 더함(`skills/game-runtime-mcp-host/references/optional-tools.md`, `SKILL.md`의 "선택 Tool"). 설치본은 복사본이라 `install-codex.ps1 -Force`로 다시 설치해야 반영됨
+- 문서: README의 실제 게임 확인 내용을 지금 상태로 고침(AI 프로그램 넷 모두 플레이 중인 Unity 게임에서 확인, `GameRuntimeAgentHost`로 켜고 끄기 확인, Release에서 받은 실행 파일만으로 새 Unity 프로젝트의 PlayMode 테스트 17건 통과). 한국어 README 문제 해결 표의 Endpoint 줄에 `https://`를 더함. `docs/NATIVE_HOST`의 실행 파일 크기를 약 1.6 MB로 고침
+
 ## 0.8.0 — 2026-12-30
 
 - Unity: 게임 안에서 AI 프로그램과 모델을 고르는 견본 화면을 더함(`Runtime/UI/GameRuntimeAgentPanel.prefab`, UI Toolkit). 구석의 작은 단추를 누르면 펼쳐지고, AI 프로그램 넷 가운데 설정 파일에 있는 것과 모델을 고르고, exe를 켜고 끄고, 지금 상태와 마지막으로 닫힌 일의 결과를 보임. 쓰지 않으면 달라지는 것 없음

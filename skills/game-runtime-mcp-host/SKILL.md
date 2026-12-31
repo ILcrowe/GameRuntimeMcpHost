@@ -107,6 +107,20 @@ runtime_capture_screenshot
 
 범용 진단은 게임 권한 없음. 상세: [references/diagnostics.md](references/diagnostics.md)
 
+## 선택 Tool
+
+게임이 붙였을 때만 노출:
+
+```text
+runtime_input_*   게임 안 가상 마우스·키보드 (편집기·개발 빌드)
+runtime_agent_*   게임이 AI에게 맡긴 일의 대기 목록
+```
+
+- 가상 입력: 일치하는 게임 소유 Tool이 없거나 화면 조작 자체가 검증 대상일 때만. 동작 1개마다 `runtime_input_status`로 끝남 확인, 마지막에 `runtime_input_reset`
+- 맡길 일: 조회는 `runtime_agent_pending`. `runtime_agent_submit`·`runtime_agent_fail`은 사용자가 이 Client에 답을 맡긴 경우만
+
+순서·오류: [references/optional-tools.md](references/optional-tools.md)
+
 ## 검증
 
 Tool 호출 성공과 게임 결과 성공의 분리.
